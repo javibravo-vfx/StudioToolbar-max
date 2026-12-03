@@ -1,5 +1,15 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.12.0
+- **Lookdev Rig: light texture library.** New **HDRI | Lights** switch next to the library dropdown. Lights mode browses light textures (softboxes, strips… `.exr` / `.hdr`) from `shared\lookdev\lights` (made the first time you switch) or any folder, with its own recent folders and last selection
+  - **Select area lights and double-click a texture** (or right-click › Apply on selected lights). V-Ray Plane / Disc / Sphere / Mesh get a VRayBitmap on the light's UVs (3ds Max standard mapping) with Texture on; Arnold Quad / Disk / Cylinder / Mesh get an ai_image with the texture on and the light's own colour off. Other engines: any light with a texture slot (Corona, Redshift…) gets a Bitmap. Intensity is not touched; one Undo step
+  - A light that already has a texture keeps its map (tiling, rotation, resolution…); only the file changes
+  - Domes, point / spot lights and geometry in the selection are skipped and named in the status bar. With no area light selected it says so; double-click in Lights never builds the rig, and browsing textures never changes the rig's HDRI
+  - **Refresh library** in Lights mode: thumbnails with the texture's own proportions in the 512×256 frame (a 1×4 strip shows as a strip), exposed on the bright part instead of the average; no blurred background
+  - The project `hdri` folder and Copy to project stay in HDRI mode
+- Needs the updated `shared` (`core.LIGHTS_DIR`, `library` kind="lights")
+- `dev/test_lookdev.py`: light texture checks (126)
+
 ## v2.11.0
 - **Menus with icons**: TOOLS ▾, Send To, Paste From and the right-click menu share one look — glyph per item, coloured section captions, right-aligned hints, dividers
   - **TOOLS ▾**: CAMERA (Overscan, Bake Camera), VIEWPORT (Show Textures), SCRIPTS (the tools folder: folder icon on submenus, script icon — cyan .py, yellow .ms), Open tools folder…

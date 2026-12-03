@@ -50,6 +50,17 @@ def read_linear(path, w, h):
         rt.close(small)
 
 
+def read_size(path):
+    """(width, height) of an image, read by Max."""
+    src = rt.openBitMap(path)
+    if src is None or src == rt.undefined:
+        raise IOError("Max could not open %s" % path)
+    try:
+        return int(src.width), int(src.height)
+    finally:
+        rt.close(src)
+
+
 def write_jpg(path, rgb8, w, h):
     img = QtGui.QImage(rgb8, w, h, w * 3, QtGui.QImage.Format_RGB888)
     if not img.copy().save(path, "JPG", 90):
@@ -85,12 +96,16 @@ def find_maketx():
     return library.find_maketx(maketx_dirs())
 
 
-def pending(want_tx=False, force=False, folder=None):
-    return library.pending_jobs(folder or core.HDRI_DIR, want_tx=want_tx, force=force)
+def pending(want_tx=False, force=False, folder=None, kind=library.KIND_HDRI):
+    return library.pending_jobs(folder or core.HDRI_DIR, want_tx=want_tx, force=force, kind=kind)
 
 
-def refresh(make_tx=False, force=False, progress=None, folder=None):
-    """Generates missing / stale thumbnails and backgrounds (and .tx when asked and found)."""
+def refresh(make_tx=False, force=False, progress=None, folder=None, kind=library.KIND_HDRI):
+    """
+    Generates missing / stale thumbnails and backgrounds (and .tx when asked and found).
+    kind="lights": light textures — thumbnails with their own proportions, no background.
+    """
     maketx = find_maketx() if make_tx else None
     return library.refresh(read_linear, write_jpg, write_exr, folder=folder or core.HDRI_DIR,
-                           maketx=maketx, force=force, progress=progress)
+                           maketx=maketx, force=force, progress=progress,
+                           kind=kind, read_size=read_size)

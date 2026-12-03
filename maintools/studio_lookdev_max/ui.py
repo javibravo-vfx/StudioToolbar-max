@@ -92,6 +92,8 @@ QPushButton#primary {{ background-color: {accentbg}; border-color: {accent}; col
 QPushButton#primary:hover {{ background-color: #36909f; }}
 QPushButton:disabled, QToolButton:disabled {{ color: #4a4a4a; border-color: #262626; }}
 QToolButton::menu-button {{ border-left: 1px solid {border}; width: 14px; }}
+QToolButton#mode {{ padding: 3px 12px; }}
+QToolButton#mode:checked {{ background-color: {accentbg}; border-color: {accent}; color: {seltext}; }}
 QComboBox QAbstractItemView {{ background-color: {panel}; color: {text};
             selection-background-color: {selbg}; border: 1px solid {border}; }}
 QDoubleSpinBox {{ padding-right: 4px; background-color: {bg}; color: {text};
@@ -125,6 +127,7 @@ QToolTip {{ background-color: #2a2a2a; color: {text}; border: 1px solid {border}
            status=C_STATUS, accent=C_ACCENT, accentbg=C_ACCENT_BG, err=C_ERR)
 
 FILTER_ALL, FILTER_MISSING, FILTER_TAG, FILTER_DIR = "all", "missing", "tag:", "dir:"
+MODE_HDRI, MODE_LIGHTS = "hdri", "lights"     # library of dome HDRIs / of light textures
 FORM_LABEL_W = 82
 RIGHT_MIN_W = 340
 SWATCH_W = 40
@@ -472,14 +475,16 @@ class LookdevRigDialog(QtWidgets.QDialog):
         self._history = []
         self._thumb = THUMB_DEFAULT
         self._settings = load_settings()
+        self._mode = self._settings.get("mode", MODE_HDRI)
+        if self._mode not in (MODE_HDRI, MODE_LIGHTS):
+            self._mode = MODE_HDRI
         self._project = _project_hdri_dir()
-        self._root = self._project or self._chosen_library()
-        try:
-            self._recent = [p for p in json.loads(self._settings.get("recent_libraries", "[]"))
-                            if isinstance(p, str)]
-        except ValueError:
-            self._recent = []
+        if self._lights():
+            self._ensure_lights_dir()
+        self._root = self._default_root()
+        self._recent = self._load_recent()
         self._build_ui()
+        self._apply_mode_ui()
         self._geom_timer = QtCore.QTimer(self)
         self._geom_timer.setSingleShot(True)
         self._geom_timer.setInterval(600)
@@ -490,9 +495,89 @@ class LookdevRigDialog(QtWidgets.QDialog):
     # -- project hdri folder -------------------------------------------------
 
     def _chosen_library(self):
-        """Last library picked by hand (never a project folder), else the studio one."""
-        lib = self._settings.get("library") or core.HDRI_DIR
-        return lib if os.path.isdir(lib) else core.HDRI_DIR
+        """Last library picked by hand in this mode (never a project folder), else the studio one."""
+        studio = self._studio_dir()
+        lib = self._settings.get(self._key("library")) or studio
+        return lib if os.path.isdir(lib) else studio
+
+    # -- mode: HDRIs (domes) / light textures (area lights) -----------------
+
+    def _lights(self):
+        return self._mode == MODE_LIGHTS
+
+    def _key(self, name):
+        """Settings key of the current mode: each mode keeps its own library and recent folders."""
+        return name if self._mode == MODE_HDRI else "lights_" + name
+
+    def _studio_dir(self):
+        return core.LIGHTS_DIR if self._lights() else core.HDRI_DIR
+
+    def _studio_label(self):
+        return "Studio lights" if self._lights() else "Studio library"
+
+    def _noun(self):
+        return "light textures" if self._lights() else "HDRIs"
+
+    def _default_root(self):
+        if not self._lights() and self._project:
+            return self._project
+        return self._chosen_library()
+
+    def _load_recent(self):
+        try:
+            return [p for p in json.loads(self._settings.get(self._key("recent_libraries"), "[]"))
+                    if isinstance(p, str)]
+        except ValueError:
+            return []
+
+    def _ensure_lights_dir(self):
+        """shared/lookdev/lights is made the first time Lights is used (the drive is there)."""
+        if not os.path.isdir(core.LIGHTS_DIR) and os.path.isdir(core.LOOKDEV_DIR):
+            try:
+                os.makedirs(core.LIGHTS_DIR, exist_ok=True)
+            except OSError:
+                pass
+
+    def set_mode(self, mode):
+        if mode == self._mode:
+            self._apply_mode_ui()
+            return
+        self._save_selection()
+        self._mode = mode
+        self._settings["mode"] = mode
+        if self._lights():
+            self._ensure_lights_dir()
+        self._root = self._default_root()
+        self._recent = self._load_recent()
+        save_settings(mode=mode, filter=FILTER_ALL)
+        self._apply_mode_ui()
+        self.sidebar.setCurrentRow(0)
+        self.search.clear()
+        self.refresh()
+        if self._lights():
+            self._status("Light textures  ·  select area lights, double-click a texture  ·  %s"
+                         % self._root, C_OK)
+        else:
+            self._status("HDRIs  ·  %s" % self._root, C_OK)
+
+    def _apply_mode_ui(self):
+        lights = self._lights()
+        for b, m in ((self.b_mode_hdri, MODE_HDRI), (self.b_mode_lights, MODE_LIGHTS)):
+            b.blockSignals(True)
+            b.setChecked(self._mode == m)
+            b.blockSignals(False)
+        self.search.setPlaceholderText("Search light textures, tags…" if lights else "Search HDRIs, tags…")
+        self.cmb_library.setToolTip(
+            ("Light textures for area lights: the shared studio folder (shared\\lookdev\\lights)\n"
+             "or any folder. Select V-Ray / Arnold area lights and double-click a texture.")
+            if lights else
+            ("HDRI library: the shared studio one, or any folder (e.g. a\n"
+             "collection on the NAS) to try HDRIs without copying them.\n"
+             "Previews of other folders go to shared\\lookdev\\_library_cache — the folder is\n"
+             "never written to."))
+        self.b_library.setToolTip("Generates missing thumbnails (shared by every DCC toolbar)" if lights else
+                                  "Generates missing thumbnails and blurred backgrounds\n"
+                                  "in hdri\\_cache (shared by every DCC toolbar)")
 
     def _is_project(self, folder):
         return bool(self._project) and _same_path(folder, self._project)
@@ -506,6 +591,9 @@ class LookdevRigDialog(QtWidgets.QDialog):
         proj = _project_hdri_dir()
         if _same_path(proj or "", self._project or ""):
             return False
+        if self._lights():                       # light textures don't use the project folder
+            self._project = proj
+            return False
         old, self._project = self._project, proj
         before = self._root
         if proj:
@@ -513,7 +601,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         elif old and _same_path(self._root, old):
             self._root = self._chosen_library()
         if not os.path.isdir(self._root):
-            self._root = core.HDRI_DIR
+            self._root = self._studio_dir()
         return not _same_path(before, self._root)
 
     def changeEvent(self, e):
@@ -554,6 +642,22 @@ class LookdevRigDialog(QtWidgets.QDialog):
         name.setObjectName("appname")
         lay.addWidget(name)
         lay.addSpacing(14)
+        self.b_mode_hdri = QtWidgets.QToolButton()
+        self.b_mode_lights = QtWidgets.QToolButton()
+        grp = QtWidgets.QButtonGroup(bar)
+        grp.setExclusive(True)
+        for b, text, tip, m in ((self.b_mode_hdri, "HDRI", "HDRIs for the rig and any dome light", MODE_HDRI),
+                                (self.b_mode_lights, "Lights",
+                                 "Light textures (softboxes, strips…) for area lights:\n"
+                                 "select V-Ray / Arnold area lights and double-click a texture", MODE_LIGHTS)):
+            b.setObjectName("mode")
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setCheckable(True)
+            grp.addButton(b)
+            b.clicked.connect(lambda _=False, m=m: self.set_mode(m))
+            lay.addWidget(b)
+        lay.addSpacing(6)
         self.cmb_library = QtWidgets.QComboBox()
         self.cmb_library.setMinimumWidth(190)
         self.cmb_library.setMaximumWidth(320)
@@ -904,8 +1008,10 @@ class LookdevRigDialog(QtWidgets.QDialog):
             return
         h = self._current_hdri()
         it = self.sidebar.currentItem()
-        save_settings(hdri=h.name if h else "",
-                      filter=it.data(QtCore.Qt.UserRole) if it else FILTER_ALL)
+        key = "light" if self._lights() else "hdri"
+        self._settings[key] = h.name if h else ""
+        save_settings(**{key: h.name if h else "",
+                         "filter": it.data(QtCore.Qt.UserRole) if it else FILTER_ALL})
 
     def moveEvent(self, e):
         super(LookdevRigDialog, self).moveEvent(e)
@@ -989,6 +1095,12 @@ class LookdevRigDialog(QtWidgets.QDialog):
 
             self._fill_library_combo()
             self._hdris = core.list_hdris(self._root)
+            if self._lights():
+                tip = ("%s\n%s\n\nDouble-click: on the selected area lights (V-Ray, Arnold…)\n"
+                       "Drag it onto a map slot · right-click › Apply on selected lights")
+            else:
+                tip = ("%s\n%s\n\nDouble-click: on the selected dome light, or builds the rig if none is selected\n"
+                       "Drag it onto a Bitmap / VRayBitmap map slot · right-click › Apply on selected light")
             self._fill_sidebar()
             self.grid.clear()
             for h in self._hdris:
@@ -998,17 +1110,15 @@ class LookdevRigDialog(QtWidgets.QDialog):
                 it = QtWidgets.QListWidgetItem(QtGui.QIcon(pm), h.label)
                 it.setData(QtCore.Qt.UserRole, h.name)
                 it.setData(_HdriGrid.PATH_ROLE, h.path)
-                it.setToolTip("%s\n%s\n\nDouble-click: on the selected dome light, or builds the rig if none is selected\n"
-                              "Drag it onto a Bitmap / VRayBitmap map slot · right-click › Apply on selected light"
-                              % (h.label, h.path))
+                it.setToolTip(tip % (h.label, h.path))
                 it.setTextAlignment(QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop)
                 self.grid.addItem(it)
             if not self._hdris:
-                self._status("No HDRIs in %s" % self._root, C_WARN)
+                self._status("No %s in %s" % (self._noun(), self._root), C_WARN)
             else:
                 missing = sum(1 for h in self._hdris if not h.thumb)
                 if missing:
-                    self._status("%d HDRI(s) without preview — Refresh library" % missing, C_WARN)
+                    self._status("%d %s without preview — Refresh library" % (missing, self._noun()), C_WARN)
 
             self._select_stored()
             self._apply_filter()
@@ -1035,7 +1145,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
             self.sidebar.addItem(it)
             return it
 
-        add("All HDRIs", FILTER_ALL, len(self._hdris))
+        add("All lights" if self._lights() else "All HDRIs", FILTER_ALL, len(self._hdris))
         missing = sum(1 for h in self._hdris if not h.thumb)
         if missing:
             add("Missing preview", FILTER_MISSING, missing)
@@ -1096,7 +1206,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
                 ok = all(word in hay for word in text.split())
             item.setHidden(not ok)
             shown += ok
-        self.lbl_count.setText("%d / %d HDRIs" % (shown, len(self._hdris)))
+        self.lbl_count.setText("%d / %d %s" % (shown, len(self._hdris), self._noun()))
 
     def _current_hdri(self):
         item = self.grid.currentItem()
@@ -1116,6 +1226,13 @@ class LookdevRigDialog(QtWidgets.QDialog):
         self.lbl_name.setText(h.label)
         where = h.group or "(top level)"
         tags = ", ".join(str(t) for t in h.meta.get("tags") or [])
+        if self._lights():
+            lines = ["Double-click: on the selected area lights",
+                     "Folder: %s" % where + ("   ·   Tags: %s" % tags if tags else ""),
+                     os.path.basename(h.path)]
+            for lbl, text in zip(self.lbl_info, lines):
+                lbl.setText(text)
+            return
         lines = ["Rotation %.1f°   ·   intensity %.2f" % (h.rotation_offset, h.intensity),
                  "Folder: %s" % where + ("   ·   Tags: %s" % tags if tags else ""),
                  os.path.basename(h.path) + ("   ·   blurred bg ready" if h.bg else "   ·   no blurred bg")]
@@ -1180,6 +1297,16 @@ class LookdevRigDialog(QtWidgets.QDialog):
 
     def _select_stored(self):
         """Rig HDRI first, then the one stored on the selected asset, then the last one used."""
+        if self._lights():
+            name = self._settings.get("light")
+            for i in range(self.grid.count()):
+                if self.grid.item(i).data(QtCore.Qt.UserRole) == name:
+                    self.grid.setCurrentRow(i)
+                    self.grid.scrollToItem(self.grid.item(i))
+                    return
+            if self.grid.count():
+                self.grid.setCurrentRow(0)
+            return
         state = builder.hdri_state()
         hdri = state["hdri"] if state else None
         sel = list(rt.selection)
@@ -1239,6 +1366,17 @@ class LookdevRigDialog(QtWidgets.QDialog):
             return
         m = QtWidgets.QMenu(self)
         m.setToolTipsVisible(True)
+        if self._lights():
+            a = m.addAction("Apply on selected lights", lambda: self.on_apply_light(h))
+            a.setEnabled(any(builder._area_light_kind(n) for n in rt.selection))
+            a.setToolTip("Puts this texture on the selected area lights\n"
+                         "(V-Ray Plane / Disc / Sphere / Mesh, Arnold Quad / Disk / Cylinder / Mesh…)")
+            m.addAction("Copy path", lambda: (QtWidgets.QApplication.clipboard().setText(os.path.normpath(h.path)),
+                                              self._status("Path copied: %s" % h.path)))
+            m.addSeparator()
+            m.addAction("Show in folder", lambda: self._reveal(h.path))
+            m.exec(self.grid.viewport().mapToGlobal(pos))
+            return
         m.addAction("Build rig with this HDRI", self.on_build)
         a = m.addAction("Use on the rig", lambda: self.on_hdri_changed(force=True))
         a.setEnabled(builder.hdri_state() is not None)
@@ -1316,8 +1454,12 @@ class LookdevRigDialog(QtWidgets.QDialog):
         return [n for n in rt.selection if builder._dome_kind(n) and not builder._is_rig(n)]
 
     def _on_double_click(self, *_):
-        # with a dome light of the scene selected, double-click puts the HDRI on it; otherwise it builds the rig
         h = self._current_hdri()
+        if self._lights():                     # light textures never build the rig
+            if h is not None:
+                self.on_apply_light(h)
+            return
+        # with a dome light of the scene selected, double-click puts the HDRI on it; otherwise it builds the rig
         if h is not None and self._selected_domes():
             self.on_apply_to_selection(h)
         else:
@@ -1337,6 +1479,21 @@ class LookdevRigDialog(QtWidgets.QDialog):
         else:
             self._status("Select a dome light (V-Ray Dome, Arnold Skydome…)", C_WARN)
 
+    def on_apply_light(self, h):
+        try:
+            done, skipped = builder.apply_light_texture_to_nodes(h.path)
+        except Exception as exc:  # noqa: BLE001
+            self._status("Apply light texture: %s" % exc, C_ERR)
+            return
+        if done:
+            msg = "%s on %s" % (h.label, ", ".join(done))
+            if skipped:
+                msg += "   ·   not an area light: %s" % ", ".join(skipped)
+            self._status(msg, C_OK)
+        else:
+            self._status("Select area lights (V-Ray Plane / Disc / Sphere / Mesh, "
+                         "Arnold Quad / Disk / Cylinder / Mesh…)", C_WARN)
+
     def _reveal(self, path):
         try:
             import subprocess
@@ -1350,6 +1507,8 @@ class LookdevRigDialog(QtWidgets.QDialog):
         if self._loading or h is None:
             return
         self._save_selection()
+        if self._lights():                     # browsing light textures never touches the rig
+            return
         state = builder.hdri_state()
         if state is None or (state["hdri"] == h.name and not force):
             return
@@ -1469,16 +1628,17 @@ class LookdevRigDialog(QtWidgets.QDialog):
         if make_tx and not library_max.find_maketx():
             self._status("maketx not found (Arnold) — previews only", C_WARN)
             make_tx = False
-        jobs = library_max.pending(want_tx=make_tx, force=force, folder=self._root)
+        kind = MODE_LIGHTS if self._lights() else MODE_HDRI
+        jobs = library_max.pending(want_tx=make_tx, force=force, folder=self._root, kind=kind)
         if not jobs:
             self._status("Library up to date", C_OK)
             return
         if not core.is_default_library(self._root) and len(jobs) > 20:
             r = QtWidgets.QMessageBox.question(
                 self, "Refresh library",
-                "Generate previews for %d HDRIs in\n%s ?\n\nIt can take a while (each HDRI is read "
+                "Generate previews for %d %s in\n%s ?\n\nIt can take a while (each file is read "
                 "once). Previews go to T:\\…\\lookdev\\_library_cache; the folder itself is not modified.\n"
-                "You can cancel at any time and continue later." % (len(jobs), self._root))
+                "You can cancel at any time and continue later." % (len(jobs), self._noun(), self._root))
             if r != QtWidgets.QMessageBox.Yes:
                 return
         dlg = QtWidgets.QProgressDialog("Preparing…", "Cancel", 0, len(jobs), self)
@@ -1494,7 +1654,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
             return not dlg.wasCanceled()
 
         report = library_max.refresh(make_tx=make_tx, force=force, progress=progress,
-                                     folder=self._root)
+                                     folder=self._root, kind=kind)
         dlg.close()
         self.refresh()
         if report.errors:
@@ -1527,12 +1687,13 @@ class LookdevRigDialog(QtWidgets.QDialog):
         cb = self.cmb_library
         cb.blockSignals(True)
         cb.clear()
-        if self._project:
+        project = self._project and not self._lights()
+        if project:
             cb.addItem("Project · hdri", self._project)
             cb.setItemData(0, "HDRIs of this shot (next to the .max):\n%s" % self._project,
                            QtCore.Qt.ToolTipRole)
-        cb.addItem("Studio library", core.HDRI_DIR)
-        cb.setItemData(cb.count() - 1, core.HDRI_DIR, QtCore.Qt.ToolTipRole)
+        cb.addItem(self._studio_label(), self._studio_dir())
+        cb.setItemData(cb.count() - 1, self._studio_dir(), QtCore.Qt.ToolTipRole)
         for p in self._recent:
             if not core.is_default_library(p) and not self._is_project(p):
                 cb.addItem(_short_path(p), p)
@@ -1543,7 +1704,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
             cb.addItem("Clear recent folders", "__clear__")
         i = cb.findData(self._root)
         if i < 0:
-            i = 2 if self._project else 1
+            i = 2 if project else 1
             cb.insertItem(i, _short_path(self._root), self._root)
         cb.setCurrentIndex(i)
         cb.blockSignals(False)
@@ -1553,7 +1714,8 @@ class LookdevRigDialog(QtWidgets.QDialog):
         if data == "__browse__":
             start = self._root if not core.is_default_library(self._root) else \
                 (self._recent[0] if self._recent else "")
-            folder = QtWidgets.QFileDialog.getExistingDirectory(self, "HDRI folder", start)
+            folder = QtWidgets.QFileDialog.getExistingDirectory(
+                self, "Light textures folder" if self._lights() else "HDRI folder", start)
             if folder:
                 self.set_library(folder)
             else:
@@ -1561,7 +1723,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
             return
         if data == "__clear__":
             self._recent = []
-            save_settings(recent_libraries="[]")
+            save_settings(**{self._key("recent_libraries"): "[]"})
             self._fill_library_combo()
             return
         if data and data != self._root:
@@ -1573,16 +1735,18 @@ class LookdevRigDialog(QtWidgets.QDialog):
             self._status("Folder not found: %s" % folder, C_ERR)
             return
         self._root = folder
-        if self._is_project(folder):
+        if self._is_project(folder) and not self._lights():
             save_settings(filter=FILTER_ALL)         # the shot's folder is never remembered
         else:
             if not core.is_default_library(folder):
                 self._recent = [folder] + [p for p in self._recent
                                            if os.path.normcase(p) != os.path.normcase(folder)]
                 self._recent = self._recent[:8]
-            self._settings["library"] = folder
-            save_settings(library=folder, recent_libraries=json.dumps(self._recent),
-                          filter=FILTER_ALL)
+            self._settings[self._key("library")] = folder
+            self._settings[self._key("recent_libraries")] = json.dumps(self._recent)
+            save_settings(**{self._key("library"): folder,
+                             self._key("recent_libraries"): json.dumps(self._recent),
+                             "filter": FILTER_ALL})
         self.sidebar.setCurrentRow(0)
         self.search.clear()
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
@@ -1590,9 +1754,9 @@ class LookdevRigDialog(QtWidgets.QDialog):
             self.refresh()
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-        name = "Studio library" if core.is_default_library(folder) else \
-            "project hdri  ·  %s" % folder if self._is_project(folder) else folder
-        self._status("Library: %s  ·  %d HDRIs" % (name, len(self._hdris)), C_OK)
+        name = self._studio_label() if core.is_default_library(folder) else \
+            "project hdri  ·  %s" % folder if self._is_project(folder) and not self._lights() else folder
+        self._status("Library: %s  ·  %d %s" % (name, len(self._hdris), self._noun()), C_OK)
 
     def on_build(self):
         hdri = self._current_hdri()

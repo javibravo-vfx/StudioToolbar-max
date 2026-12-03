@@ -917,12 +917,73 @@ def apply_hdri_to_nodes(path, nodes=None):
     settings stay); a dome without a texture gets a spherical map with it.
     Returns (names of the domes changed, names of the nodes skipped).
     """
+    def colour_off(n, kind):
+        if kind == "arnold":
+            set_first(n, ("useColor", "use_color"), False, [])
+    return _apply_map(path, nodes, _dome_kind, _new_hdri_map, "Apply HDRI", colour_off)
+
+
+# ---------------------------------------------------------------------------
+# Light textures on area lights (softboxes, strips…)
+# ---------------------------------------------------------------------------
+
+# Arnold_Light shapes that take a light texture: quad, disk, cylinder, mesh
+ARNOLD_AREA_SHAPES = (3, 4, 5, 8)
+VRAY_DOME = 1                      # VRayLight type: 0 plane, 1 dome, 2 sphere, 3 mesh, 4 disc
+
+
+def _area_light_kind(node):
+    """'vray' / 'arnold' / 'generic' for a light that takes a light texture, None otherwise."""
+    cls = str(rt.classOf(node))
+    if cls == "VRayLight":
+        t = rt.getProperty(node, "type") if rt.isProperty(node, "type") else 0
+        return None if t == VRAY_DOME else "vray"
+    if cls == "Arnold_Light":
+        for p in ("shapeType", "shape_type", "type"):
+            if rt.isProperty(node, p):
+                return "arnold" if int(rt.getProperty(node, p)) in ARNOLD_AREA_SHAPES else None
+        return None
+    if _dome_kind(node):            # any other engine's dome: that is the HDRI library's job
+        return None
+    if rt.superClassOf(node) == rt.light and any(rt.isProperty(node, p) for p in adapters.base.RenderAdapter.TEXMAP_PROPS):
+        return "generic"            # Corona, Redshift… area lights with a texture slot
+    return None
+
+
+def _new_light_map(kind, path, name):
+    """A map that follows the light's own UVs (not an environment projection)."""
+    log = []
+    if kind == "arnold":
+        ai_image = max_class("ai_image")
+        if ai_image is not None:
+            tex = ai_image()
+            set_first(tex, ("filename", "fileName"), path, log)
+            tex.name = name + "_tex"
+            return tex
+    cls = max_class("VRayBitmap", "VRayHDRI") if kind == "vray" else None
+    if cls is not None:
+        tex = cls()
+        set_first(tex, ("HDRIMapName", "filename"), path, log)
+        set_prop(tex, "mapType", 4, log)                         # 4 = 3ds Max standard (UVW)
+    else:
+        tex = rt.Bitmaptexture()
+        tex.filename = path                                      # default: explicit UVW
+    tex.name = name + "_tex"
+    return tex
+
+
+def _apply_map(path, nodes, kind_of, new_map, label, on_new=None):
+    """
+    Shared by HDRIs on domes and light textures on area lights: the file of the texture the
+    light already has changes (mapping and other settings stay); a light without a texture
+    gets `new_map(kind, path, name)` and its texture switched on.
+    """
     path = os.path.normpath(str(path))
     done, skipped = [], []
     targets = list(nodes) if nodes is not None else list(rt.selection)
-    with pymxs.undo(True, "Apply HDRI"):
+    with pymxs.undo(True, label):
         for n in targets:
-            kind = _dome_kind(n)
+            kind = kind_of(n)
             if kind is None:
                 skipped.append(str(n.name))
                 continue
@@ -936,15 +997,32 @@ def apply_hdri_to_nodes(path, nodes=None):
             ok = False
             if tex is not None:
                 ok = set_first(tex, adapters.base.RenderAdapter.FILENAME_PROPS, path, []) is not None
+                if ok:
+                    set_first(n, ("texmap_on", "texmapOn", "use_texmap", "useTexmap"), True, [])
             if not ok:
-                tex = _new_hdri_map(kind, path, str(n.name))
+                tex = new_map(kind, path, str(n.name))
                 ok = set_first(n, adapters.base.RenderAdapter.TEXMAP_PROPS, tex, []) is not None
                 set_first(n, ("texmap_on", "texmapOn", "use_texmap", "useTexmap"), True, [])
-                if kind == "arnold":
-                    set_first(n, ("useColor", "use_color"), False, [])
+                if on_new:
+                    on_new(n, kind)
             (done if ok else skipped).append(str(n.name))
     rt.redrawViews()
     return done, skipped
+
+
+def apply_light_texture_to_nodes(path, nodes=None):
+    """
+    Puts the light texture `path` on the area lights among `nodes` (default: the selection):
+    V-Ray Plane / Disc / Sphere / Mesh, Arnold Quad / Disk / Cylinder / Mesh, or any other
+    engine's light with a texture slot. Domes are skipped (HDRIs go there).
+    Intensity stays. In V-Ray the texture replaces the light colour by itself; in Arnold
+    the light's own colour is switched off so the texture gives it.
+    Returns (names of the lights changed, names of the nodes skipped).
+    """
+    def colour_off(n, kind):
+        if kind == "arnold":
+            set_first(n, ("useColor", "use_color"), False, [])
+    return _apply_map(path, nodes, _area_light_kind, _new_light_map, "Apply light texture", colour_off)
 
 
 def stored_settings(node):

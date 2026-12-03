@@ -108,6 +108,8 @@ If the shared folder is missing, the Lookdev button says so. Use `STUDIO_TOOLBAR
 
 The shared folder is versioned in [StudioToolbar-shared](https://github.com/javibravo-vfx/StudioToolbar-shared) (code, presets and charts; HDRIs and caches stay only on the studio drive).
 
+**Light textures:** the **HDRI | Lights** switch at the top of the Lookdev Rig opens a second library of light textures (softboxes, strips… `.exr` / `.hdr`), by default `T:\.studio-toolbar\shared\lookdev\lights\` (made the first time), or any folder. Select area lights — V-Ray Plane / Disc / Sphere / Mesh, Arnold Quad / Disk / Cylinder / Mesh, or another engine's light with a texture slot — and double-click a texture (or right-click › Apply on selected lights). Browsing light textures never touches the rig.
+
 **Project HDRIs:** when the open .max has an `hdri` folder next to it (e.g. `…\8_lighting\1_projects\hdri`, made with the task folders), the Lookdev Rig lists it first as **Project · hdri** and opens on it. From any other library, right-click a thumbnail › **Copy to project hdri** (or **Copy to project and use on the rig**) to keep the HDRI with the shot.
 
 ---

@@ -691,6 +691,125 @@ if _QtW is not None:
     builder.remove_rig()
     dlg.close()
 
+# 12. light textures on area lights (Lights library)
+if not hasattr(rt, "light"):
+    rt.light = LIGHT
+lights_dir = core.LIGHTS_DIR
+os.makedirs(lights_dir, exist_ok=True)
+for fn in ("softbox_square.exr", "strip_1x4.exr"):
+    open(os.path.join(lights_dir, fn), "wb").close()
+check("lights: studio lights folder is a default library (cache in lights\\_cache)",
+      core.is_default_library(lights_dir)
+      and core.library_cache_dir(lights_dir) == os.path.join(lights_dir, "_cache"))
+ljobs = library.pending_jobs(lights_dir, kind="lights")
+check("lights: thumbnails only, no blurred background",
+      len(ljobs) == 2 and all(j.thumb and not j.bg for j in ljobs))
+sizes = {"softbox_square.exr": (1024, 1024), "strip_1x4.exr": (500, 2000)}
+reads, jpgs = {}, {}
+
+
+def _read_l(path, w, h):
+    reads[os.path.basename(path)] = (w, h)
+    return [4.0, 4.0, 4.0] * (w * h)
+
+
+def _jpg_l(path, data, w, h):
+    assert len(data) == w * h * 3
+    jpgs[os.path.basename(path)] = (data, w, h)
+    open(path, "wb").write(b"jpg")
+
+
+def _exr_l(path, data, w, h):
+    raise AssertionError("no background for light textures")
+
+
+lrep = library.refresh(_read_l, _jpg_l, _exr_l, folder=lights_dir, kind="lights",
+                       read_size=lambda p: sizes[os.path.basename(p)])
+check("lights: read at their own proportions", reads == {"softbox_square.exr": (256, 256),
+                                                        "strip_1x4.exr": (64, 256)} and not lrep.errors,
+      (reads, lrep.errors))
+data, w, h = jpgs["strip_1x4.thumb.jpg"]
+
+
+def _px(x, y):
+    i = (y * w + x) * 3
+    return data[i]
+
+
+check("lights: thumbnail is 512x256, texture in the middle, dark around",
+      (w, h) == (512, 256) and _px(256, 128) > 200 and _px(5, 128) < 60, (_px(256, 128), _px(5, 128)))
+check("lights: up to date afterwards", not library.pending_jobs(lights_dir, kind="lights"))
+check("lights: peak exposure ignores the black around",
+      abs(library.peak_exposure([0.0] * 300 + [10.0] * 30) - 0.25) < 1e-6)
+
+soft = os.path.join(lights_dir, "softbox_square.exr")
+strip = os.path.join(lights_dir, "strip_1x4.exr")
+rt.Bitmaptexture = _mtl_class("Bitmaptexture", ("filename",))
+vplane = rt.VRayLight(name="key_softbox", type=0, texmap=UNDEF, texmap_on=False)
+vdome = rt.VRayLight(name="env_dome", type=1, texmap=UNDEF, texmap_on=False)
+aquad = rt.Arnold_Light(name="rim_strip", shapeType=3, texmap=UNDEF, texmapOn=False, useColor=True)
+apoint = rt.Arnold_Light(name="fill_point", shapeType=0, texmap=UNDEF)
+plainbox = rt.Box(name="not_a_light")
+done, skipped = builder.apply_light_texture_to_nodes(soft, [vplane, vdome, aquad, apoint, plainbox])
+check("lights: applied to V-Ray plane + Arnold quad, dome / point / geometry skipped",
+      done == ["key_softbox", "rim_strip"] and skipped == ["env_dome", "fill_point", "not_a_light"],
+      (done, skipped))
+check("lights: V-Ray plane gets a VRayBitmap on its UVs, texture on",
+      type(vplane.texmap).__name__ == "VRayBitmap" and vplane.texmap.mapType == 4
+      and vplane.texmap.HDRIMapName == soft and vplane.texmap_on is True)
+check("lights: Arnold quad gets ai_image, texture on, own colour off",
+      type(aquad.texmap).__name__ == "ai_image" and aquad.texmap.filename == soft
+      and aquad.texmapOn is True and aquad.useColor is False)
+m = vplane.texmap
+builder.apply_light_texture_to_nodes(strip, [vplane])
+check("lights: second texture keeps the light's map, changes the file",
+      vplane.texmap is m and m.HDRIMapName == strip)
+dn, sk = builder.apply_hdri_to_nodes(os.path.join(hdri_dir, "studio_a.exr"), [vdome, vplane])
+check("hdri apply still: dome yes, area light no", dn == ["env_dome"] and sk == ["key_softbox"], (dn, sk))
+
+if _QtW is not None:
+    rt.selection = [asset]
+    builder.build("studio_a")
+    rig_hdri = builder.hdri_state()["hdri"]
+    dlg = ui.LookdevRigDialog()
+    dlg.set_mode(ui.MODE_LIGHTS)
+    cb = dlg.cmb_library
+    check("dialog lights: Studio lights first and current, no project entry",
+          cb.itemText(0) == "Studio lights" and ui._same_path(dlg._root, lights_dir)
+          and "Project · hdri" not in [cb.itemText(i) for i in range(cb.count())])
+    check("dialog lights: lists the light textures",
+          sorted(x.name for x in dlg._hdris) == ["softbox_square", "strip_1x4"]
+          and dlg.sidebar.item(0).text().startswith("All lights")
+          and dlg.b_mode_lights.isChecked() and not dlg.b_mode_hdri.isChecked())
+    for i in range(dlg.grid.count()):
+        if dlg.grid.item(i).data(ui.QtCore.Qt.UserRole) == "softbox_square":
+            dlg.grid.setCurrentRow(i)
+    check("dialog lights: browsing textures never touches the rig",
+          builder.hdri_state()["hdri"] == rig_hdri)
+    rt.selection = [vplane, aquad]
+    dlg._on_double_click()
+    check("dialog lights: double-click puts it on the selected area lights",
+          vplane.texmap.HDRIMapName == soft and aquad.texmap.filename == soft)
+    rt.selection = [asset]
+    roots_before = rt.getNodeByName("LKD_root")
+    dlg._on_double_click()
+    check("dialog lights: with no light selected it warns, never builds",
+          rt.getNodeByName("LKD_root") is roots_before and "Select area lights" in dlg._history[-1][1])
+    dlg.set_library(ext)
+    st = ui.load_settings()
+    check("dialog lights: own library / recent, the HDRI ones untouched",
+          st.get("lights_library") == ext and st.get("library") == ext
+          and json.loads(st.get("lights_recent_libraries"))[0] == ext)
+    dlg.set_library(lights_dir)
+    dlg.close()
+    dlg2 = ui.LookdevRigDialog()
+    check("dialog lights: reopens in Lights mode", dlg2._lights() and ui._same_path(dlg2._root, lights_dir))
+    dlg2.set_mode(ui.MODE_HDRI)
+    check("dialog lights: back to HDRI → project hdri again",
+          ui._same_path(dlg2._root, os.path.join(shot3, "hdri")) and dlg2.cmb_library.itemText(0) == "Project · hdri")
+    dlg2.close()
+    builder.remove_rig()
+
 if not os.environ.get("LOOKDEV_TEST_KEEP"):
     shutil.rmtree(tmp, ignore_errors=True)
 print("\n%d failures" % len(fails), fails)

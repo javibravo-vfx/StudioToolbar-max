@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.16.0"
+VERSION = "2.17.1"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -1320,6 +1320,11 @@ G_ATTACH = _g('<rect x="1.5" y="5" width="6" height="6" rx="1" fill="none" strok
               '<path d="M7.5,8 H9" stroke="{a}" stroke-width="1.4"/>'
               '<rect x="4" y="12.5" width="8" height="2" rx="1" fill="{a}"/>')
 
+G_DRIVING = _g('<path d="M2,10 L3.6,6.4 C3.9,5.7 4.5,5.3 5.3,5.3 H10.7 C11.5,5.3 12.1,5.7 12.4,6.4 L14,10 V12.3 H2 Z" '
+               'fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+               '<circle cx="5" cy="12.3" r="1.7" fill="#2b2b2b" stroke="{a}" stroke-width="1.3"/>'
+               '<circle cx="11" cy="12.3" r="1.7" fill="#2b2b2b" stroke="{a}" stroke-width="1.3"/>')
+
 KIND_GLYPH = {"camera": G_CAMERA, "light": G_LIGHT, "card": G_CARD, "null": G_NULL}
 
 def menu_icon(glyph, base=IC_BASE, accent=IC_ACCENT, size=16):
@@ -2362,7 +2367,7 @@ class StudioToolbar(QtWidgets.QWidget):
         for f in entries:
             full = os.path.join(folder, f)
             if (os.path.isfile(full) and f.lower().endswith((".ms", ".mse", ".py"))
-                    and not f.startswith(("_", "."))):
+                    and not f.startswith(("_", ".")) and not f.lower().endswith("_ui.py")):   # *_ui.py: a tool's window, opened by its script
                 act = menu.addAction(self._tool_label(f))
                 window = self.TOOL_WINDOWS.get(f.lower())
                 act.setIcon(menu_icon(window[1] if window else G_SCRIPT))
@@ -2404,7 +2409,29 @@ class StudioToolbar(QtWidgets.QWidget):
         return w
 
     # scripts of the tools folder that open a toolbar window instead of their own dialog
-    TOOL_WINDOWS = {"stm_superattach.ms": ("_open_superattach", G_ATTACH)}
+    TOOL_WINDOWS = {"stm_superattach.ms": ("_open_superattach", G_ATTACH),
+                    "stm_drivinglab.ms": ("_open_drivinglab", G_DRIVING)}
+
+    def _open_drivinglab(self):
+        """DrivingLab: loads its engine (STM_DrivingLab.ms, no window) and opens drivinglab_ui.py."""
+        ms = os.path.join(PATH_TOOLS_DIR, "STM_DrivingLab.ms")
+        ui = os.path.join(PATH_TOOLS_DIR, "drivinglab_ui.py")
+        try:
+            rt.execute("global DL_NoDialog = true")
+            try:
+                rt.fileIn(ms)
+            finally:
+                rt.execute("DL_NoDialog = false")
+            if not os.path.isfile(ui):                 # no window file: the classic floater
+                rt.CR_openFloater(); return
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("drivinglab_ui", ui)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            mod.show()
+            self._set_status("DrivingLab", "#70aa70")
+        except Exception as e:
+            self._set_status("DrivingLab error", "#e06060", str(e))
 
     def _open_superattach(self):
         return self._open_tool_window("_superattach_win", SuperAttachDialog)

@@ -203,6 +203,9 @@ m2 = stm.styled_menu(mgr); mgr._fill_tools_menu(m2, td)
 for a in m2.actions():
     if a.text() == "Super Attach": a.trigger()
     if a.text() == "Other": a.trigger()
+open(os.path.join(td, "drivinglab_ui.py"), "w").close()
+m3 = stm.styled_menu(mgr); mgr._fill_tools_menu(m3, td)
+check("TOOLS: *_ui.py (a tool's window file) is not listed", not any("ui" in a.text().lower() for a in m3.actions()), str([a.text() for a in m3.actions()]))
 check("TOOLS: SuperAttach opens its window, other scripts run", opened == ["sa"] and ran and ran[-1].endswith("Other.ms"), f"{opened} {ran}")
 
 print("\n%d failures" % len(fails), fails)

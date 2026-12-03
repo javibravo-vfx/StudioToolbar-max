@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.17.1
+- TOOLS ▾ doesn't list `*_ui.py` files: they are a tool's window, opened by its script
+
+## v2.17.0
+- TOOLS ▾ › **Driving Lab** (car rig, kept outside this repo) opens its own window: loads `STM_DrivingLab.ms` without its dialog and shows `drivinglab_ui.py` from the tools folder (the classic floater when that file isn't there)
+
 ## v2.16.0
 - **SuperAttach opens a window with the toolbar look** (TOOLS ▾ › Super Attach): live selection count (geometry / shapes), Create as Editable Poly / Mesh / Splines, All in one mesh or One per material, renderable shapes, result in a new layer, objects per part; Normals (one object) Specify / Reset; result line and status. Settings are remembered (`~/.studio-toolbar/superattach.json`)
 - `tools/STM_SuperAttach.ms` v02: the attach and normals are functions (`STM_SA_run`, `STM_SA_normals`) that take their settings and return a message instead of reading the dialog; progress in the 3ds Max progress bar with **Cancel** (Escape still works). Run on its own it opens its dialog as before

@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-StudioLibrary MAX v2.2.0
+StudioLibrary MAX v2.2.1
+
+Changes v2.2.1:
+- Folders and Poses panels on the darker field background.
+- Pose names go below the thumbnail (up to two lines, then "…") instead of covering it.
 
 Changes v2.2.0:
 - The Studio Toolbar look: header with the library icon, the library and the project; panels as
@@ -66,7 +70,7 @@ from datetime import datetime
 
 rt = pymxs.runtime
 
-__version__ = "2.2.0"
+__version__ = "2.2.1"
 
 # -------------------------------------------------------------
 #  UI constants
@@ -692,6 +696,70 @@ def make_pose_icon(preview_path):
         painter.end()
 
     return QtGui.QIcon(pix)
+
+
+class PoseItemDelegate(QtWidgets.QStyledItemDelegate):
+    """Thumbnail on top, name below (up to 2 lines, elided) so long names
+    never cover the image. Cyan frame when selected, soft fill on hover."""
+
+    def sizeHint(self, option, index):
+        return QtCore.QSize(ITEM_W, ITEM_H)
+
+    def paint(self, painter, option, index):
+        painter.save()
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        r   = QtCore.QRectF(option.rect).adjusted(2, 2, -2, -2)
+        sel = bool(option.state & QtWidgets.QStyle.State_Selected)
+        hov = bool(option.state & QtWidgets.QStyle.State_MouseOver)
+        if sel:
+            painter.setPen(QtGui.QPen(QtGui.QColor(C_ACCENT), 1))
+            painter.setBrush(QtGui.QColor(C_SEL_BG))
+            painter.drawRoundedRect(r, 4, 4)
+        elif hov:
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(QtGui.QColor("#2A2A2A"))
+            painter.drawRoundedRect(r, 4, 4)
+        icon = index.data(QtCore.Qt.DecorationRole)
+        top  = int(r.top()) + 5
+        if isinstance(icon, QtGui.QIcon) and not icon.isNull():
+            pm = icon.pixmap(THUMB_W, THUMB_H)
+            x  = int(r.center().x() - THUMB_W / 2)
+            painter.drawPixmap(x, top, THUMB_W, THUMB_H, pm)
+        text = index.data(QtCore.Qt.DisplayRole) or ""
+        f = QtGui.QFont(option.font)
+        f.setPointSizeF(9)
+        painter.setFont(f)
+        fm = QtGui.QFontMetrics(f)
+        tr = QtCore.QRect(int(r.left()) + 4, top + THUMB_H + 3,
+                          int(r.width()) - 8, ITEM_H - THUMB_H - 12)
+        lines = _wrap_two_lines(text, fm, tr.width())
+        painter.setPen(QtGui.QColor(C_SEL_TEXT if sel else C_TEXT))
+        painter.drawText(tr, QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop,
+                         "\n".join(lines))
+        painter.restore()
+
+
+def _wrap_two_lines(text, fm, width):
+    """Split a pose name into at most two lines that fit `width`;
+    the second line is elided with … if it still doesn't fit."""
+    if fm.horizontalAdvance(text) <= width:
+        return [text]
+    words = text.replace("_", "_\u200b").split(" ")
+    first = ""
+    rest  = list(words)
+    while rest:
+        cand = (first + " " + rest[0]).strip()
+        if fm.horizontalAdvance(cand.replace("\u200b", "")) > width and first:
+            break
+        first = cand
+        rest.pop(0)
+    first = first.replace("\u200b", "")
+    if fm.horizontalAdvance(first) > width:          # one very long word
+        return [fm.elidedText(text, QtCore.Qt.ElideMiddle, width)]
+    second = " ".join(rest).replace("\u200b", "")
+    if not second:
+        return [first]
+    return [first, fm.elidedText(second, QtCore.Qt.ElideRight, width)]
 
 
 # -------------------------------------------------------------
@@ -1341,6 +1409,8 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         self.items_view.setSpacing(4)
         self.items_view.setUniformItemSizes(True)
         self.items_view.setWordWrap(True)
+        self.items_view.setMouseTracking(True)
+        self.items_view.setItemDelegate(PoseItemDelegate(self.items_view))
         self.items_view.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.items_view.customContextMenuRequested.connect(
             lambda pos: self.show_context_menu(pos, False)
@@ -1849,7 +1919,7 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
             QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {C_ACCENT}; }}
             QLineEdit:read-only {{ color: #BDBDBD; border-color: {C_BORDER}; }}
             QTreeWidget {{
-                background-color: {C_BG2};
+                background-color: {C_BG3};
                 color: {C_TEXT};
                 border: 1px solid {C_BORDER};
                 border-radius: 5px;
@@ -1862,11 +1932,12 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
                 padding-left: 4px;
                 border-radius: 3px;
             }}
-            QTreeWidget::item:hover    {{ background-color: #3A3A3A; }}
+            QTreeWidget::item:hover    {{ background-color: #2A2A2A; }}
             QTreeWidget::item:selected {{ background-color: #4A6A8A; color: {C_SEL_TEXT}; }}
-            QTreeWidget::branch        {{ background-color: {C_BG2}; }}
+            QTreeWidget::branch        {{ background-color: {C_BG3}; }}
+            QTreeWidget::branch:selected, QTreeWidget::branch:hover {{ background-color: {C_BG3}; }}
             QListWidget {{
-                background-color: {C_BG2};
+                background-color: {C_BG3};
                 color: {C_TEXT};
                 border: 1px solid {C_BORDER};
                 border-radius: 5px;
@@ -1887,7 +1958,7 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
                 color: {C_SEL_TEXT};
                 border: 1px solid {C_ACCENT};
             }}
-            QListWidget::item:hover {{ background-color: #3A3A3A; }}
+            QListWidget::item:hover {{ background-color: #2A2A2A; }}
             QStatusBar {{
                 background-color: {C_BG};
                 color: {C_TEXT_DIM};

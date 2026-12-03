@@ -18,7 +18,7 @@ FILES WRITTEN TO  ~/.studio-toolbar/
   pipeline_presets.json — named pipeline presets saved from Setup dialog
 """
 
-import os, json, re
+import os, json, re, math
 from PySide6 import QtWidgets, QtCore, QtGui
 from PySide6 import QtSvg
 import pymxs
@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.9.5"
+VERSION = "2.11.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -543,13 +543,468 @@ def _svg_textures(base, accent):
 </svg>"""
 
 def _svg_pastecam(base, accent):
-    """Paste Cam — camera body with a down arrow (import / paste from Camera Pin or BackplateLab)."""
+    """Paste From — a cube with an arrow coming in (cameras / objects from Camera Pin, BackplateLab, another Max)."""
     return f"""<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-  <rect x="1.5" y="10" width="14" height="10.5" rx="1.2" fill="none" stroke="{base}" stroke-width="1.4"/>
-  <polyline points="15.5,13 22.5,10 22.5,20.5 15.5,17.5" fill="none" stroke="{base}" stroke-width="1.3" stroke-linejoin="round"/>
-  <circle cx="7" cy="15.3" r="2.4" fill="none" stroke="{base}" stroke-width="1.2"/>
-  <line x1="8.5" y1="0.8" x2="8.5" y2="7.2" stroke="{accent}" stroke-width="1.6" stroke-linecap="round"/>
-  <polyline points="5.6,4.6 8.5,7.6 11.4,4.6" fill="none" stroke="{accent}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M14,8 L21,11.8 V19.4 L14,23.2 L7,19.4 V11.8 Z" fill="none" stroke="{base}" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M7,11.8 L14,15.6 L21,11.8 M14,15.6 V23.2" fill="none" stroke="{base}" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M14,8 L21,11.8 L14,15.6 L7,11.8 Z" fill="{base}" opacity="0.18"/>
+  <line x1="2" y1="1.5" x2="8.6" y2="8.1" stroke="{accent}" stroke-width="1.8" stroke-linecap="round"/>
+  <polyline points="3.6,8.4 8.9,8.4 8.9,3.1" fill="none" stroke="{accent}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"""
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Copy / Export — selection → Nuke / After Effects / Houdini / 3ds Max
+# ══════════════════════════════════════════════════════════════════════════════
+# An "item" is one selected object, read in Max frame by frame:
+#   {"kind": "camera" | "light" | "card" | "null", "name": str, "samples": [...],
+#    "film": mm (camera), "ltype": "point" | "spot" | "directional" (light),
+#    "size": (w, h) local bounding box in system units, no scale (card)}
+# A sample is one frame:
+#   {"frame": int, "x"/"y"/"z": unit world axes, "pos": pivot in system units,
+#    "scale": (sx, sy, sz), "hfov": deg (camera),
+#    "color": (r, g, b) 0-1, "intensity": multiplier, "falloff"/"hotspot": deg (light)}
+# The transform is the object's pivot. Cameras and spot / direct lights look down
+# their local -Z with +Y up, as in Nuke, AE and Houdini, so all kinds share the math.
+
+UNIT_TO_M = {"inches": 0.0254, "feet": 0.3048, "miles": 1609.344, "millimeters": 0.001,
+             "centimeters": 0.01, "meters": 1.0, "kilometers": 1000.0}
+AE_PX_PER_M = 100.0        # After Effects: 1 cm = 1 px; Max's world origin = comp centre
+
+def _v_norm(v):
+    l = math.sqrt(sum(c * c for c in v)) or 1.0
+    return tuple(c / l for c in v)
+
+def _v_len(v):
+    return math.sqrt(sum(c * c for c in v))
+
+def _v_cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+def _v_dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+def _unwrap(a, prev):
+    """Angle a (degrees) moved by ±360 to the closest of the previous frame (no flips)."""
+    if prev is None:
+        return a
+    while a - prev > 180.0: a -= 360.0
+    while a - prev < -180.0: a += 360.0
+    return a
+
+def _num(v, nd=6):
+    s = f"{v:.{nd}f}".rstrip("0").rstrip(".")
+    return "0" if s in ("", "-0") else s
+
+def _focal_from_hfov(hfov, film):
+    return film / (2.0 * math.tan(math.radians(hfov) / 2.0))
+
+def _safe_name(name):
+    n = re.sub(r"[^A-Za-z0-9_]", "_", str(name or "Object")).strip("_") or "Object"
+    return n if not n[0].isdigit() else "N_" + n
+
+def _is_static(rows):
+    return all(all(abs(a - b) < 1e-7 for a, b in zip(r, rows[0])) for r in rows[1:])
+
+def _items_range(items):
+    fr = [s["frame"] for it in items for s in it["samples"]]
+    a, b = min(fr), max(fr)
+    return f"{a}" if a == b else f"{a}-{b}"
+
+def _cone(s):
+    """(cone angle, inner angle) in degrees of a spot sample."""
+    fo = float(s.get("falloff") or 45.0)
+    ho = min(float(s.get("hotspot") or fo), fo)
+    return fo, ho
+
+# ── Nuke ──────────────────────────────────────────────────────────────────────
+def _nuke_from_max(v):
+    """Max (Z up) → Nuke / Houdini (Y up): same right, Max up = Y, Max forward (+Y) = -Z."""
+    return (v[0], v[2], -v[1])
+
+def _euler_zxy(R):
+    """Euler angles (rx, ry, rz) in degrees for Nuke's ZXY order: R = Ry · Rx · Rz."""
+    sa = max(-1.0, min(1.0, -R[1][2]))
+    a = math.asin(sa)
+    if abs(sa) < 0.9999999:
+        b = math.atan2(R[0][2], R[2][2])
+        c = math.atan2(R[1][0], R[1][1])
+    else:                                         # gimbal: looking straight up / down
+        c = 0.0
+        b = math.atan2(-R[2][0], R[0][0])
+    return [math.degrees(a), math.degrees(b), math.degrees(c)]
+
+def _nuke_trs(samples, m_per_unit):
+    """Per sample: translate (meters), rotate ZXY (deg, unwrapped)."""
+    trs, rots, prev = [], [], [None, None, None]
+    for s in samples:
+        cx, cy, cz = (_nuke_from_max(s[k]) for k in ("x", "y", "z"))
+        R = [[cx[i], cy[i], cz[i]] for i in range(3)]
+        rot = [_unwrap(r, p) for r, p in zip(_euler_zxy(R), prev)]
+        prev = rot
+        trs.append([c * m_per_unit for c in _nuke_from_max(s["pos"])])
+        rots.append(rot)
+    return trs, rots
+
+def _nk_knob(vals, frame0):
+    if _is_static([[v] for v in vals]):
+        return _num(vals[0])
+    return "{curve x%d %s}" % (frame0, " ".join(_num(v) for v in vals))
+
+def _nk_vec(rows, frame0):
+    return "{" + " ".join(_nk_knob([r[i] for r in rows], frame0) for i in range(len(rows[0]))) + "}"
+
+def _nuke_node(item, aspect, m_per_unit, xpos=0, label=""):
+    smp = item["samples"]
+    f0 = smp[0]["frame"]
+    trs, rots = _nuke_trs(smp, m_per_unit)
+    kind = item["kind"]
+    cls = {"camera": "Camera2", "light": "Light2", "card": "Card2", "null": "Axis2"}[kind]
+    lines = [f"{cls} {{", " inputs 0"]
+    if kind == "light":
+        lines.append(f" light_type {item.get('ltype', 'point')}")
+    lines += [" rot_order ZXY", f" translate {_nk_vec(trs, f0)}", f" rotate {_nk_vec(rots, f0)}"]
+    if kind == "camera":
+        film = item["film"]
+        lines += [f" focal {_nk_knob([_focal_from_hfov(s['hfov'], film) for s in smp], f0)}",
+                  f" haperture {_num(film)}", f" vaperture {_num(film / aspect if aspect else film)}"]
+    elif kind == "light":
+        lines += [f" color {_nk_vec([list(s['color']) for s in smp], f0)}",
+                  f" intensity {_nk_knob([s['intensity'] for s in smp], f0)}"]
+        if item.get("ltype") == "spot":
+            cones = [_cone(s) for s in smp]
+            lines += [f" cone_angle {_nk_knob([c[0] for c in cones], f0)}",
+                      f" cone_penumbra_angle {_nk_knob([c[1] - c[0] for c in cones], f0)}"]
+    elif kind == "card":
+        w, h = item["size"]
+        lines += [" image_aspect false",
+                  f" scaling {_nk_vec([[w * s['scale'][0] * m_per_unit, h * s['scale'][1] * m_per_unit, 1.0] for s in smp], f0)}"]
+    else:
+        lines.append(f" scaling {_nk_vec([list(s['scale']) for s in smp], f0)}")
+    lines.append(f" name {_safe_name(item['name'])}")
+    if label:
+        lines.append(' label "%s"' % label.replace('"', "'"))
+    lines += [" selected true", f" xpos {int(xpos)}", " ypos 0", "}"]
+    return lines
+
+def export_nuke(items, aspect, m_per_unit):
+    """Nuke nodes (nk text, paste with Ctrl+V): Camera2 / Light2 / Card2 / Axis2, one per item."""
+    lines = ["set cut_paste_input [stack 0]", "version 15.0 v1"]
+    rng = _items_range(items)
+    for i, it in enumerate(items):
+        lines += _nuke_node(it, aspect, m_per_unit, xpos=i * 110, label=f"from 3ds Max · {rng}")
+    return "\n".join(lines) + "\n"
+
+def cam_to_nuke(samples, name, film, aspect, m_per_unit, label=""):
+    """One camera as a Nuke Camera2 node (kept for the tests / single camera)."""
+    item = {"kind": "camera", "name": name, "film": film, "samples": samples}
+    lines = ["set cut_paste_input [stack 0]", "version 15.0 v1"] + _nuke_node(item, aspect, m_per_unit, 0, label)
+    return "\n".join(lines) + "\n"
+
+# ── After Effects ─────────────────────────────────────────────────────────────
+def _ae_from_max(v):
+    """Max (Z up) → After Effects (Y down, Z away from the viewer)."""
+    return (v[0], -v[2], v[1])
+
+def _euler_ae(R):
+    """After Effects X / Y / Z Rotation (degrees) for R = Rx · Ry · Rz in AE axes
+    (the order AE builds a layer's rotation in; same as Blender's ZYX euler)."""
+    sb = max(-1.0, min(1.0, R[0][2]))
+    b = math.asin(sb)
+    if abs(sb) < 0.9999999:
+        a = math.atan2(-R[1][2], R[2][2])
+        c = math.atan2(-R[0][1], R[0][0])
+    else:                                         # gimbal
+        c = 0.0
+        a = math.atan2(R[2][1], R[1][1])
+    return [math.degrees(a), math.degrees(b), math.degrees(c)]
+
+def _ae_keys(item, m_per_unit, px_per_m=AE_PX_PER_M):
+    """Per frame: [frame, x, y, z (px from the comp centre), rx, ry, rz (deg), *extras]
+    for an AE 3D layer with Auto-Orient Off and Orientation 0. Extras:
+    camera [zoom / (comp width / 2)] · light [r, g, b, intensity %, cone, feather %] ·
+    card / null [scale x %, y %, z %]."""
+    k = m_per_unit * px_per_m
+    keys, prev = [], [None, None, None]
+    for s in item["samples"]:
+        p = _ae_from_max(s["pos"])
+        # AE layer axes: X right, Y down, Z away (Max: +X right, +Y up, +Z toward a camera / light's back)
+        right = _ae_from_max(s["x"])
+        down = _ae_from_max(tuple(-c for c in s["y"]))
+        fwd = _ae_from_max(tuple(-c for c in s["z"]))
+        R = [[right[i], down[i], fwd[i]] for i in range(3)]
+        rot = [_unwrap(r, q) for r, q in zip(_euler_ae(R), prev)]
+        prev = rot
+        row = [s["frame"]] + [round(c * k, 5) for c in p] + [round(r, 6) for r in rot]
+        if item["kind"] == "camera":
+            row.append(round(1.0 / math.tan(math.radians(s["hfov"]) / 2.0), 8))
+        elif item["kind"] == "light":
+            fo, ho = _cone(s)
+            row += [round(c, 5) for c in s["color"]] + [round(s["intensity"] * 100.0, 4),
+                    round(fo, 4), round((fo - ho) / fo * 100.0 if fo else 0.0, 4)]
+        else:
+            row += [round(c * 100.0, 5) for c in s["scale"]]
+        keys.append(row)
+    if _is_static([kk[1:] for kk in keys]):
+        keys = keys[:1]
+    return keys
+
+_AE_JSX = r'''// Studio Toolbar · Copy → After Effects
+(function () {
+    var ITEMS = %s;
+    var fps = %s, W = %d, H = %d, PAR = %s, first = %d, last = %d;
+    // Project Settings › Frame Count: "Start at 0" or "Start at 1" shifts every frame number shown
+    var base = 0;
+    try { base = app.project.displayStartFrame || 0; } catch (e) {}
+    function startFrame(c) {   // first frame of the comp as AE counts it (truncated, like AE)
+        var f;
+        try { f = c.displayStartFrame; } catch (e) {}
+        return (typeof f == "number") ? f : Math.floor(c.displayStartTime * fps + 0.001);
+    }
+    var comp = app.project.activeItem;
+    if (!(comp && comp instanceof CompItem)) {
+        comp = app.project.items.addComp(ITEMS[0].name, W, H, PAR, Math.max((last - first + 1) / fps, 1), fps);
+        // AE truncates the start time to a frame: 1001 / 24 came back as 1000. Integer frame when the
+        // version has it, otherwise a hair past the frame so it can't fall to the one before
+        var hasFrame = false;
+        try { hasFrame = (typeof comp.displayStartFrame == "number"); } catch (e) {}
+        comp.displayStartTime = (first - base + 0.01) / fps;
+        if (hasFrame) { try { comp.displayStartFrame = first - base; } catch (e) {} }
+        comp.openInViewer();
+    }
+    app.beginUndoGroup("Copy from 3ds Max");
+    // Always the Max frame numbers (900 → 900, 1001 → 1001). If the animation runs past the end of
+    // the comp, the comp gets longer; frames before its start stay outside it (growing it backwards
+    // would move every layer already in the comp)
+    var cs = startFrame(comp) + base, off = cs;
+    var need = (last - cs + 1) / fps;
+    if (need > comp.duration) { try { comp.duration = need; } catch (e) {} }
+    var cx = comp.width / 2, cy = comp.height / 2, zw = comp.width / 2;
+    var LT = {point: LightType.POINT, spot: LightType.SPOT, directional: LightType.PARALLEL};
+
+    function put(prop, t, vals) {
+        if (!prop) return;
+        if (t.length == 1) prop.setValue(vals[0]);
+        else prop.setValuesAtTimes(t, vals);
+    }
+    function col(keys, i) { var a = []; for (var n = 0; n < keys.length; n++) a.push(keys[n][i]); return a; }
+
+    for (var l = 1; l <= comp.numLayers; l++) comp.layer(l).selected = false;
+    var made = [];
+    for (var it = ITEMS.length - 1; it >= 0; it--) {
+        var D = ITEMS[it], K = D.keys, lay;
+        if (D.kind == "camera") lay = comp.layers.addCamera(D.name, [cx, cy]);
+        else if (D.kind == "light") { lay = comp.layers.addLight(D.name, [cx, cy]); lay.lightType = LT[D.ltype] || LightType.POINT; }
+        else if (D.kind == "card") { lay = comp.layers.addSolid([0.5, 0.5, 0.5], D.name, D.w, D.h, comp.pixelAspect); lay.threeDLayer = true; }
+        else { lay = comp.layers.addNull(); lay.name = D.name; lay.threeDLayer = true; }
+        try { lay.autoOrient = AutoOrientType.NO_AUTO_ORIENT; } catch (e) {}
+        var tr = lay.property("ADBE Transform Group");
+        var t = [], pos = [];
+        for (var i = 0; i < K.length; i++) {
+            t.push((K[i][0] - off) / fps);
+            pos.push([cx + K[i][1], cy + K[i][2], K[i][3]]);
+        }
+        put(tr.property("ADBE Position"), t, pos);
+        if (!(D.kind == "light" && D.ltype == "point")) {
+            put(tr.property("ADBE Rotate X"), t, col(K, 4));
+            put(tr.property("ADBE Rotate Y"), t, col(K, 5));
+            put(tr.property("ADBE Rotate Z"), t, col(K, 6));
+        }
+        if (D.kind == "camera") {
+            var z = []; for (var a = 0; a < K.length; a++) z.push(zw * K[a][7]);
+            put(lay.property("ADBE Camera Options Group").property("ADBE Camera Zoom"), t, z);
+        } else if (D.kind == "light") {
+            var lo = lay.property("ADBE Light Options Group"), c = [];
+            for (var b = 0; b < K.length; b++) c.push([K[b][7], K[b][8], K[b][9]]);
+            put(lo.property("ADBE Light Color"), t, c);
+            put(lo.property("ADBE Light Intensity"), t, col(K, 10));
+            if (D.ltype == "spot") {
+                put(lo.property("ADBE Light Cone Angle"), t, col(K, 11));
+                put(lo.property("ADBE Light Cone Feather 2"), t, col(K, 12));
+            }
+        } else {
+            var sc = []; for (var d = 0; d < K.length; d++) sc.push([K[d][7], K[d][8], K[d][9]]);
+            put(tr.property("ADBE Scale"), t, sc);
+        }
+        if (t.length > 1) {   // straight path between the per-frame position keys
+            var P = tr.property("ADBE Position");
+            for (var n = 1; n <= P.numKeys; n++) P.setSpatialTangentsAtKey(n, [0, 0, 0], [0, 0, 0]);
+        }
+        made.push(lay);
+    }
+    for (var m = 0; m < made.length; m++) made[m].selected = true;
+    app.endUndoGroup();
+})();
+'''
+
+def export_ae_jsx(items, fps, width, height, m_per_unit, par=1.0, px_per_m=AE_PX_PER_M):
+    """ExtendScript that adds the items to the active comp of After Effects (or a new comp):
+    camera → One-Node Camera, light → Point / Spot / Parallel light, geometry → 3D solid of
+    its size, helper → 3D null. Auto-Orient Off, keys per frame."""
+    data = []
+    for it in items:
+        d = {"kind": it["kind"], "name": _safe_name(it["name"]), "keys": _ae_keys(it, m_per_unit, px_per_m)}
+        if it["kind"] == "light":
+            d["ltype"] = it.get("ltype", "point")
+        if it["kind"] == "card":
+            k = m_per_unit * px_per_m
+            d["w"] = int(max(1, min(30000, round(it["size"][0] * k))))
+            d["h"] = int(max(1, min(30000, round(it["size"][1] * k))))
+        data.append(d)
+    fr = [s["frame"] for it in items for s in it["samples"]]
+    return _AE_JSX % (json.dumps(data, separators=(",", ":")), _num(fps, 4), int(width), int(height),
+                      _num(par), min(fr), max(fr))
+
+def cam_to_ae_jsx(samples, name, fps, width, height, m_per_unit, par=1.0):
+    return export_ae_jsx([{"kind": "camera", "name": name, "samples": samples}], fps, width, height, m_per_unit, par)
+
+def find_after_effects():
+    """Newest AfterFX.exe installed (C:\\Program Files\\Adobe\\Adobe After Effects <version>)."""
+    import glob
+    roots = [os.environ.get("ProgramFiles", r"C:\Program Files"), r"C:\Program Files"]
+    found = []
+    for r in dict.fromkeys(roots):
+        found += glob.glob(os.path.join(r, "Adobe", "Adobe After Effects*", "Support Files", "AfterFX.exe"))
+    def ver(p):
+        m = re.search(r"After Effects[^\\/]*?(\d{4}|\d+(?:\.\d+)?)", p)
+        return float(m.group(1)) if m else 0.0
+    return sorted(found, key=ver)[-1] if found else ""
+
+# ── Houdini ──────────────────────────────────────────────────────────────────
+_HOU_CODE = '''import hou
+ITEMS = %s
+made = []
+for D in ITEMS:
+    kind = D["kind"]
+    n = hou.node("/obj").createNode({"camera": "cam", "light": "hlight"}.get(kind, "null"), D["name"])
+    for p, v in D.get("set", {}).items():
+        try:
+            n.parm(p).set(v)
+        except Exception:
+            pass
+    names = ["tx", "ty", "tz", "rx", "ry", "rz"] + D["extra"]
+    anim = len(D["keys"]) > 1
+    prev = None
+    for k in D["keys"]:
+        f, rows, ex = k[0], k[1], k[2:]
+        m = hou.Matrix4([rows[0] + [0.0], rows[1] + [0.0], rows[2] + [0.0], rows[3] + [1.0]])
+        r = list(m.extractRotates("srt", "xyz"))
+        if prev:
+            r = [a + 360.0 * round((b - a) / 360.0) for a, b in zip(r, prev)]
+        prev = r
+        for p, v in zip(names, list(m.extractTranslates("srt")) + r + ex):
+            parm = n.parm(p)
+            if parm is None:
+                continue
+            if anim:
+                kf = hou.Keyframe()
+                kf.setFrame(f)
+                kf.setValue(v)
+                parm.setKeyframe(kf)
+            else:
+                parm.set(v)
+    n.moveToGoodPosition()
+    made.append(n)
+for i, n in enumerate(made):
+    n.setSelected(True, clear_all_selected=(i == 0))
+print("Copy: created " + ", ".join(n.path() for n in made))
+'''
+
+def export_houdini(items, width, height, m_per_unit, par=1.0):
+    """One line of Python for Houdini's Python Shell (Windows › Python Shell, paste, Enter):
+    camera → cam, light → hlight, anything else → null (with its scale). Meters, Y up."""
+    data = []
+    for it in items:
+        kind, smp = it["kind"], it["samples"]
+        d = {"kind": kind, "name": _safe_name(it["name"]), "set": {}, "extra": []}
+        if kind == "camera":
+            d["set"] = {"resx": int(width), "resy": int(height), "aspect": par, "aperture": round(it["film"], 6)}
+            d["extra"] = ["focal"]
+        elif kind == "light":
+            lt = it.get("ltype", "point")
+            d["set"] = {"light_type": {"directional": "distant"}.get(lt, "point"), "coneenable": 1 if lt == "spot" else 0}
+            d["extra"] = ["light_colorr", "light_colorg", "light_colorb", "light_intensity"]
+            if lt == "spot":
+                d["extra"] += ["coneangle", "conedelta"]
+        else:
+            d["extra"] = ["sx", "sy", "sz"]
+        keys = []
+        for s in smp:
+            rows = [list(_nuke_from_max(s[a])) for a in ("x", "y", "z")]      # Houdini axes = Nuke axes
+            rows.append([c * m_per_unit for c in _nuke_from_max(s["pos"])])
+            rows = [[round(c, 7) for c in r] for r in rows]
+            if kind == "camera":
+                ex = [round(_focal_from_hfov(s["hfov"], it["film"]), 6)]
+            elif kind == "light":
+                ex = [round(c, 5) for c in s["color"]] + [round(s["intensity"], 5)]
+                if it.get("ltype") == "spot":
+                    fo, ho = _cone(s)
+                    ex += [round(fo, 4), round(fo - ho, 4)]
+            elif kind == "card":
+                w, h = it["size"]
+                ex = [round(w * s["scale"][0] * m_per_unit, 6), round(h * s["scale"][1] * m_per_unit, 6), 1.0]
+            else:
+                ex = [round(c, 6) for c in s["scale"]]
+            keys.append([s["frame"], rows] + ex)
+        if _is_static([[v for r in k[1] for v in r] + k[2:] for k in keys]):
+            keys = keys[:1]
+        d["keys"] = keys
+        data.append(d)
+    code = _HOU_CODE % json.dumps(data, separators=(",", ":"))
+    return "exec(%r)  # Studio Toolbar · Copy → Houdini" % code
+
+def cam_to_houdini(samples, name, film, width, height, m_per_unit, par=1.0):
+    return export_houdini([{"kind": "camera", "name": name, "film": film, "samples": samples}],
+                          width, height, m_per_unit, par)
+
+# ── 3ds Max (read back by Paste Cam) ─────────────────────────────────────────
+def export_max(items, m_per_unit, header):
+    """MAXScript that rebuilds the items in another Max (any units: written in meters):
+    cameras as Free Cameras (FOV keys), everything else as Point helpers with its transform."""
+    def row(v):
+        return "[" + ",".join(_num(c, 7) for c in v) + "]"
+
+    def tm(s, scaled):
+        sc = s.get("scale", (1.0, 1.0, 1.0)) if scaled else (1.0, 1.0, 1.0)
+        ax = [tuple(c * sc[i] for c in s[a]) for i, a in enumerate(("x", "y", "z"))]
+        p = tuple(c * m_per_unit for c in s["pos"])
+        return f"matrix3 {row(ax[0])} {row(ax[1])} {row(ax[2])} ({row(p)} * k)"
+
+    lines = [f"-- {header}", "-- positions in meters, Z up", "(", '  local k = units.decodeValue "1m"', "  local c"]
+    for it in items:
+        smp, cam = it["samples"], it["kind"] == "camera"
+        nm = _safe_name(it["name"])
+        if cam:
+            lines += [f'  c = Freecamera name:(uniqueName "{nm}_") fovType:1', "  c.wirecolor = color 90 200 210"]
+        else:
+            lines += [f'  c = Point name:(uniqueName "{nm}_") size:(10 * k / 100.0) box:true cross:true',
+                      "  c.wirecolor = color 230 180 60"]
+        vals = [list(s["x"]) + list(s["y"]) + list(s["pos"]) + list(s.get("scale", (1, 1, 1))) + [s.get("hfov", 0)] for s in smp]
+        if _is_static(vals):
+            s = smp[0]
+            lines.append(f"  c.transform = {tm(s, not cam)}")
+            if cam:
+                lines.append(f"  c.fov = {_num(s['hfov'])}")
+        else:
+            lines.append("  with animate on (")
+            for s in smp:
+                extra = f"; c.fov = {_num(s['hfov'])}" if cam else ""
+                lines.append(f"    at time {s['frame']} (c.transform = {tm(s, not cam)}{extra})")
+            lines.append("  )")
+    lines += ["  c", ")", ""]
+    return "\n".join(lines)
+
+def cam_to_max(samples, name, film, m_per_unit, header):
+    return export_max([{"kind": "camera", "name": name, "film": film, "samples": samples}], m_per_unit, header)
+
+
+def _svg_copycam(base, accent):
+    """Send To — a cube with an arrow going out (selection → Nuke / After Effects / Houdini / Max)."""
+    return f"""<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+  <path d="M10,8 L17,11.8 V19.4 L10,23.2 L3,19.4 V11.8 Z" fill="none" stroke="{base}" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M3,11.8 L10,15.6 L17,11.8 M10,15.6 V23.2" fill="none" stroke="{base}" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M10,8 L17,11.8 L10,15.6 L3,11.8 Z" fill="{base}" opacity="0.18"/>
+  <line x1="14.6" y1="8.4" x2="21.8" y2="1.2" stroke="{accent}" stroke-width="1.8" stroke-linecap="round"/>
+  <polyline points="16.2,1.2 21.8,1.2 21.8,6.8" fill="none" stroke="{accent}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>"""
 
 def _svg_bakecam(base, accent):
@@ -713,6 +1168,170 @@ class SvgLabelButton(QtWidgets.QPushButton):
 
 
 # ── IconToolButton — square, icon only, no text overlay ───────────────────────
+# ══════════════════════════════════════════════════════════════════════════════
+#  Menus with icons — TOOLS ▾, Send To, Paste From, right-click
+# ══════════════════════════════════════════════════════════════════════════════
+MENU_QSS = f"""
+QMenu {{
+    background-color: #2b2b2b; color: {MX_TEXT};
+    border: 1px solid #575757; padding: 4px 0;
+    font-family: "Tahoma","Segoe UI",sans-serif; font-size: 9pt;
+}}
+QMenu::item {{ padding: 5px 28px 5px 8px; margin: 0 4px; border-radius: 2px; }}
+QMenu::item:selected {{ background-color: {MX_SEL_BG}; color: #ffffff; }}
+QMenu::item:disabled {{ color: #6c6c6c; }}
+QMenu::icon {{ padding-left: 6px; }}
+QMenu::separator {{ height: 1px; background: #444444; margin: 4px 10px; }}
+QMenu::indicator {{ width: 12px; height: 12px; padding-left: 6px; }}
+QMenu QLabel {{ background: transparent; }}
+"""
+
+# 16 px glyphs for menu items: fn(base, accent) → svg (viewBox 16)
+def _g(body):
+    return lambda b, a: f'<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">{body.format(b=b, a=a)}</svg>'
+
+G_OVERSCAN = _g('<rect x="1" y="1" width="14" height="14" fill="none" stroke="{a}" stroke-width="1" stroke-dasharray="2 1.5"/>'
+                '<rect x="4" y="4.5" width="8" height="7" fill="none" stroke="{b}" stroke-width="1.4"/>')
+G_TEXTURES = _g('<rect x="2" y="2" width="12" height="12" fill="none" stroke="{b}" stroke-width="1.2"/>'
+                '<rect x="2" y="2" width="6" height="6" fill="{a}" opacity="0.8"/><rect x="8" y="8" width="6" height="6" fill="{a}" opacity="0.8"/>')
+G_BAKECAM = _g('<rect x="1" y="3" width="9" height="7" rx="1" fill="none" stroke="{b}" stroke-width="1.3"/>'
+               '<polyline points="10,5 15,3 15,10 10,8" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+               '<circle cx="2.5" cy="14" r="1.2" fill="{a}"/><circle cx="8" cy="14" r="1.2" fill="{a}"/><circle cx="13.5" cy="14" r="1.2" fill="{a}"/>')
+G_SCRIPT = _g('<path d="M3,1.5 H10 L13,4.5 V14.5 H3 Z" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+              '<path d="M10,1.5 V4.5 H13" fill="none" stroke="{b}" stroke-width="1.1"/>'
+              '<line x1="5" y1="7.5" x2="11" y2="7.5" stroke="{a}" stroke-width="1.2"/><line x1="5" y1="10" x2="11" y2="10" stroke="{a}" stroke-width="1.2"/>'
+              '<line x1="5" y1="12.5" x2="9" y2="12.5" stroke="{a}" stroke-width="1.2"/>')
+G_FOLDER = _g('<path d="M1.5,3.5 H6 L7.5,5 H14.5 V13.5 H1.5 Z" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+              '<line x1="1.5" y1="7" x2="14.5" y2="7" stroke="{a}" stroke-width="1.1"/>')
+G_GEAR = _g('<circle cx="8" cy="8" r="2.3" fill="none" stroke="{a}" stroke-width="1.3"/>'
+            '<path d="M8,1.5 V3.5 M8,12.5 V14.5 M1.5,8 H3.5 M12.5,8 H14.5 M3.4,3.4 L4.8,4.8 M11.2,11.2 L12.6,12.6 M3.4,12.6 L4.8,11.2 M11.2,4.8 L12.6,3.4" '
+            'stroke="{b}" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="8" r="4.6" fill="none" stroke="{b}" stroke-width="1.2"/>')
+# apps (generic glyphs, not their logos)
+G_NODES = _g('<line x1="4" y1="4" x2="8" y2="12" stroke="{b}" stroke-width="1.2"/><line x1="12" y1="4" x2="8" y2="12" stroke="{b}" stroke-width="1.2"/>'
+             '<rect x="1.5" y="1.5" width="5" height="4" rx="1" fill="#2b2b2b" stroke="{b}" stroke-width="1.2"/>'
+             '<rect x="9.5" y="1.5" width="5" height="4" rx="1" fill="#2b2b2b" stroke="{b}" stroke-width="1.2"/>'
+             '<rect x="5.5" y="10.5" width="5" height="4" rx="1" fill="{a}"/>')
+G_LAYERS = _g('<path d="M8,1.5 L14.5,4.8 L8,8.1 L1.5,4.8 Z" fill="{a}" opacity="0.85"/>'
+              '<path d="M1.5,8 L8,11.3 L14.5,8" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+              '<path d="M1.5,11 L8,14.3 L14.5,11" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>')
+G_PROC = _g('<path d="M8,1.5 L13.6,4.75 V11.25 L8,14.5 L2.4,11.25 V4.75 Z" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+            '<circle cx="8" cy="5" r="1.4" fill="{a}"/><circle cx="5.2" cy="10" r="1.4" fill="{a}"/><circle cx="10.8" cy="10" r="1.4" fill="{a}"/>'
+            '<path d="M8,5 L5.2,10 L10.8,10 Z" fill="none" stroke="{a}" stroke-width="0.9"/>')
+G_CUBE = _g('<path d="M8,1.5 L14,4.8 V11.2 L8,14.5 L2,11.2 V4.8 Z" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+            '<path d="M2,4.8 L8,8.1 L14,4.8 M8,8.1 V14.5" fill="none" stroke="{b}" stroke-width="1.1"/>'
+            '<path d="M8,1.5 L14,4.8 L8,8.1 L2,4.8 Z" fill="{a}" opacity="0.7"/>')
+# what is copied
+G_CAMERA = _g('<rect x="1" y="4" width="10" height="8" rx="1.2" fill="none" stroke="{b}" stroke-width="1.3"/>'
+              '<polyline points="11,6.5 15,4.5 15,11.5 11,9.5" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+              '<circle cx="6" cy="8" r="1.7" fill="{a}"/>')
+G_LIGHT = _g('<path d="M8,1.5 A4.3,4.3 0 0 1 10.6,9.3 V11 H5.4 V9.3 A4.3,4.3 0 0 1 8,1.5 Z" fill="{a}" opacity="0.9"/>'
+             '<line x1="5.6" y1="12.7" x2="10.4" y2="12.7" stroke="{b}" stroke-width="1.2"/><line x1="6.5" y1="14.5" x2="9.5" y2="14.5" stroke="{b}" stroke-width="1.2"/>')
+G_CARD = _g('<path d="M3,3.5 L13.5,2 L13,12.5 L2.5,14 Z" fill="{a}" opacity="0.35" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>')
+G_NULL = _g('<line x1="8" y1="8" x2="8" y2="1.8" stroke="{b}" stroke-width="1.3"/><line x1="8" y1="8" x2="14" y2="11" stroke="{b}" stroke-width="1.3"/>'
+            '<line x1="8" y1="8" x2="2" y2="11" stroke="{b}" stroke-width="1.3"/><circle cx="8" cy="8" r="1.8" fill="{a}"/>')
+G_RANGE = _g('<line x1="1.5" y1="8" x2="14.5" y2="8" stroke="{b}" stroke-width="1.2"/>'
+             '<rect x="3.5" y="5" width="9" height="6" rx="1" fill="{a}" opacity="0.8"/>'
+             '<line x1="1.5" y1="4" x2="1.5" y2="12" stroke="{b}" stroke-width="1.2"/><line x1="14.5" y1="4" x2="14.5" y2="12" stroke="{b}" stroke-width="1.2"/>')
+G_FRAME = _g('<line x1="1.5" y1="8" x2="14.5" y2="8" stroke="{b}" stroke-width="1.2"/>'
+             '<path d="M8,3 L11,6 L8,13 L5,6 Z" fill="{a}"/>')
+G_PASTE = _g('<rect x="2.5" y="3" width="11" height="12" rx="1.2" fill="none" stroke="{b}" stroke-width="1.2"/>'
+             '<rect x="5.5" y="1.5" width="5" height="3" rx="0.8" fill="#2b2b2b" stroke="{b}" stroke-width="1.1"/>'
+             '<line x1="8" y1="6.5" x2="8" y2="12" stroke="{a}" stroke-width="1.5" stroke-linecap="round"/>'
+             '<polyline points="5.6,9.8 8,12.2 10.4,9.8" fill="none" stroke="{a}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>')
+G_PIN = _g('<circle cx="8" cy="6" r="3.8" fill="none" stroke="{b}" stroke-width="1.3"/><circle cx="8" cy="6" r="1.4" fill="{a}"/>'
+           '<line x1="8" y1="9.8" x2="8" y2="15" stroke="{b}" stroke-width="1.3" stroke-linecap="round"/>')
+G_PLATE = _g('<rect x="1.5" y="3" width="13" height="10" rx="1" fill="none" stroke="{b}" stroke-width="1.2"/>'
+             '<path d="M2,12.5 L6,7.5 L9,10.5 L11,8.5 L14,12.5 Z" fill="{a}" opacity="0.8"/><circle cx="11" cy="5.8" r="1.2" fill="{b}"/>')
+
+KIND_GLYPH = {"camera": G_CAMERA, "light": G_LIGHT, "card": G_CARD, "null": G_NULL}
+
+def menu_icon(glyph, base=IC_BASE, accent=IC_ACCENT, size=16):
+    """QIcon from a glyph, crisp on high-DPI, white when the item is highlighted."""
+    def pix(b):
+        p = _svg_to_pixmap(glyph(b, accent), size * 2)
+        p.setDevicePixelRatio(2.0)
+        return p
+    icon = QtGui.QIcon()
+    icon.addPixmap(pix(base), QtGui.QIcon.Normal)
+    icon.addPixmap(pix("#ffffff"), QtGui.QIcon.Active)
+    icon.addPixmap(pix("#666666"), QtGui.QIcon.Disabled)
+    return icon
+
+def styled_menu(parent):
+    m = QtWidgets.QMenu(parent)
+    m.setStyleSheet(MENU_QSS)
+    m.setToolTipsVisible(True)
+    m.setSeparatorsCollapsible(False)
+    return m
+
+def menu_section(menu, title, accent=IC_ACCENT, first=False):
+    """Small coloured caption that groups the items below it."""
+    lab = QtWidgets.QLabel(title.upper())
+    lab.setStyleSheet(f"color: {accent}; font-size: 7pt; font-weight: bold; letter-spacing: 1px;"
+                      f"padding: {2 if first else 6}px 14px 2px 14px;")
+    act = QtWidgets.QWidgetAction(menu)
+    act.setDefaultWidget(lab)
+    act.setEnabled(False)
+    menu.addAction(act)
+    return act
+
+def menu_item(menu, text, glyph=None, accent=IC_ACCENT, tip="", slot=None, hint="", enabled=True, bold=False):
+    """Item with a glyph, an optional right-aligned hint (after a tab) and a tooltip."""
+    act = menu.addAction(f"{text}\t{hint}" if hint else text)
+    if glyph:
+        act.setIcon(menu_icon(glyph, accent=accent))
+    if tip:
+        act.setToolTip(tip)
+    if slot:
+        act.triggered.connect(lambda checked=False: slot())
+    act.setEnabled(enabled)
+    if bold:
+        f = act.font(); f.setBold(True); act.setFont(f)
+    return act
+
+class _PixmapDot(QtWidgets.QWidget):
+    """A pixmap painted as is (a QLabel inside a disabled menu row would grey it out)."""
+    def __init__(self, pix):
+        super().__init__()
+        self._pix = pix
+        self.setFixedSize(14, 14)
+
+    def paintEvent(self, e):
+        QtGui.QPainter(self).drawPixmap(0, 0, self._pix)
+
+def menu_banner(menu, title, chips=(), note="", accent=IC_ACCENT):
+    """Header: a title and a row of [icon count] chips or a dim note."""
+    w = QtWidgets.QWidget()
+    v = QtWidgets.QVBoxLayout(w)
+    v.setContentsMargins(14, 4, 14, 6)
+    v.setSpacing(4)
+    t = QtWidgets.QLabel(title)
+    t.setStyleSheet(f"color: #f0f0f0; font-size: 9pt; font-weight: bold;")
+    v.addWidget(t)
+    if chips:
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(10)
+        for glyph, text in chips:
+            row.addWidget(_PixmapDot(menu_icon(glyph, accent=accent).pixmap(14, 14)))
+            lab = QtWidgets.QLabel(text)
+            lab.setStyleSheet(f"color: {MX_TEXT}; font-size: 8pt;")
+            row.addWidget(lab)
+            row.addSpacing(4)
+        row.addStretch(1)
+        v.addLayout(row)
+    if note:
+        n = QtWidgets.QLabel(note)
+        n.setWordWrap(True)
+        n.setMaximumWidth(330)
+        n.setStyleSheet(f"color: {MX_TEXT_DIM}; font-size: 8pt;")
+        v.addWidget(n)
+    act = QtWidgets.QWidgetAction(menu)
+    act.setDefaultWidget(w)
+    act.setEnabled(False)
+    menu.addAction(act)
+    return act
+
+
 class IconToolButton(QtWidgets.QPushButton):
     def __init__(self, svg_fn, bg=MX_BG, bg_hover=MX_BG_BTN_HO,
                  base_color=IC_BASE, accent_color=IC_ACCENT, parent=None):
@@ -1260,23 +1879,25 @@ class StudioToolbar(QtWidgets.QWidget):
         L.addWidget(self.btn_tools_menu)
         L.addSpacing(4)
 
-        self.btn_overscan  = IconToolButton(_svg_overscan,  accent_color=IC_ACCENT)
         self.btn_img_plane = IconToolButton(_svg_imgplane,  accent_color=IC_ACCENT2)
         self.btn_rem_back  = IconToolButton(_svg_remback,   accent_color=IC_ACCENT)
-        # Show Textures and Bake Camera live in the TOOLS ▾ menu and the right-click menu (not on the bar)
+        # Overscan, Show Textures and Bake Camera live in the TOOLS ▾ menu and the right-click menu (not on the bar)
         self.btn_paste_cam = IconToolButton(_svg_pastecam, base_color=MX_TEXT, accent_color=IC_ACCENT)
+        self.btn_copy_cam  = IconToolButton(_svg_copycam,  base_color=MX_TEXT, accent_color=IC_ACCENT2)
         self.btn_lookdev   = IconToolButton(_svg_lookdev,   accent_color=IC_ACCENT)
         self.btn_library   = LibraryIconButton()
 
-        self.btn_overscan.setToolTip("Overscan\nAdjusts camera overscan — adds bleed area outside the render frame")
         self.btn_img_plane.setToolTip("Image Plane\nCreates a reference image plane inside the active viewport")
         self.btn_rem_back.setToolTip("Remove Background\nRemoves/hides the environment background from the scene")
-        self.btn_paste_cam.setToolTip("Paste Cam: creates the camera copied from 3D Camera Pin or BackplateLab")
+        self.btn_paste_cam.setToolTip("Paste From\nCreates what was copied in 3D Camera Pin, BackplateLab or Send To (another Max):\n"
+                                      "cameras and helpers, with their animation")
+        self.btn_copy_cam.setToolTip("Send To\nSends the selection — cameras, lights, objects (as cards / solids, from their pivot) —\n"
+                                     "with its animation to Nuke, After Effects, Houdini or another 3ds Max. No files")
         self.btn_lookdev.setToolTip("Lookdev Rig\nSelect an asset — builds camera, chrome/grey balls, colour chart and HDRI dome (turntable)")
         self.btn_library.setToolTip("Studio Library MAX\nOpens the pose/animation library manager")
 
-        for b in [self.btn_overscan, self.btn_img_plane, self.btn_rem_back,
-                  self.btn_paste_cam, self.btn_lookdev]:
+        for b in [self.btn_img_plane, self.btn_rem_back,
+                  self.btn_paste_cam, self.btn_copy_cam, self.btn_lookdev]:
             L.addWidget(b)
             L.addSpacing(3)
         L.addSpacing(4)
@@ -1544,10 +2165,10 @@ class StudioToolbar(QtWidgets.QWidget):
 
     # ── signals ───────────────────────────────────────────────────────────────
     def _connect_signals(self):
-        self.btn_overscan.clicked.connect(lambda: self._run_smart_script(PATH_OVERSCAN))
         self.btn_img_plane.clicked.connect(lambda: self._run_smart_script(PATH_IMAGE_PLANE))
         self.btn_rem_back.clicked.connect(lambda: self._run_smart_script(PATH_REMOVE_BACK))
-        self.btn_paste_cam.clicked.connect(self._paste_camera_pin)
+        self.btn_paste_cam.clicked.connect(self._open_paste_menu)
+        self.btn_copy_cam.clicked.connect(self._open_copy_cam_menu)
         # Right-click on the toolbar background: extra tools (Show Textures…)
         self.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._toolbar_context_menu)
@@ -1652,7 +2273,7 @@ class StudioToolbar(QtWidgets.QWidget):
         for d in entries:
             sub = os.path.join(folder, d)
             if os.path.isdir(sub) and not d.startswith(("_", ".")):
-                sm = menu.addMenu(self._tool_label(d))
+                sm = menu.addMenu(menu_icon(G_FOLDER, accent=IC_ACCENT2), self._tool_label(d))
                 sm.setToolTipsVisible(True)
                 n = self._fill_tools_menu(sm, sub)
                 if n == 0: menu.removeAction(sm.menuAction())
@@ -1662,66 +2283,56 @@ class StudioToolbar(QtWidgets.QWidget):
             if (os.path.isfile(full) and f.lower().endswith((".ms", ".mse", ".py"))
                     and not f.startswith(("_", "."))):
                 act = menu.addAction(self._tool_label(f))
+                act.setIcon(menu_icon(G_SCRIPT, accent=IC_ACCENT if f.lower().endswith(".py") else IC_ACCENT2))
                 tip = self._tool_description(full)
                 act.setToolTip(f"{tip}\n\n{f}" if tip else f)
                 act.triggered.connect(lambda checked=False, p=full: self._run_smart_script(p))
                 count += 1
         return count
 
+    def _add_builtin_tools(self, menu):
+        menu_section(menu, "Camera", first=True)
+        menu_item(menu, "Overscan", G_OVERSCAN, tip="Adjusts camera overscan — adds bleed area outside the render frame",
+                  slot=lambda: self._run_smart_script(PATH_OVERSCAN))
+        menu_item(menu, "Bake Camera", G_BAKECAM,
+                  tip="Select any camera (Alembic too) — bakes its transform and FOV into a native Standard, Physical or V-Ray camera",
+                  slot=lambda: self._run_smart_script(PATH_BAKE_CAM))
+        menu_section(menu, "Viewport", accent=IC_ACCENT2)
+        menu_item(menu, "Show Textures (toggle)", G_TEXTURES, accent=IC_ACCENT2,
+                  tip="Toggles texture display for every material in the viewport",
+                  slot=lambda: self._run_smart_script(PATH_TEXTURES))
+
     def _open_tools_menu(self):
         tools_dir = PATH_TOOLS_DIR
-        menu = QtWidgets.QMenu(self)
-        menu.setToolTipsVisible(True)
-        menu.setStyleSheet(f"""
-            QMenu {{
-                background-color: #2d2d2d; color: {MX_TEXT};
-                border: 1px solid #555; font-size: 9pt;
-            }}
-            QMenu::item {{ padding: 5px 18px 5px 10px; }}
-            QMenu::item:selected {{ background-color: #3a3a3a; color: white; }}
-            QMenu::item:disabled {{ color: #777; }}
-            QMenu::separator {{ height: 1px; background: #444; margin: 2px 0; }}
-        """)
-
-        act = menu.addAction("Show Textures (toggle)")
-        act.setToolTip("Toggles texture display for every material in the viewport")
-        act.triggered.connect(lambda: self._run_smart_script(PATH_TEXTURES))
-        act = menu.addAction("Bake Camera")
-        act.setToolTip("Select any camera (Alembic too) — bakes its transform and FOV into a native Standard, Physical or V-Ray camera")
-        act.triggered.connect(lambda: self._run_smart_script(PATH_BAKE_CAM))
-        menu.addSeparator()
-
+        menu = styled_menu(self)
+        self._add_builtin_tools(menu)
+        menu_section(menu, "Scripts", accent="#9a9a9a")
         if not os.path.isdir(tools_dir):
-            menu.addAction(f"Folder not found: {tools_dir}").setEnabled(False)
+            menu_item(menu, f"Folder not found: {tools_dir}", enabled=False)
         else:
             if self._fill_tools_menu(menu, tools_dir) == 0:
-                menu.addAction("No scripts found").setEnabled(False)
+                menu_item(menu, "No scripts found", enabled=False)
             menu.addSeparator()
-            act = menu.addAction("Open tools folder…")
-            act.setToolTip(tools_dir)
-            act.triggered.connect(lambda: os.startfile(tools_dir))
-
+            menu_item(menu, "Open tools folder…", G_FOLDER, accent="#9a9a9a", tip=tools_dir,
+                      slot=lambda: os.startfile(tools_dir))
         # Open the menu right below the button
         menu.exec(self.btn_tools_menu.mapToGlobal(
             QtCore.QPoint(0, self.btn_tools_menu.height())))
 
     # ── right-click menu on the toolbar ─────────────────────────────────────
     def _toolbar_context_menu(self, pos):
-        m = QtWidgets.QMenu(self)
-        a = m.addAction("Show Textures (toggle)")
-        a.triggered.connect(lambda: self._run_smart_script(PATH_TEXTURES))
-        a = m.addAction("Bake Camera")
-        a.triggered.connect(lambda: self._run_smart_script(PATH_BAKE_CAM))
+        m = styled_menu(self)
+        self._add_builtin_tools(m)
         m.addSeparator()
-        a = m.addAction("Pipeline Setup…")
-        a.triggered.connect(self._open_setup)
+        menu_item(m, "Pipeline Setup…", G_GEAR, accent="#9a9a9a", slot=self._open_setup)
         m.exec(self.mapToGlobal(pos))
 
     # ── Paste Cam (3D Camera Pin / BackplateLab) ─────────────────────────────
     # Both apps copy the same MAXScript; its first line is a comment naming the app:
     #   -- Camera Pin · plate.exr 1920x1080 · ...      (3D Camera Pin)
     #   -- BackplateLab · plate.exr 1920x1080 · ...    (BackplateLab)
-    CAMERA_SOURCES = ("Camera Pin", "BackplateLab")
+    #   -- Studio Toolbar · Send To · ...              (Send To › 3ds Max of this toolbar, Max → Max)
+    CAMERA_SOURCES = ("Camera Pin", "BackplateLab", "Studio Toolbar")
 
     @classmethod
     def _camera_source(cls, text):
@@ -1731,14 +2342,46 @@ class StudioToolbar(QtWidgets.QWidget):
             return ""
         return next((src for src in cls.CAMERA_SOURCES if src in first), "")
 
+    PASTE_SOURCES = (
+        ("Camera Pin", "3D Camera Pin", G_PIN, "Copy button, target 3ds Max"),
+        ("BackplateLab", "BackplateLab", G_PLATE, "Copy button, target 3ds Max"),
+        ("Studio Toolbar", "Studio Toolbar", G_CUBE, "Send To › 3ds Max, in another Max"),
+    )
+
+    def _open_paste_menu(self):
+        text = QtWidgets.QApplication.clipboard().text() or ""
+        source = self._camera_source(text)
+        m = styled_menu(self)
+        if source:
+            first = next((l.strip() for l in text.splitlines() if l.strip()), "").lstrip("-").strip()
+            parts = [p.strip() for p in first.split("·")]
+            if source == "Studio Toolbar":                 # Studio Toolbar · Send To · names · range
+                parts = parts[2:]
+            else:
+                parts = parts[1:]
+            note = "  ·  ".join(parts)
+            note = note if len(note) <= 90 else note[:89] + "…"
+            glyph = next(g for k, _, g, _ in self.PASTE_SOURCES if k == source)
+            label = next(n for k, n, _, _ in self.PASTE_SOURCES if k == source)
+            menu_banner(m, "PASTE FROM", chips=[(glyph, label)], note=note)
+            m.addSeparator()
+            menu_item(m, "Paste into the scene", G_PASTE, hint="one Undo", bold=True, slot=self._paste_camera_pin)
+        else:
+            menu_banner(m, "PASTE FROM", note="Nothing to paste in the clipboard yet.")
+        m.addSeparator()
+        menu_section(m, "Copy it from", accent="#9a9a9a")
+        for _, name, glyph, how in self.PASTE_SOURCES:
+            menu_item(m, name, glyph, accent=IC_ACCENT2, hint=how, enabled=False)
+        m.exec(self.btn_paste_cam.mapToGlobal(QtCore.QPoint(0, self.btn_paste_cam.height())))
+
     def _paste_camera_pin(self):
         """Creates the camera copied with the Copy button of 3D Camera Pin or BackplateLab (a MAXScript in the clipboard)."""
         text = QtWidgets.QApplication.clipboard().text() or ""
         source = self._camera_source(text)
         if not source:
-            QtWidgets.QMessageBox.warning(self, "Paste Cam",
-                                          "There is no Camera Pin or BackplateLab camera in the clipboard.\n\n"
-                                          "Copy it with the Copy button, with the target set to 3ds Max.")
+            QtWidgets.QMessageBox.warning(self, "Paste From",
+                                          "There is nothing from 3D Camera Pin, BackplateLab or Send To in the clipboard.\n\n"
+                                          "Copy it with their Copy button (target 3ds Max), or Send To › 3ds Max in another Max.")
             return
         try:
             with pymxs.undo(True, f"Paste {source} camera"):
@@ -1760,6 +2403,330 @@ class StudioToolbar(QtWidgets.QWidget):
             self._set_status(f"Camera pasted: {short}", "#70aa70", f"Camera pasted: {name}")
         else:
             self._set_status("Camera pasted", "#70aa70")
+
+    # ── Copy (selection → Nuke / After Effects / Houdini / 3ds Max) ──────────
+    COPY_CAM_TARGETS = (
+        ("nuke", "Nuke", "Ctrl+V in the Node Graph — Camera / Light / Card / Axis nodes"),
+        ("ae",   "After Effects",
+                 "Creates camera / lights / 3D solids / nulls (Auto-Orient Off) in the active comp of "
+                 "After Effects — or in a new comp the size of the render. Opens AE if it isn't running"),
+        ("houdini", "Houdini", "In Houdini: Windows › Python Shell, paste, Enter (creates cam / hlight / null in /obj)"),
+        ("max",  "3ds Max", "Paste From in the other 3ds Max (cameras + Point helpers)"),
+    )
+    TARGET_LOOK = {"nuke": (G_NODES, "Ctrl+V in Nuke"), "ae": (G_LAYERS, "into the open comp"),
+                   "houdini": (G_PROC, "Python Shell"), "max": (G_CUBE, "Paste From")}
+    KIND_LABEL = {"camera": ("camera", "cameras"), "light": ("light", "lights"),
+                  "card": ("card", "cards"), "null": ("null", "nulls")}
+
+    @staticmethod
+    def _super_is(o, cls_name):
+        try:
+            return rt.superClassOf(o) == getattr(rt, cls_name)
+        except Exception:
+            return False
+
+    def _is_camera(self, o):
+        return self._super_is(o, "camera")
+
+    def _copy_kind(self, o):
+        """camera / light / card (geometry or shape with a size) / null (helpers, empty) / None (skip)."""
+        try:
+            if "targetobject" in str(rt.classOf(o)).lower():
+                return None                      # the target of a target camera / light
+        except Exception:
+            pass
+        if self._super_is(o, "camera"):
+            return "camera"
+        if self._super_is(o, "light"):
+            return "light"
+        w, h = self._local_size(o)
+        return "card" if (w > 1e-6 and h > 1e-6) else "null"
+
+    @staticmethod
+    def _local_size(o):
+        """(width, height) of the object's local bounding box (pivot space, no scale)."""
+        try:
+            bb = rt.nodeLocalBoundingBox(o)
+            mn, mx = bb[0], bb[1]
+            return abs(mx.x - mn.x), abs(mx.y - mn.y)
+        except Exception:
+            return 0.0, 0.0
+
+    def _copy_selection(self):
+        """[(node, kind)] of the selection, or the viewport camera when nothing usable is selected."""
+        out = []
+        try:
+            for o in rt.selection:
+                k = self._copy_kind(o)
+                if k:
+                    out.append((o, k))
+        except Exception:
+            pass
+        if not out:
+            try:
+                cam = rt.viewport.getCamera()
+                if cam is not None and self._is_camera(cam):
+                    out.append((cam, "camera"))
+            except Exception:
+                pass
+        return out
+
+    def _copy_cam_source(self):
+        """The first camera that Copy would use (kept for the single-camera callers)."""
+        return next((o for o, k in self._copy_selection() if k == "camera"), None)
+
+    @staticmethod
+    def _meters_per_unit():
+        try:
+            t = str(rt.units.SystemType).lstrip("#").lower()
+            scale = float(getattr(rt.units, "SystemScale", 1.0) or 1.0)
+        except Exception:
+            t, scale = "centimeters", 1.0
+        return UNIT_TO_M.get(t, 0.01) * scale
+
+    @staticmethod
+    def _image_aspect():
+        try:
+            par = float(getattr(rt, "renderPixelAspect", 1.0) or 1.0)
+        except Exception:
+            par = 1.0
+        return rt.renderWidth * par / float(rt.renderHeight), par
+
+    @staticmethod
+    def _g(o, p, d=None):
+        try:
+            v = getattr(o, p)
+            return d if v is None else v
+        except Exception:
+            return d
+
+    def _cam_lens(self, cam):
+        """(horizontal FOV in degrees, film width in mm) at the current pymxs time."""
+        g = lambda p, d=None: self._g(cam, p, d)
+        aspect, _ = self._image_aspect()
+        if g("film_width_mm") is not None:                          # Physical
+            film = float(cam.film_width_mm)
+            if g("specify_fov", False):
+                return float(cam.fov), film
+            return math.degrees(2 * math.atan(film / (2.0 * float(cam.focal_length_mm)))), film
+        if g("film_width") is not None and g("focal_length") is not None:   # V-Ray Physical
+            film = float(cam.film_width)
+            if g("specify_fov", False):
+                return float(cam.fov), film
+            focal = float(cam.focal_length) * float(g("zoom_factor", 1.0) or 1.0)
+            return math.degrees(2 * math.atan(film / (2.0 * focal))), film
+        film = float(rt.GetRendApertureWidth())                    # Free / Target camera
+        fov = math.radians(float(cam.fov))
+        ftype = int(g("fovType", 1) or 1)
+        if ftype == 2:      # vertical
+            fov = 2 * math.atan(math.tan(fov / 2) * aspect)
+        elif ftype == 3:    # diagonal
+            fov = 2 * math.atan(math.tan(fov / 2) * aspect / math.sqrt(1 + aspect * aspect))
+        return math.degrees(fov), film
+
+    @staticmethod
+    def _light_type(o):
+        c = str(rt.classOf(o)).lower()
+        if "spot" in c:
+            return "spot"
+        if "direct" in c or "sun" in c:
+            return "directional"
+        return "point"
+
+    def _light_values(self, o):
+        """(color 0-1, multiplier, falloff, hotspot) at the current pymxs time."""
+        g = lambda p, d=None: self._g(o, p, d)
+        col = None
+        for p in ("rgb", "color", "light_color"):
+            c = g(p)
+            if c is not None:
+                try:
+                    col = (float(c.r) / 255.0, float(c.g) / 255.0, float(c.b) / 255.0)
+                    break
+                except Exception:
+                    pass
+        mult = g("multiplier", None)
+        try:
+            mult = float(mult) if mult is not None else 1.0
+        except Exception:
+            mult = 1.0
+        fo, ho = g("falloff"), g("hotspot")
+        return (col or (1.0, 1.0, 1.0), mult,
+                float(fo) if fo is not None else 45.0, float(ho) if ho is not None else None)
+
+    def _sample_node(self, o, kind, frames):
+        """One item (see the Copy / Export notes above) read frame by frame."""
+        item = {"kind": kind, "name": str(o.name), "samples": []}
+        if kind == "light":
+            item["ltype"] = self._light_type(o)
+        if kind == "card":
+            item["size"] = self._local_size(o)
+        for f in frames:
+            with pymxs.attime(f):
+                tm = o.transform
+                rows = [(r.x, r.y, r.z) for r in (tm.row1, tm.row2, tm.row3)]
+                s = {"frame": int(f), "x": _v_norm(rows[0]), "y": _v_norm(rows[1]), "z": _v_norm(rows[2]),
+                     "pos": (tm.row4.x, tm.row4.y, tm.row4.z), "scale": tuple(_v_len(r) for r in rows)}
+                if kind == "camera":
+                    s["hfov"], item["film"] = self._cam_lens(o)
+                elif kind == "light":
+                    s["color"], s["intensity"], s["falloff"], s["hotspot"] = self._light_values(o)
+            item["samples"].append(s)
+        return item
+
+    def _sample_camera(self, cam, frames):
+        it = self._sample_node(cam, "camera", frames)
+        return it["samples"], it.get("film")
+
+    def _copy_cam_frames(self):
+        if getattr(self, "_copy_cam_current_only", False):
+            return [int(round(float(rt.sliderTime.frame)))]
+        a, b = rt.animationRange.start.frame, rt.animationRange.end.frame
+        return list(range(int(round(float(a))), int(round(float(b))) + 1))
+
+    def _copy_summary(self, sel):
+        counts = {}
+        for _, k in sel:
+            counts[k] = counts.get(k, 0) + 1
+        if len(sel) == 1:
+            return f"{sel[0][0].name}  ({sel[0][1]})"
+        return ", ".join(f"{n} {self.KIND_LABEL[k][n != 1]}" for k, n in counts.items())
+
+    def _open_copy_cam_menu(self):
+        sel = self._copy_selection()
+        m = styled_menu(self)
+        if sel:
+            counts = {}
+            for _, k in sel:
+                counts[k] = counts.get(k, 0) + 1
+            if len(sel) == 1:
+                chips = [(KIND_GLYPH[sel[0][1]], f"{sel[0][0].name}  ({sel[0][1]})")]
+            else:
+                chips = [(KIND_GLYPH[k], f"{n} {self.KIND_LABEL[k][n != 1]}") for k, n in counts.items()]
+            menu_banner(m, "SEND TO", chips=chips, accent=IC_ACCENT2)
+        else:
+            menu_banner(m, "SEND TO", note="Select cameras, lights or objects — or look through a camera.")
+        m.addSeparator()
+        for key, text, how in self.COPY_CAM_TARGETS:
+            glyph, hint = self.TARGET_LOOK[key]
+            menu_item(m, text, glyph, accent=IC_ACCENT2, tip=how, hint=hint, enabled=bool(sel),
+                      slot=lambda k=key: self._copy_camera(k))
+        m.addSeparator()
+        menu_section(m, "Frames", accent="#9a9a9a")
+        try:
+            a_, b_ = int(round(float(rt.animationRange.start.frame))), int(round(float(rt.animationRange.end.frame)))
+            cur = int(round(float(rt.sliderTime.frame)))
+            rng_hint, cur_hint = f"{a_} – {b_}", str(cur)
+        except Exception:
+            rng_hint = cur_hint = ""
+        # the chosen option: bold with a lit icon (and ✓); picking one keeps the menu open
+        only = getattr(self, "_copy_cam_current_only", False)
+        for text, glyph, hint, value in (("Animation range", G_RANGE, rng_hint, False),
+                                         ("Current frame only", G_FRAME, cur_hint, True)):
+            on = only == value
+            a = menu_item(m, text, glyph, accent=IC_ACCENT if on else "#6a6a6a",
+                          hint=(hint + "   ✓") if on else hint, bold=on)
+            a.setProperty("frames_value", value)
+            a.triggered.connect(lambda checked=False, v=value: self._set_copy_frames(v))
+        m.exec(self.btn_copy_cam.mapToGlobal(QtCore.QPoint(0, self.btn_copy_cam.height())))
+
+    def _set_copy_frames(self, current_only):
+        """Frames option of the Send To menu; reopens the menu so the choice is seen."""
+        self._copy_cam_current_only = bool(current_only)
+        QtCore.QTimer.singleShot(0, self._open_copy_cam_menu)
+
+    def _copy_camera(self, target):
+        """Copies the selection (cameras, lights, objects by their pivot) in the format of
+        `target` (nuke / houdini / max → clipboard, ae → sent to After Effects)."""
+        sel = self._copy_selection()
+        if not sel:
+            QtWidgets.QMessageBox.warning(self, "Copy",
+                                          "Select cameras, lights or objects (or look through a camera in the active viewport).")
+            return
+        skipped = [o for o, k in sel if k == "camera" and "alembic" in str(rt.classOf(o)).lower()]
+        sel = [(o, k) for o, k in sel if o not in skipped]
+        if not sel:
+            QtWidgets.QMessageBox.warning(self, "Copy",
+                                          f"{skipped[0].name} is an Alembic camera — its animation can't be read "
+                                          "frame by frame.\n\nBake it first (TOOLS ▾ › Bake Camera) and copy the baked camera.")
+            return
+        try:
+            frames = self._copy_cam_frames()
+            items = [self._sample_node(o, k, frames) for o, k in sel]
+            mpu = self._meters_per_unit()
+            aspect, par = self._image_aspect()
+            rng = _items_range(items)
+            if target == "nuke":
+                text, app = export_nuke(items, aspect, mpu), "Nuke"
+            elif target == "ae":
+                text, app = export_ae_jsx(items, float(rt.frameRate), rt.renderWidth, rt.renderHeight, mpu, par), "After Effects"
+            elif target == "houdini":
+                text, app = export_houdini(items, rt.renderWidth, rt.renderHeight, mpu, par), "Houdini"
+            else:
+                names = ", ".join(it["name"] for it in items)
+                text, app = export_max(items, mpu, f"Studio Toolbar · Send To · {names} · {rng}"), "3ds Max"
+        except Exception as e:
+            self._set_status("Copy error", "#e06060", str(e))
+            QtWidgets.QMessageBox.critical(self, "Copy", f"Could not read the selection:\n\n{e}")
+            return
+        what = items[0]["name"] if len(items) == 1 else f"{len(items)} items"
+        short = what if len(what) <= 12 else what[:11] + "…"
+        detail = f"{self._copy_summary(sel)} ({rng}, {len(frames)} fr)"
+        if skipped:
+            detail += f" — skipped Alembic camera {', '.join(str(o.name) for o in skipped)} (bake it first)"
+        if target == "ae":
+            if self._send_to_after_effects(text):
+                self._set_status(f"{short} → AE", "#d4a017" if skipped else "#70aa70", f"{detail} sent to After Effects")
+            return
+        QtWidgets.QApplication.clipboard().setText(text)
+        how = next(h for k, _, h in self.COPY_CAM_TARGETS if k == target)
+        self._set_status(f"{short} → {app}", "#d4a017" if skipped else "#70aa70",
+                         f"{detail} copied for {app}. {how}")
+
+
+    COPY_CAM_CFG = os.path.join(PIPE_DIR, "copycam.json")
+
+    def _after_effects_exe(self, ask=True):
+        """AfterFX.exe: the one picked before, else the newest installed, else ask for it."""
+        try:
+            with open(self.COPY_CAM_CFG, encoding="utf-8") as f:
+                exe = json.load(f).get("afterfx", "")
+        except Exception:
+            exe = ""
+        if exe and os.path.isfile(exe):
+            return exe
+        exe = find_after_effects()
+        if exe or not ask:
+            return exe
+        exe, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "Copy Cam — where is AfterFX.exe?", r"C:\Program Files\Adobe", "AfterFX.exe (AfterFX.exe)")
+        if exe:
+            try:
+                os.makedirs(PIPE_DIR, exist_ok=True)
+                with open(self.COPY_CAM_CFG, "w", encoding="utf-8") as f:
+                    json.dump({"afterfx": exe}, f, indent=2)
+            except Exception:
+                pass
+        return exe
+
+    def _send_to_after_effects(self, jsx):
+        """Runs the camera script in After Effects (AfterFX.exe -r: the open AE runs it, or AE starts).
+        The script goes through a temp file that is overwritten every time."""
+        import tempfile, subprocess
+        exe = self._after_effects_exe()
+        if not exe:
+            QtWidgets.QMessageBox.warning(self, "Copy Cam", "After Effects was not found.")
+            return False
+        path = os.path.join(tempfile.gettempdir(), "StudioToolbar_CopyCam.jsx")
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(jsx)
+            subprocess.Popen([exe, "-r", path])
+        except Exception as e:
+            self._set_status("Copy Cam error", "#e06060", str(e))
+            QtWidgets.QMessageBox.critical(self, "Copy Cam", f"Could not send the camera to After Effects:\n\n{e}")
+            return False
+        return True
 
     # ── current selection / pipeline paths ───────────────────────────────────
     def _sel(self):

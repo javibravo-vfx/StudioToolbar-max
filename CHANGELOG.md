@@ -1,5 +1,65 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.11.0
+- **Menus with icons**: TOOLS ▾, Send To, Paste From and the right-click menu share one look — glyph per item, coloured section captions, right-aligned hints, dividers
+  - **TOOLS ▾**: CAMERA (Overscan, Bake Camera), VIEWPORT (Show Textures), SCRIPTS (the tools folder: folder icon on submenus, script icon — cyan .py, yellow .ms), Open tools folder…
+  - Right-click: the same CAMERA / VIEWPORT items + Pipeline Setup…
+- **Copy → Send To**: new name and icon (cube with an arrow going out). The menu opens with a header of what's selected (camera / light / card / null icons with counts), the four apps with a hint of where it lands (Ctrl+V in Nuke · into the open comp · Python Shell · Paste From), and FRAMES: Animation range (shows the range) / Current frame only (shows the frame) — the chosen one bold with ✓, the menu reopens after picking
+- **Paste Cam → Paste From**: new icon (cube with an arrow coming in). Click opens a menu: header with what's in the clipboard (source, plate / names, range) and **Paste into the scene**; below, where each source copies from (3D Camera Pin, BackplateLab, Send To › 3ds Max). Empty clipboard → says so, no paste item
+- Send To › 3ds Max header renamed `-- Studio Toolbar · Send To · …` (Paste From still reads the old `Copy Cam` one)
+- `dev/test_copycam.py`: Paste From menu checks (42)
+
+## v2.10.2
+- **Copy → After Effects always keeps the Max frame numbers**, also when they don't fit in the open comp (before, a range outside the comp started at the comp start: Max 900 landed on AE 1001)
+  - Animation running past the end of the comp → the comp gets longer to hold it
+  - Frames before the comp start keep their keys there, outside the comp — the comp isn't grown backwards because that would shift every layer already in it
+
+## v2.10.1
+- **Copy → After Effects with no comp open:** the new comp started on 1000 (and the first key with it) instead of 1001. AE truncates the comp's start time to a frame and 1001 / fps came back a hair short; the script now sets the start as a whole frame (`displayStartFrame`) and, on versions without it, a hair past the frame. It also reads the comp start the way AE counts it, so keys line up in comps made by hand too
+
+## v2.10.0
+- **Copy is not only for cameras any more:** the button copies **everything selected** — cameras, lights and objects — with its animation (animation range, or Current frame only), always from the object's **pivot**
+  | Selected in Max | Nuke | After Effects | Houdini | 3ds Max (Paste Cam) |
+  |---|---|---|---|---|
+  | Camera | Camera2 | One-Node Camera | cam | Free Camera |
+  | Light | Light2 (point / spot / directional) | Point / Spot / Parallel light | hlight (point / spot / distant) | Point helper |
+  | Object (geometry, shape) | Card2, the size of its local bounding box × its scale | 3D solid, the size of its bounding box (1 cm = 1 px), animated Scale | null, scale = card size | Point helper |
+  | Helper / empty object | Axis2 | 3D null | null | Point helper |
+  - Lights carry colour, multiplier (AE: Intensity %) and, for spots, cone (falloff) and softness (hotspot → Nuke penumbra / AE Cone Feather / Houdini cone delta). Spot = classes with "Spot"; Directional = "Direct" / "Sun"; the rest are point lights. Photometric / V-Ray intensities are not converted (multiplier only)
+  - Targets of target cameras / lights are skipped (the camera or light already carries the aim). Alembic cameras are skipped with a note in the status (bake them first); the rest is still copied
+  - Several items at once: Nuke nodes side by side, AE layers in one Undo (in the order selected, all selected after), Houdini nodes in /obj
+  - Nothing selected → the camera of the active viewport, as before
+- The menu header says what will be copied ("1 camera, 2 lights, 1 card")
+- `dev/test_copycam.py`: lights, cards, nulls and mixed selections in the four formats (40 checks)
+
+## v2.9.10
+- **Copy Cam → After Effects: keys one frame early** (Max 1001 landed on AE 1000). The script now reads the project's **Frame Count** setting (Start at 0 / Start at 1, `app.project.displayStartFrame`), so Max 1001 lands on the frame AE shows as 1001 in both cases — also for the comp it creates
+- The animation keeps the Max frame numbers whenever its first frame falls inside the comp (before, the whole range had to fit, or it started at the comp start)
+
+## v2.9.9
+- **Copy Cam → After Effects sends the camera straight to AE** instead of the clipboard (pasting keyframe data crashed AE): **After Effects · send to the open comp** runs a script with `AfterFX.exe -r` — the open AE runs it (if AE isn't open, it starts)
+  - Adds a One-Node Camera (Auto-Orient Off) to the active comp with Position, X / Y / Z Rotation and Zoom keyed per frame (straight position path), one Undo in AE ("Copy Cam from 3ds Max"). No active comp → a new comp with the render size, fps and frame range
+  - Keys land on the same frame numbers when the comp's frame range contains them (comp starting at 1001 → key 1001 on 1001); otherwise from the comp start. Zoom and centre follow the comp size
+  - AfterFX.exe: the newest `C:\Program Files\Adobe\Adobe After Effects …` installed; if none is found it asks once and remembers it (`~/.studio-toolbar/copycam.json`). The script goes through one temp file (`%TEMP%\StudioToolbar_CopyCam.jsx`), overwritten every time
+
+## v2.9.8
+- **Copy Cam → After Effects now targets a One-Node Camera (Auto-Orient Off)** instead of a Two-Node one: pastes Position, **X / Y / Z Rotation** and Zoom (no Point of Interest; Orientation stays at 0). Pasting onto a one-node camera crashed AE with the old data. Rotations use AE's order (Rx · Ry · Rz in AE axes, like Blender's AE exporter) and are unwrapped frame to frame
+- **Copy Cam → Houdini:** one line of Python in the clipboard — Windows › Python Shell, paste, Enter — creates a `cam` in `/obj`: translate in meters (Y up), rotate, focal, aperture (mm) and the render resolution / pixel aspect, keyed per frame (plain values when the camera doesn't move)
+- `dev/test_copycam.py`: one-node AE camera and Houdini checks (29)
+
+## v2.9.7
+- **Overscan moved off the bar** to the **TOOLS ▾** menu and the right-click menu (like Show Textures / Bake Camera), so the bar fits again with Copy Cam and the ⚙ Setup button stays visible
+
+## v2.9.6
+- **Copy Cam** (new button, next to Paste Cam): copies the selected camera — or the camera of the active viewport — to the clipboard, ready to paste in another program. No files
+  - Click it and pick the target:
+    - **Nuke · Camera node**: Ctrl+V in the Node Graph. A `Camera2` node with translate (meters, Y up), rotate (ZXY), focal, haperture / vaperture (film back of the camera, vaperture from the render aspect). Animated knobs as curves on the Max frame numbers; values that don't change stay as plain numbers
+    - **After Effects · camera keyframes**: select a **Two-Node Camera** in a comp the size of the render, put the time indicator on the first frame, Ctrl+V. Pastes Position, Point of Interest, Z Rotation (roll) and Zoom. 1 cm = 1 px, Max's world origin at the comp centre
+    - **3ds Max · for Paste Cam**: rebuilds the camera in another Max (Free Camera, keys on transform and FOV, works across scene units). Paste Cam now also reads these (header `-- Studio Toolbar · Copy Cam`)
+  - Animation range by default; **Current frame only** in the same menu
+  - Reads Free / Target (horizontal, vertical or diagonal FOV), Physical and V-Ray Physical cameras (zoom factor included). Alembic cameras ask to be baked first (Bake Camera)
+- `dev/test_copycam.py`: the Nuke and AE cameras rebuilt from the copied text project points onto the same pixels as the Max camera; menu, clipboard, Paste Cam round trip (21 checks)
+
 ## v2.9.5
 - **Lookdev Rig: the shot's own HDRIs.** When the open .max has an `hdri` folder next to it (made by the toolbar with the task folders), the library dropdown shows **Project · hdri** first and opens on it
   - Follows the scene: open another shot and it switches to that shot's `hdri` when the window is opened or comes back to the front; with no `hdri` folder (or an unsaved scene) it goes back to the last library you picked

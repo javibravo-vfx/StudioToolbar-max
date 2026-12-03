@@ -1,6 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-StudioLibrary MAX v2.1.1
+StudioLibrary MAX v2.2.0
+
+Changes v2.2.0:
+- The Studio Toolbar look: header with the library icon, the library and the project; panels as
+  cards with small spaced captions; darker rounded fields with a cyan focus; + Save Pose and
+  Apply Pose as the cyan main buttons; selected poses framed in cyan; right-click menus with an
+  icon per item and captions; dialogs (Details, Batch Rename) in the same style.
+- No behaviour changes.
 
 Changes v2.1.1:
 - Remembers the window position and size, the last folder and the last pose; reopening
@@ -42,7 +49,7 @@ Changes v0.11.16:
               to create keyframes on the current frame without relying on individual controllers.
 """
 
-from PySide6 import QtWidgets, QtCore, QtGui
+from PySide6 import QtWidgets, QtCore, QtGui, QtSvg
 from PySide6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem, QColorDialog, QFormLayout,
     QGroupBox, QHBoxLayout, QVBoxLayout, QListWidgetItem,
@@ -59,7 +66,7 @@ from datetime import datetime
 
 rt = pymxs.runtime
 
-__version__ = "2.1.1"
+__version__ = "2.2.0"
 
 # -------------------------------------------------------------
 #  UI constants
@@ -73,23 +80,26 @@ ITEM_H       = THUMB_H + 40
 POSE_NAME_PT = 11
 FORM_TEXT_PT = 9
 
-# Neutral gray palette
-C_BG        = "#1C1C1C"
-C_BG2       = "#222222"
-C_BG3       = "#191919"
-C_BORDER    = "#2E2E2E"
-C_BORDER_HI = "#484848"
-C_TEXT      = "#C8C8C8"
-C_TEXT_DIM  = "#666666"
-C_SEL_BG    = "#303030"
-C_SEL_TEXT  = "#E8E8E8"
-C_BTN       = "#2A2A2A"
-C_BTN_HO    = "#353535"
-C_ACCENT_BG = "#2E2E2E"
-C_ACCENT_BO = "#484848"
-C_ACCENT_TX = "#D0D0D0"
-C_ACCENT_HO = "#3A3A3A"
-C_STATUS    = "#1A1A1A"
+# Palette — same family as the Studio Toolbar and its tool windows
+C_BG        = "#2B2B2B"   # window
+C_BG2       = "#313131"   # cards
+C_BG3       = "#1F1F1F"   # fields, lists
+C_BORDER    = "#3D3D3D"
+C_BORDER_HI = "#5A5A5A"
+C_FIELD_BO  = "#4A4A4A"
+C_TEXT      = "#D8D8D8"
+C_TEXT_DIM  = "#8C8C8C"
+C_SEL_BG    = "#2C4549"
+C_SEL_TEXT  = "#FFFFFF"
+C_BTN       = "#3A3A3A"
+C_BTN_HO    = "#474747"
+C_ACCENT_BG = "#2F5560"
+C_ACCENT_BO = "#4EC9C9"
+C_ACCENT_TX = "#FFFFFF"
+C_ACCENT_HO = "#386673"
+C_ACCENT    = "#4EC9C9"
+C_STATUS    = "#262626"
+C_HEAD      = "#262626"
 
 # Checkbox tick — stylesheets need a file for image: url(...)
 def _check_icon_url():
@@ -112,7 +122,96 @@ C_CHECK_BG = "#2f7f8f"
 C_CHECK_BO = "#4ec9c9"
 
 PLACEHOLDER_BG = C_BG3
-PLACEHOLDER_FG = "#3A3A3A"
+PLACEHOLDER_FG = "#444444"
+
+
+def _arrow_icon_url(name, body):
+    """Combo / spin arrows (stylesheets need files)."""
+    try:
+        d = os.path.join(os.path.expanduser("~"), ".studio-toolbar", "icons")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, f"sl_{name}.svg")
+        svg = ('<svg viewBox="0 0 14 14" width="14" height="14" xmlns="http://www.w3.org/2000/svg" fill="none" '
+               f'stroke="#b4b4b4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{body}</svg>')
+        if not os.path.exists(path) or open(path).read() != svg:
+            with open(path, "w") as f:
+                f.write(svg)
+        return path.replace("\\", "/")
+    except Exception:
+        return ""
+
+ARROW_DOWN = _arrow_icon_url("down", '<path d="M3 5.5l4 4 4-4"/>')
+
+
+# Glyphs for the menus and the header (16 px, base + accent colour)
+def _g(body):
+    return lambda b, a: f'<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">{body.format(b=b, a=a)}</svg>'
+
+G_FOLDER = _g('<path d="M1.5,3.5 H6 L7.5,5 H14.5 V13.5 H1.5 Z" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+              '<line x1="1.5" y1="7" x2="14.5" y2="7" stroke="{a}" stroke-width="1.1"/>')
+G_PLUS = _g('<line x1="8" y1="3" x2="8" y2="13" stroke="{a}" stroke-width="1.6" stroke-linecap="round"/>'
+            '<line x1="3" y1="8" x2="13" y2="8" stroke="{a}" stroke-width="1.6" stroke-linecap="round"/>')
+G_RENAME = _g('<path d="M2.5,13.5 L3.2,10.6 L10.8,3 L13,5.2 L5.4,12.8 Z" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+              '<line x1="9.4" y1="4.4" x2="11.6" y2="6.6" stroke="{a}" stroke-width="1.2"/>')
+G_TRASH = _g('<path d="M3.5,4.5 H12.5 L11.6,14 H4.4 Z" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+             '<line x1="2" y1="4.5" x2="14" y2="4.5" stroke="{b}" stroke-width="1.2"/><path d="M6,4.5 V2.5 H10 V4.5" fill="none" stroke="{b}" stroke-width="1.1"/>'
+             '<line x1="6.6" y1="7" x2="6.8" y2="12" stroke="{a}" stroke-width="1.1"/><line x1="9.4" y1="7" x2="9.2" y2="12" stroke="{a}" stroke-width="1.1"/>')
+G_PALETTE = _g('<path d="M8,1.8 A6.2,6.2 0 1 0 8,14.2 C9.4,14.2 9.4,12.4 8.6,11.6 C7.8,10.6 8.6,9.4 10,9.4 H11.8 A2.4,2.4 0 0 0 14.2,7 A6.2,5.4 0 0 0 8,1.8 Z" '
+               'fill="none" stroke="{b}" stroke-width="1.2"/><circle cx="5" cy="7" r="1.1" fill="{a}"/><circle cx="7.6" cy="4.6" r="1.1" fill="{a}"/><circle cx="10.8" cy="5.4" r="1.1" fill="{a}"/>')
+G_SELECT = _g('<path d="M3,2 L3,13 L6,10 L8.4,14.4 L10.2,13.5 L7.8,9.2 L12,9.2 Z" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+              '<circle cx="12.5" cy="3.5" r="1.6" fill="{a}"/>')
+G_POSE = _g('<rect x="2" y="2" width="12" height="12" rx="1.5" fill="none" stroke="{b}" stroke-width="1.2"/>'
+            '<circle cx="8" cy="5.6" r="1.6" fill="{a}"/><path d="M5,13 L6.6,8.6 H9.4 L11,13" fill="none" stroke="{a}" stroke-width="1.2" stroke-linejoin="round"/>')
+G_BATCH = _g('<rect x="1.5" y="3" width="9" height="3" rx="0.8" fill="none" stroke="{b}" stroke-width="1.1"/>'
+             '<rect x="1.5" y="10" width="9" height="3" rx="0.8" fill="none" stroke="{b}" stroke-width="1.1"/>'
+             '<path d="M12.5,4.5 V11.5 M10.8,9.8 L12.5,11.5 L14.2,9.8" fill="none" stroke="{a}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>')
+
+LOGO_SVG = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+  <rect x="1"  y="1"  width="10" height="10" rx="1.5" fill="none" stroke="#d8d8d8" stroke-width="1.2"/>
+  <rect x="13" y="1"  width="10" height="10" rx="1.5" fill="none" stroke="#d8d8d8" stroke-width="1.2"/>
+  <rect x="1"  y="13" width="10" height="10" rx="1.5" fill="none" stroke="#d8d8d8" stroke-width="1.2"/>
+  <rect x="13" y="13" width="10" height="10" rx="1.5" fill="none" stroke="#d8d8d8" stroke-width="1.2"/>
+  <rect x="2.5" y="2.5" width="7" height="7" rx="0.8" fill="#4ec9c9" opacity="0.65"/>
+  <rect x="14.5" y="2.5"  width="7" height="7" rx="0.8" fill="#d8d8d8" opacity="0.28"/>
+  <rect x="2.5"  y="14.5" width="7" height="7" rx="0.8" fill="#d8d8d8" opacity="0.28"/>
+  <rect x="14.5" y="14.5" width="7" height="7" rx="0.8" fill="#d8d8d8" opacity="0.28"/>
+</svg>"""
+
+
+def _svg_pixmap(svg, size, ratio=2.0):
+    r = QtSvg.QSvgRenderer(QtCore.QByteArray(svg.encode()))
+    pix = QtGui.QPixmap(int(size * ratio), int(size * ratio))
+    pix.fill(QtCore.Qt.transparent)
+    p = QtGui.QPainter(pix)
+    r.render(p)
+    p.end()
+    pix.setDevicePixelRatio(ratio)
+    return pix
+
+
+def menu_icon(glyph, accent=C_ACCENT):
+    icon = QtGui.QIcon()
+    icon.addPixmap(_svg_pixmap(glyph("#c8c8c8", accent), 16), QtGui.QIcon.Normal)
+    icon.addPixmap(_svg_pixmap(glyph("#ffffff", accent), 16), QtGui.QIcon.Active)
+    return icon
+
+
+def menu_section(menu, title, first=False):
+    """Small coloured caption that groups the menu items below it."""
+    lab = QtWidgets.QLabel(title.upper())
+    lab.setStyleSheet(f"color: {C_ACCENT}; font-size: 7pt; font-weight: bold; letter-spacing: 1px;"
+                      f"padding: {2 if first else 6}px 14px 2px 14px; background: transparent;")
+    act = QtWidgets.QWidgetAction(menu)
+    act.setDefaultWidget(lab)
+    act.setEnabled(False)
+    menu.addAction(act)
+    return act
+
+
+def menu_item(menu, text, glyph, accent=C_ACCENT):
+    act = menu.addAction(text)
+    act.setIcon(menu_icon(glyph, accent))
+    return act
 
 
 # -------------------------------------------------------------
@@ -600,10 +699,10 @@ def make_pose_icon(preview_path):
 # -------------------------------------------------------------
 
 def make_section_label(text):
-    lbl = QtWidgets.QLabel(text)
+    lbl = QtWidgets.QLabel(text.upper())
     lbl.setStyleSheet(
-        f"color: {C_TEXT_DIM}; font-size: 9pt; font-weight: bold; "
-        "letter-spacing: 1px; padding: 0px 2px 3px 2px; background: transparent;"
+        f"color: {C_TEXT_DIM}; font-size: 7.5pt; font-weight: bold; "
+        "letter-spacing: 1px; padding: 2px 2px 3px 2px; background: transparent;"
     )
     return lbl
 
@@ -612,8 +711,8 @@ def make_field_label(text):
     """Field label inside the Save Pose form."""
     lbl = QtWidgets.QLabel(text)
     lbl.setStyleSheet(
-        f"color: {C_TEXT_DIM}; font-size: 9pt; font-weight: bold; "
-        "letter-spacing: 0.3px; background: transparent; margin: 0px; padding: 0px;"
+        f"color: {C_TEXT_DIM}; font-size: 8.5pt; "
+        "background: transparent; margin: 0px 0px 3px 0px; padding: 0px;"
     )
     return lbl
 
@@ -639,21 +738,21 @@ class PoseDetailsDialog(QtWidgets.QDialog):
                 background-color: {C_BG};
                 color: {C_TEXT};
                 font-family: "Segoe UI", Arial, sans-serif;
-                font-size: 10pt;
+                font-size: 9pt;
             }}
             QLabel {{ background: transparent; color: {C_TEXT}; }}
             QLineEdit {{
                 background: {C_BG3}; color: {C_TEXT};
-                border: 1px solid {C_BORDER}; border-radius: 4px;
-                padding: 3px 6px; font-size: 9pt;
+                border: 1px solid {C_FIELD_BO}; border-radius: 3px;
+                padding: 4px 7px; font-size: 9pt;
             }}
-            QLineEdit:focus {{ border-color: {C_BORDER_HI}; }}
+            QLineEdit:focus {{ border-color: {C_ACCENT}; }}
             QPushButton {{
                 background-color: {C_BTN};
                 border: 1px solid {C_BORDER};
                 color: {C_TEXT};
                 padding: 5px 12px;
-                border-radius: 4px;
+                border-radius: 3px;
                 font-size: 9pt;
             }}
             QPushButton:hover {{ background-color: {C_BTN_HO}; border-color: {C_BORDER_HI}; }}
@@ -661,7 +760,7 @@ class PoseDetailsDialog(QtWidgets.QDialog):
                 background-color: {C_ACCENT_BG};
                 border: 1px solid {C_ACCENT_BO};
                 color: {C_ACCENT_TX};
-                font-weight: bold;
+                font-weight: 600;
             }}
             QPushButton#primary:hover {{ background-color: {C_ACCENT_HO}; }}
             QPushButton#rename_inline {{
@@ -672,11 +771,11 @@ class PoseDetailsDialog(QtWidgets.QDialog):
             QPushButton#rename_inline:hover {{ color: {C_TEXT}; }}
             QListWidget {{
                 background: {C_BG3}; color: {C_TEXT};
-                border: 1px solid {C_BORDER}; border-radius: 4px;
+                border: 1px solid {C_BORDER}; border-radius: 3px;
             }}
             QListWidget::item {{ padding: 3px 6px; }}
             QListWidget::item:selected {{
-                background: {C_SEL_BG}; color: {C_SEL_TEXT};
+                background: #4A6A8A; color: {C_SEL_TEXT};
             }}
             QGroupBox {{
                 border: 1px solid {C_BORDER}; border-radius: 5px;
@@ -685,7 +784,7 @@ class PoseDetailsDialog(QtWidgets.QDialog):
             }}
             QGroupBox::title {{
                 subcontrol-origin: margin; left: 8px; padding: 0 4px;
-                color: {C_TEXT_DIM}; font-size: 9pt; font-weight: bold;
+                color: {C_TEXT_DIM}; font-size: 7.5pt; font-weight: bold; letter-spacing: 1px;
             }}
         """)
 
@@ -708,7 +807,7 @@ class PoseDetailsDialog(QtWidgets.QDialog):
         self._populate_list()
 
         # -- Batch Rename -----------------------------------------
-        batch_box = QtWidgets.QGroupBox("Batch Rename")
+        batch_box = QtWidgets.QGroupBox("BATCH RENAME")
         batch_lay = QtWidgets.QGridLayout(batch_box)
         batch_lay.setSpacing(6)
 
@@ -864,19 +963,19 @@ class BatchRenameMultiDialog(QtWidgets.QDialog):
                 background-color: {C_BG};
                 color: {C_TEXT};
                 font-family: "Segoe UI", Arial, sans-serif;
-                font-size: 10pt;
+                font-size: 9pt;
             }}
             QLabel {{ background: transparent; color: {C_TEXT}; }}
             QLineEdit {{
                 background: {C_BG3}; color: {C_TEXT};
-                border: 1px solid {C_BORDER}; border-radius: 4px;
-                padding: 3px 6px; font-size: 9pt;
+                border: 1px solid {C_FIELD_BO}; border-radius: 3px;
+                padding: 4px 7px; font-size: 9pt;
             }}
-            QLineEdit:focus {{ border-color: {C_BORDER_HI}; }}
+            QLineEdit:focus {{ border-color: {C_ACCENT}; }}
             QPushButton {{
                 background-color: {C_BTN}; border: 1px solid {C_BORDER};
                 color: {C_TEXT}; padding: 5px 12px;
-                border-radius: 4px; font-size: 9pt;
+                border-radius: 3px; font-size: 9pt;
             }}
             QPushButton:hover {{ background-color: {C_BTN_HO}; border-color: {C_BORDER_HI}; }}
             QPushButton#primary {{
@@ -886,7 +985,7 @@ class BatchRenameMultiDialog(QtWidgets.QDialog):
             QPushButton#primary:hover {{ background-color: {C_ACCENT_HO}; }}
             QPlainTextEdit {{
                 background: {C_BG3}; color: {C_TEXT};
-                border: 1px solid {C_BORDER}; border-radius: 4px;
+                border: 1px solid {C_BORDER}; border-radius: 3px;
                 font-size: 9pt; font-family: "Consolas", monospace;
             }}
             QCheckBox {{ color: {C_TEXT}; spacing: 6px; }}
@@ -905,7 +1004,7 @@ class BatchRenameMultiDialog(QtWidgets.QDialog):
             }}
             QGroupBox::title {{
                 subcontrol-origin: margin; left: 8px; padding: 0 4px;
-                color: {C_TEXT_DIM}; font-size: 9pt; font-weight: bold;
+                color: {C_TEXT_DIM}; font-size: 7.5pt; font-weight: bold; letter-spacing: 1px;
             }}
         """)
 
@@ -1091,9 +1190,15 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         self.color_config_path   = None
         self._current_pose_nodes = []   # cache for the Details dialog
 
-        main_layout = QtWidgets.QVBoxLayout(self)
-        main_layout.setContentsMargins(10, 10, 10, 4)
-        main_layout.setSpacing(6)
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._build_header())
+        content = QtWidgets.QWidget()
+        outer.addWidget(content, 1)
+        main_layout = QtWidgets.QVBoxLayout(content)
+        main_layout.setContentsMargins(12, 10, 12, 6)
+        main_layout.setSpacing(8)
 
         # -- Project row -----------------------------------------
         self._proj_stack = QtWidgets.QStackedWidget()
@@ -1125,16 +1230,18 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         )
         self.project_combo.setStyleSheet(f"""
             QComboBox {{
-                background: {C_BG2}; color: {C_TEXT};
-                border: 1px solid {C_BORDER}; border-radius: 4px;
-                padding: 2px 6px; font-size: 9.5pt;
+                background: {C_BG3}; color: {C_TEXT};
+                border: 1px solid {C_FIELD_BO}; border-radius: 3px;
+                padding: 2px 8px; font-size: 9pt;
             }}
             QComboBox:hover {{ border-color: {C_BORDER_HI}; }}
-            QComboBox::drop-down {{ border: none; width: 18px; }}
+            QComboBox:on, QComboBox:focus {{ border-color: {C_ACCENT}; }}
+            QComboBox::drop-down {{ border: none; width: 20px; }}
+            QComboBox::down-arrow {{ image: url({ARROW_DOWN}); width: 10px; height: 10px; }}
             QComboBox QAbstractItemView {{
-                background: {C_BG2}; color: {C_TEXT};
-                border: 1px solid {C_BORDER};
-                selection-background-color: {C_SEL_BG};
+                background: #2B2B2B; color: {C_TEXT};
+                border: 1px solid #575757; padding: 3px 0; outline: none;
+                selection-background-color: #4A6A8A;
             }}
         """)
         self.project_combo.currentIndexChanged.connect(self._on_project_changed)
@@ -1157,9 +1264,9 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         self.del_proj_btn.setToolTip("Delete project")
         self.del_proj_btn.clicked.connect(self._delete_project)
 
-        _lbl1 = QtWidgets.QLabel("Project")
+        _lbl1 = QtWidgets.QLabel("PROJECT")
         _lbl1.setStyleSheet(
-            f"color: {C_TEXT_DIM}; font-size: 9pt; font-weight: bold; "
+            f"color: {C_TEXT_DIM}; font-size: 7.5pt; font-weight: bold; letter-spacing: 1px; "
             "background: transparent;"
         )
         pa_lay.addWidget(_lbl1)
@@ -1181,7 +1288,7 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         self.new_folder_btn.clicked.connect(self.create_top_folder)
 
         self.quick_save_btn = QtWidgets.QPushButton("+  Save Pose")
-        self.quick_save_btn.setObjectName("action_btn")
+        self.quick_save_btn.setObjectName("apply_btn")
         self.quick_save_btn.clicked.connect(self.show_new_pose_form)
         self.quick_save_btn.setToolTip("Save a pose from the selected objects")
 
@@ -1192,7 +1299,7 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
 
         # -- Search bar ------------------------------------------
         self.search_bar = QtWidgets.QLineEdit()
-        self.search_bar.setPlaceholderText("Search poses...")
+        self.search_bar.setPlaceholderText("Search poses…")
         self.search_bar.setFixedHeight(28)
         self.search_bar.textChanged.connect(self.filter_poses)
         main_layout.addWidget(self.search_bar)
@@ -1271,7 +1378,7 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         self.preview_label.setFixedSize(230, 152)
         self.preview_label.setAlignment(QtCore.Qt.AlignCenter)
         self.preview_label.setStyleSheet(
-            f"border:1px solid {C_BORDER}; background-color:{C_BG3}; border-radius:5px;"
+            f"border:1px solid {C_BORDER}; background-color:{C_BG3}; border-radius:5px; color:{C_TEXT_DIM};"
         )
 
         # Load button — below the preview, same style as Library...
@@ -1281,7 +1388,7 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         self.load_thumb_btn.clicked.connect(self.load_thumbnail_for_pose)
         self.load_thumb_btn.setToolTip("Load an image as the pose thumbnail")
 
-        self.info_box = QGroupBox("Pose Info")
+        self.info_box = QGroupBox("POSE INFO")
         self.info_box.setSizePolicy(
             QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding
         )
@@ -1309,17 +1416,14 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         # Options: Key / Mirror / Additive (larger checkboxes)
         # + Filter T R S
         # + Details button
-        self.options_box = QGroupBox("Options")
+        self.options_box = QGroupBox("OPTIONS")
         opts_v = QVBoxLayout(self.options_box)
         opts_v.setContentsMargins(10, 10, 10, 10)
         opts_v.setSpacing(6)
 
         def big_check(label):
             cb = QCheckBox(label)
-            cb.setStyleSheet(
-                f"font-size: 9pt; color: {C_TEXT}; spacing: 7px;"
-                f"QCheckBox::indicator {{ width:13px; height:13px; }}"
-            )
+            cb.setStyleSheet(f"font-size: 9pt; color: {C_TEXT}; spacing: 7px;")
             return cb
 
         self.opt_key      = big_check("Key")
@@ -1344,8 +1448,8 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         opts_v.addWidget(sep)
 
         # Filter T R S
-        filter_lbl = QtWidgets.QLabel("Filter")
-        filter_lbl.setStyleSheet(f"color: {C_TEXT_DIM}; font-size: 9pt; font-weight: bold;")
+        filter_lbl = QtWidgets.QLabel("FILTER")
+        filter_lbl.setStyleSheet(f"color: {C_TEXT_DIM}; font-size: 7.5pt; font-weight: bold; letter-spacing: 1px;")
         opts_v.addWidget(filter_lbl)
 
         trs_row = QHBoxLayout()
@@ -1439,6 +1543,42 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         self._geom_timer.setInterval(800)
         self._geom_timer.timeout.connect(self._save_window_geometry)
         self._restore_window_state()
+
+    # ---------------------------------------------
+    #  Header: icon · name · library and project
+    # ---------------------------------------------
+
+    def _build_header(self):
+        head = QtWidgets.QWidget()
+        head.setObjectName("sl_head")
+        h = QHBoxLayout(head)
+        h.setContentsMargins(16, 10, 16, 10)
+        h.setSpacing(12)
+        logo = QtWidgets.QLabel()
+        logo.setObjectName("sl_logo")
+        logo.setPixmap(_svg_pixmap(LOGO_SVG, 30))
+        h.addWidget(logo, 0, QtCore.Qt.AlignVCenter)
+        v = QVBoxLayout()
+        v.setSpacing(0)
+        t = QtWidgets.QLabel("Studio Library")
+        t.setObjectName("sl_title")
+        self.header_sub = QtWidgets.QLabel("Poses for 3ds Max  ·  no library selected")
+        self.header_sub.setObjectName("sl_sub")
+        v.addWidget(t)
+        v.addWidget(self.header_sub)
+        h.addLayout(v, 1)
+        ver = QtWidgets.QLabel(f"v{__version__}")
+        ver.setObjectName("sl_sub")
+        h.addWidget(ver, 0, QtCore.Qt.AlignTop)
+        return head
+
+    def _update_header(self):
+        lib = self.library_path or ""
+        proj = os.path.basename(self.current_project) if self.current_project else ""
+        if not lib:
+            self.header_sub.setText("Poses for 3ds Max  ·  no library selected")
+        else:
+            self.header_sub.setText("  ·  ".join(x for x in (lib, proj) if x))
 
     # ---------------------------------------------
     #  Window position / last folder & pose
@@ -1608,81 +1748,77 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
             #StudioLibMax {{
                 background-color: {C_BG};
                 color: {C_TEXT};
-                font-family: "Segoe UI", "Arial", sans-serif;
-                font-size: 11pt;
+                font-family: "Segoe UI", "Tahoma", sans-serif;
+                font-size: 9pt;
             }}
             QWidget {{
                 background-color: {C_BG};
                 color: {C_TEXT};
+                font-size: 9pt;
             }}
+            QWidget#sl_head {{ background-color: {C_HEAD}; border-bottom: 1px solid #3A3A3A; }}
+            QWidget#sl_head QLabel {{ background: transparent; }}
+            QLabel#sl_title {{ color: #ECECEC; font-size: 12pt; font-weight: 600; }}
+            QLabel#sl_sub   {{ color: {C_TEXT_DIM}; font-size: 8.5pt; }}
             QGroupBox {{
-                margin-top: 12px;
+                margin-top: 0px;
                 border: 1px solid {C_BORDER};
-                border-radius: 6px;
-                padding: 14px 10px 10px 10px;
+                border-radius: 5px;
+                padding: 26px 10px 10px 10px;
                 background-color: {C_BG2};
             }}
             QGroupBox::title {{
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 6px;
+                subcontrol-origin: padding;
+                subcontrol-position: top left;
+                left: 10px; top: 8px;
+                padding: 0;
                 color: {C_TEXT_DIM};
                 font-weight: bold;
-                font-size: 9pt;
-                letter-spacing: 0.5px;
+                font-size: 7.5pt;
+                letter-spacing: 1px;
+                background: transparent;
             }}
+            QGroupBox QWidget {{ background-color: transparent; }}
+            QGroupBox QLineEdit, QGroupBox QPlainTextEdit {{ background-color: {C_BG3}; }}
+            QFormLayout QLabel, QGroupBox QLabel {{ color: {C_TEXT_DIM}; }}
             QPushButton {{
                 background-color: {C_BTN};
                 color: {C_TEXT};
-                border: 1px solid {C_BORDER};
-                padding: 5px 14px;
-                border-radius: 5px;
-                font-size: 9.5pt;
+                border: 1px solid #505050;
+                padding: 5px 12px;
+                border-radius: 3px;
+                font-size: 9pt;
             }}
             QPushButton:hover {{
                 background-color: {C_BTN_HO};
-                border-color: {C_BORDER_HI};
+                border-color: #6A6A6A;
             }}
-            QPushButton:pressed {{
-                background-color: {C_BG};
-            }}
+            QPushButton:pressed {{ background-color: #252525; }}
+            QPushButton:disabled {{ color: #666666; border-color: #3C3C3C; }}
             QPushButton#action_btn {{
-                background-color: {C_ACCENT_BG};
-                border: 1px solid {C_ACCENT_BO};
-                color: {C_ACCENT_TX};
-                font-weight: bold;
-                font-size: 9.5pt;
+                background-color: {C_BTN};
+                border: 1px solid #505050;
+                color: {C_TEXT};
                 padding: 5px 14px;
             }}
-            QPushButton#action_btn:hover {{
-                background-color: {C_ACCENT_HO};
-                border-color: #606060;
-                color: #EFEFEF;
-            }}
+            QPushButton#action_btn:hover {{ background-color: {C_BTN_HO}; border-color: #6A6A6A; color: #FFFFFF; }}
             QPushButton#apply_btn {{
                 background-color: {C_ACCENT_BG};
                 border: 1px solid {C_ACCENT_BO};
                 color: {C_ACCENT_TX};
-                font-weight: bold;
-                font-size: 9.5pt;
+                font-weight: 600;
+                padding: 6px 16px;
             }}
-            QPushButton#apply_btn:hover {{
-                background-color: {C_ACCENT_HO};
-                border-color: #606060;
-                color: #EFEFEF;
-            }}
-            QPushButton#details_btn {{
+            QPushButton#apply_btn:hover {{ background-color: {C_ACCENT_HO}; }}
+            QPushButton#details_btn, QPushButton#lib_btn {{
                 background-color: transparent;
-                border: 1px solid {C_BORDER};
-                color: {C_TEXT_DIM};
+                border: 1px solid transparent;
+                color: #A8A8A8;
                 font-size: 9pt;
                 padding: 3px 10px;
-                border-radius: 4px;
-                text-align: center;
             }}
-            QPushButton#details_btn:hover {{
-                border-color: {C_BORDER_HI};
-                color: {C_TEXT};
+            QPushButton#details_btn:hover, QPushButton#lib_btn:hover {{
+                background-color: {C_BTN}; border-color: #505050; color: #E0E0E0;
             }}
             QPushButton#load_thumb_btn {{
                 background-color: rgba(30,30,30,210);
@@ -1692,86 +1828,82 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
                 border-radius: 3px;
                 padding: 1px 4px;
             }}
-            QPushButton#load_thumb_btn:hover {{
-                background-color: rgba(50,50,50,230);
-                color: {C_TEXT};
+            QPushButton#load_thumb_btn:hover {{ background-color: rgba(50,50,50,230); color: {C_TEXT}; }}
+            QPushButton#new_proj_btn {{
+                background-color: {C_ACCENT_BG};
+                border: 1px solid {C_ACCENT_BO};
+                color: {C_ACCENT_TX};
+                font-weight: 600;
+                padding: 5px 16px;
             }}
-            QPushButton#lib_btn {{
-                background-color: {C_BG};
-                border: 1px solid {C_BORDER};
-                color: {C_TEXT_DIM};
-                font-size: 8.5pt;
-                padding: 3px 10px;
-                border-radius: 4px;
-            }}
-            QPushButton#lib_btn:hover {{
-                border-color: {C_BORDER_HI};
-                color: {C_TEXT};
-            }}
+            QPushButton#new_proj_btn:hover {{ background-color: {C_ACCENT_HO}; }}
             QLineEdit, QPlainTextEdit {{
                 background-color: {C_BG3};
                 color: {C_TEXT};
-                border: 1px solid {C_BORDER};
+                border: 1px solid {C_FIELD_BO};
                 padding: 4px 7px;
-                border-radius: 4px;
-                selection-background-color: #444444;
+                border-radius: 3px;
+                selection-background-color: #3F6F80;
                 font-size: {FORM_TEXT_PT}pt;
             }}
-            QLineEdit:focus, QPlainTextEdit:focus {{
-                border-color: {C_BORDER_HI};
-            }}
+            QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {C_ACCENT}; }}
+            QLineEdit:read-only {{ color: #BDBDBD; border-color: {C_BORDER}; }}
             QTreeWidget {{
-                background-color: {C_BG3};
+                background-color: {C_BG2};
                 color: {C_TEXT};
                 border: 1px solid {C_BORDER};
                 border-radius: 5px;
                 outline: none;
                 font-size: 9pt;
+                padding: 4px;
             }}
             QTreeWidget::item {{
                 height: 26px;
                 padding-left: 4px;
                 border-radius: 3px;
             }}
-            QTreeWidget::item:hover   {{ background-color: {C_BTN}; }}
-            QTreeWidget::item:selected {{ background-color: {C_SEL_BG}; color: {C_SEL_TEXT}; }}
-            QTreeWidget::branch       {{ background-color: {C_BG3}; }}
+            QTreeWidget::item:hover    {{ background-color: #3A3A3A; }}
+            QTreeWidget::item:selected {{ background-color: #4A6A8A; color: {C_SEL_TEXT}; }}
+            QTreeWidget::branch        {{ background-color: {C_BG2}; }}
             QListWidget {{
-                background-color: {C_BG3};
+                background-color: {C_BG2};
                 color: {C_TEXT};
                 border: 1px solid {C_BORDER};
                 border-radius: 5px;
                 show-decoration-selected: 1;
                 outline: none;
+                padding: 4px;
             }}
             QListWidget::item {{
                 border-radius: 4px;
                 padding: 2px;
                 color: {C_TEXT};
-                font-size: {POSE_NAME_PT}pt;
+                font-size: 9pt;
                 margin: 1px;
+                border: 1px solid transparent;
             }}
             QListWidget::item:selected {{
                 background-color: {C_SEL_BG};
                 color: {C_SEL_TEXT};
-                border: 1px solid {C_BORDER_HI};
+                border: 1px solid {C_ACCENT};
             }}
-            QListWidget::item:hover {{ background-color: {C_BTN}; }}
+            QListWidget::item:hover {{ background-color: #3A3A3A; }}
             QStatusBar {{
-                background-color: {C_STATUS};
+                background-color: {C_BG};
                 color: {C_TEXT_DIM};
-                border-top: 1px solid {C_BORDER};
-                font-size: 9pt;
+                border: none;
+                font-size: 8.5pt;
             }}
             QCheckBox {{
                 color: {C_TEXT};
-                font-size: 11pt;
-                spacing: 10px;
+                font-size: 9pt;
+                spacing: 7px;
+                background: transparent;
             }}
             QCheckBox::indicator {{
-                width: 16px;
-                height: 16px;
-                border: 1px solid {C_BORDER_HI};
+                width: 13px;
+                height: 13px;
+                border: 1px solid #5A5A5A;
                 border-radius: 3px;
                 background-color: {C_BG3};
             }}
@@ -1780,59 +1912,36 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
                 border-color: {C_CHECK_BO};
                 image: url({CHECK_ICON});
             }}
-            QCheckBox::indicator:hover {{ border-color: #8a8a8a; }}
+            QCheckBox::indicator:hover {{ border-color: #8A8A8A; }}
             QMenu {{
-                background-color: {C_BG2};
+                background-color: #2B2B2B;
                 color: {C_TEXT};
-                border: 1px solid {C_BORDER};
-                border-radius: 5px;
-                font-size: 10pt;
+                border: 1px solid #575757;
+                font-size: 9pt;
                 padding: 4px 0px;
             }}
             QMenu::item {{
-                padding: 6px 28px 6px 16px;
-                border-radius: 3px;
-                margin: 2px 4px;
+                padding: 5px 28px 5px 8px;
+                border-radius: 2px;
+                margin: 0px 4px;
             }}
-            QMenu::item:selected {{ background-color: {C_SEL_BG}; }}
-            QMenu::separator {{
-                height: 1px;
-                background: {C_BORDER};
-                margin: 4px 8px;
-            }}
-            QSplitter::handle {{ background-color: {C_BORDER}; width: 1px; }}
+            QMenu::item:selected {{ background-color: #4A6A8A; color: #FFFFFF; }}
+            QMenu::icon {{ padding-left: 6px; }}
+            QMenu::separator {{ height: 1px; background: #444444; margin: 4px 10px; }}
+            QMenu QLabel {{ background: transparent; }}
+            QSplitter::handle {{ background-color: transparent; width: 8px; }}
             QSplitter         {{ background-color: {C_BG}; }}
-            QScrollBar:vertical {{
-                background: {C_BG3}; width: 7px; border-radius: 3px;
-            }}
-            QScrollBar::handle:vertical {{
-                background: {C_BORDER_HI}; border-radius: 3px; min-height: 20px;
-            }}
-            QScrollBar::handle:vertical:hover {{ background: #606060; }}
+            QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
+            QScrollBar::handle:vertical {{ background: #4A4A4A; border-radius: 3px; min-height: 24px; }}
+            QScrollBar::handle:vertical:hover {{ background: #626262; }}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
-            QScrollBar:horizontal {{
-                background: {C_BG3}; height: 7px; border-radius: 3px;
-            }}
-            QScrollBar::handle:horizontal {{
-                background: {C_BORDER_HI}; border-radius: 3px; min-width: 20px;
-            }}
-            QScrollBar::handle:horizontal:hover {{ background: #606060; }}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+            QScrollBar:horizontal {{ background: transparent; height: 8px; margin: 2px; }}
+            QScrollBar::handle:horizontal {{ background: #4A4A4A; border-radius: 3px; min-width: 24px; }}
+            QScrollBar::handle:horizontal:hover {{ background: #626262; }}
             QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0px; }}
             QLabel {{ color: {C_TEXT}; background-color: transparent; }}
-            QPushButton#new_proj_btn {{
-                background-color: #1A3A4A;
-                border: 1px solid #2A6E8A;
-                color: #7EC8E3;
-                font-weight: bold;
-                font-size: 9.5pt;
-                padding: 5px 14px;
-                border-radius: 5px;
-            }}
-            QPushButton#new_proj_btn:hover {{
-                background-color: #1F4D63;
-                border-color: #3A9EC0;
-                color: #A8DCEF;
-            }}
+            QToolTip {{ background: #2A2A2A; color: {C_TEXT}; border: 1px solid #555555; padding: 3px 7px; }}
         """)
 
     # ---------------------------------------------
@@ -1856,6 +1965,7 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
             self.folder_colors = {}
         short = folder if len(folder) <= 70 else "..." + folder[-67:]
         self.library_label.setText(short)
+        self._update_header()
         self.library_label.setToolTip(folder)
         self._refresh_project_combo(restore_project)
         save_state(folder, self.current_project or "")
@@ -1908,6 +2018,7 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         self._on_project_changed(idx)
 
     def _on_project_changed(self, index):
+        QtCore.QTimer.singleShot(0, self._update_header)
         """Switches the active project and reloads the sidebar."""
         proj_path = self.project_combo.itemData(index) if index >= 0 else ""
         self.current_project = proj_path or None
@@ -2245,18 +2356,18 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         form_lay.setSpacing(0)
 
         # "New Pose" at the top
-        title_lbl = QtWidgets.QLabel("New Pose")
+        title_lbl = QtWidgets.QLabel("NEW POSE")
         title_lbl.setStyleSheet(
-            f"color: {C_TEXT_DIM}; font-size: 9pt; font-weight: bold; "
-            "letter-spacing: 0.5px;"
+            f"color: {C_ACCENT}; font-size: 7.5pt; font-weight: bold; "
+            "letter-spacing: 1px;"
         )
         form_lay.addWidget(title_lbl)
-        form_lay.addSpacing(18)   # ~2 lines of visual space
+        form_lay.addSpacing(10)
 
         # Name label + input — fixed height, does not grow
         form_lay.addWidget(make_field_label("Name"))
         self.new_pose_name = QtWidgets.QLineEdit()
-        self.new_pose_name.setFixedHeight(40)
+        self.new_pose_name.setFixedHeight(30)
         self.new_pose_name.setSizePolicy(
             QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed
         )
@@ -2267,7 +2378,7 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         form_lay.addWidget(self.new_pose_name)   # no stretch
 
         # 3 visual lines of fixed space between Name and Comment
-        form_lay.addSpacing(27)
+        form_lay.addSpacing(14)
 
         # Comment label + input — THIS is the one that grows with the window
         form_lay.addWidget(make_field_label("Comment"))
@@ -2528,25 +2639,26 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
 
     def show_context_menu(self, pos, is_folder):
         menu = QtWidgets.QMenu(self)
+        menu.setSeparatorsCollapsible(False)
 
         if is_folder:
             # Left panel: folder actions only (no New Pose)
             item = self.sidebar.itemAt(pos)
             if item:
                 in_sub = bool(item.parent())
-                na = menu.addAction("New Subfolder" if in_sub else "New Folder")
-                na.triggered.connect(self.create_new_folder if in_sub else self.create_top_folder)
+                menu_section(menu, item.text(0), first=True)
+                na = menu_item(menu, "New Subfolder" if in_sub else "New Folder", G_PLUS)
                 menu.addSeparator()
-                r = menu.addAction("Rename Folder")
-                d = menu.addAction("Delete Folder")
-                c = menu.addAction("Change Icon Color")
+                r = menu_item(menu, "Rename Folder", G_RENAME)
+                c = menu_item(menu, "Change Icon Color", G_PALETTE)
+                d = menu_item(menu, "Delete Folder", G_TRASH, "#c07a7a")
                 act = menu.exec(self.sidebar.viewport().mapToGlobal(pos))
                 if act == na:  (self.create_new_folder if in_sub else self.create_top_folder)()
                 elif act == r: self.rename_folder(item)
                 elif act == d: self.delete_folder(item)
                 elif act == c: self.change_folder_color(item)
             else:
-                na = menu.addAction("New Folder")
+                na = menu_item(menu, "New Folder", G_PLUS)
                 na.triggered.connect(self.create_top_folder)
                 menu.exec(self.sidebar.viewport().mapToGlobal(pos))
         else:
@@ -2555,10 +2667,11 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
             selected = self.items_view.selectedItems()
             if item:
                 if len(selected) > 1:
-                    so = menu.addAction(f"Select Objects of {len(selected)} poses")
+                    menu_section(menu, f"{len(selected)} poses", first=True)
+                    so = menu_item(menu, "Select Objects", G_SELECT)
+                    br = menu_item(menu, "Batch Rename Objects…", G_BATCH)
                     menu.addSeparator()
-                    d = menu.addAction(f"Delete {len(selected)} poses")
-                    br = menu.addAction(f"Batch Rename Objects in {len(selected)} poses…")
+                    d = menu_item(menu, f"Delete {len(selected)} poses", G_TRASH, "#c07a7a")
                     act = menu.exec(self.items_view.viewport().mapToGlobal(pos))
                     if act == so:
                         self.select_pose_objects(selected)
@@ -2567,17 +2680,18 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
                     elif act == br:
                         self._batch_rename_multi_poses(selected)
                 else:
-                    so = menu.addAction("Select Objects")
+                    menu_section(menu, item.text(), first=True)
+                    so = menu_item(menu, "Select Objects", G_SELECT)
                     menu.addSeparator()
-                    r = menu.addAction("Rename Pose")
-                    d = menu.addAction("Delete Pose")
+                    r = menu_item(menu, "Rename Pose", G_RENAME)
+                    d = menu_item(menu, "Delete Pose", G_TRASH, "#c07a7a")
                     act = menu.exec(self.items_view.viewport().mapToGlobal(pos))
                     if act == so:  self.select_pose_objects([item])
                     elif act == r: self.rename_pose(item)
                     elif act == d: self.delete_pose(item)
             else:
                 if self.current_folder_path:
-                    np = menu.addAction("New Pose")
+                    np = menu_item(menu, "New Pose", G_POSE)
                     np.triggered.connect(self.show_new_pose_form)
                     menu.exec(self.items_view.viewport().mapToGlobal(pos))
 

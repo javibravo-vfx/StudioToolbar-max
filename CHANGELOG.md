@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.17.2
+- **Studio Library MAX v2.2.0** (`maintools/STM_StudioLibraryMAX.py`) with the toolbar look: header with the library icon, the library and the project; folders, poses and the Details panel as cards with small spaced captions; darker rounded fields with a cyan focus; *+ Save Pose* and *Apply Pose* as the cyan main buttons; selected poses framed in cyan; right-click menus with an icon per item and the folder / pose name as caption; Details and Batch Rename dialogs in the same style. No behaviour changes
+
 ## v2.17.1
 - TOOLS ▾ doesn't list `*_ui.py` files: they are a tool's window, opened by its script
 

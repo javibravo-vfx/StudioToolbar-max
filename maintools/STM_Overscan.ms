@@ -1,6 +1,6 @@
 /*
 Script Name:    STM_Overscan.ms
-Version:        v1.0.0
+Version:        v1.0.0 (standalone; the Studio Toolbar uses its own Overscan window)
 Description:
     Overscan tool — adds overscan pixels around the current render resolution.
     Inspired by Overscan 0.26 by Martin Breidt (martin@breidt.net)

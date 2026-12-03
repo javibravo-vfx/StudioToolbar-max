@@ -18,7 +18,12 @@ captured = {}
 pick = {"text": None}
 def fake_exec(self, *a, **k):
     acts = [x for x in self.actions()]
-    captured["items"] = [(x.text(), x.isEnabled(), x.isChecked(), x.isSeparator()) for x in acts]
+    def label(x):   # section captions are widget actions: read their label
+        w = x.defaultWidget() if isinstance(x, QtWidgets.QWidgetAction) else None
+        if w is not None:
+            return " ".join(l.text() for l in ([w] if isinstance(w, QtWidgets.QLabel) else w.findChildren(QtWidgets.QLabel)) if l.text())
+        return x.text()
+    captured["items"] = [(label(x), x.isEnabled(), x.isChecked(), x.isSeparator()) for x in acts]
     if pick["text"]:
         for x in acts:
             if pick["text"] in x.text() and x.isEnabled():
@@ -64,16 +69,16 @@ check("saved preset listed", any("Client delivery" in t for t in items()))
 # 6 — lock icon toggles
 mgr.res_lock_btn.setChecked(True); app.processEvents()
 check("lock toggles", mgr.res_lock_btn.isChecked())
-mgr.res_x2_btn.click(); app.processEvents()
+mgr._res_multiply_2(); app.processEvents()
 check("x2 doubles", (rt.renderWidth, rt.renderHeight) == (7680, 4320), f"{rt.renderWidth}x{rt.renderHeight}")
-mgr.res_d2_btn.click(); app.processEvents()
+mgr._res_divide_2(); app.processEvents()
 check("½ halves", (rt.renderWidth, rt.renderHeight) == (3840, 2160))
 
 # 7 — folder menu
 opened = []
 mgr._open_in_explorer = lambda p: opened.append(p)
 pick["text"] = "Task"; mgr._show_folder_menu(); pick["text"] = None
-check("folder menu entries", items()[:2] == ["Shot", "Task"] and any("3_publish" in t for t in items()), str(items()))
+check("folder menu entries", [t.split("\t")[0] for t in items()][1:3] == ["Shot", "Task"] and any("3_publish" in t for t in items()), str(items()))
 check("folder opens task dir", opened and opened[-1].endswith(os.path.join("3D", "8_lighting")), str(opened))
 
 # 8 — OPEN ▾ lists scenes, SAVE ▾ next version
@@ -185,6 +190,8 @@ check("paste cam: button on the bar, textures button gone",
       hasattr(mgr2, "btn_paste_cam") and not hasattr(mgr2, "btn_textures"))
 ran = []
 mgr2._run_smart_script = lambda p: ran.append(p)
+mgr2._open_bake_camera = lambda: ran.append(stm.PATH_BAKE_CAM)
+mgr2._open_overscan = lambda: ran.append(stm.PATH_OVERSCAN)
 pick["text"] = "Show Textures"; mgr2._open_tools_menu(); pick["text"] = None
 check("Show Textures in TOOLS menu", ran and ran[-1] == stm.PATH_TEXTURES)
 pick["text"] = "Show Textures"; mgr2._toolbar_context_menu(QtCore.QPoint(5, 5)); pick["text"] = None

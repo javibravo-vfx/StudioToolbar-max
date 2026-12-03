@@ -1,0 +1,165 @@
+"""Tool windows (Overscan, Bake Camera), Image Plane menu and the menus' look.
+    QT_QPA_PLATFORM=offscreen python dev/test_tools.py StudioToolbar-max.py
+"""
+import sys, os, math, types, contextlib
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = sys.argv[1]
+sys.argv = ['x', SRC, '/dev/null']
+exec(open(os.path.join(HERE, 'render_toolbar.py')).read().replace('pix.save(OUT)', 'pass').replace('print("saved"', '0 and print("saved"'))
+from PySide6 import QtWidgets, QtCore
+
+fails = []
+def check(name, cond, info=""):
+    print(("PASS " if cond else "FAIL ") + name + (f"  [{info}]" if info else ""))
+    if not cond: fails.append(name)
+
+captured = {}
+pick = {"text": None}
+_RM = QtWidgets.QMenu
+class FM(_RM):
+    def exec(self, *a, **k):
+        out = []
+        for x in self.actions():
+            w = x.defaultWidget() if isinstance(x, QtWidgets.QWidgetAction) else None
+            out.append(" ".join(l.text() for l in w.findChildren(QtWidgets.QLabel)) if w is not None else x.text())
+        captured["items"] = out
+        captured["acts"] = list(self.actions())
+        if pick["text"]:
+            for x in self.actions():
+                if x.text().startswith(pick["text"]) and x.isEnabled():
+                    x.trigger(); return x
+        return None
+QtWidgets.QMenu = FM
+
+@contextlib.contextmanager
+def nullctx(*a, **k): yield
+pymxs.undo = nullctx
+pymxs.animate = nullctx
+
+class Cam:
+    def __init__(self, name, **p):
+        self.name = name
+        for k, v in p.items(): setattr(self, k, v)
+rt.camera = "CAMERA"
+rt.superClassOf = lambda o: "CAMERA" if isinstance(o, Cam) else "GEOMETRY"
+rt.redrawViews = lambda: None
+mgr = stm.StudioToolbar(parent=MAIN)
+
+# 1 — Overscan math: Free camera widens FOV, Physical / V-Ray widen the film back
+free = Cam("free", fov=40.0)
+stm.overscan_camera(free, 1.1)
+exp = math.degrees(2 * math.atan(math.tan(math.radians(40) / 2) * 1.1))
+check("overscan: Free camera FOV", abs(free.fov - exp) < 1e-9, str(free.fov))
+phys = Cam("phys", film_width_mm=36.0, focal_length_mm=35.0, fov=54.0)
+stm.overscan_camera(phys, 1.1)
+check("overscan: Physical widens film, keeps focal and FOV param", abs(phys.film_width_mm - 39.6) < 1e-9 and phys.focal_length_mm == 35.0 and phys.fov == 54.0)
+vray = Cam("vray", film_width=36.0, focal_length=40.0)
+stm.overscan_camera(vray, 1.2)
+check("overscan: V-Ray widens film_width", abs(vray.film_width - 43.2) < 1e-9 and vray.focal_length == 40.0)
+
+# 2 — Overscan window: +10% in add mode, apply on a copy of the viewport camera
+rt.renderWidth, rt.renderHeight = 1920, 1080
+vcam = Cam("CAM_010", fov=50.0)
+copies, setcam = [], []
+def fake_copy(c):
+    n = Cam(c.name, **{k: v for k, v in c.__dict__.items() if k != "name"}); copies.append(n); return n
+rt.copy = fake_copy
+rt.viewport = types.SimpleNamespace(getCamera=lambda: vcam, setCamera=lambda c: setcam.append(c))
+dlg = mgr._open_overscan()
+check("overscan window opens", isinstance(dlg, stm.OverscanDialog) and dlg.isVisible())
+check("overscan: shows current size and camera", "1920 × 1080" in dlg.cur_lbl.text() and "CAM_010" in dlg.cam_lbl.text(), dlg.cam_lbl.text())
+dlg._add_percent(10)
+check("overscan: +10% → +192 × +108", (dlg.sp_w.value(), dlg.sp_h.value()) == (192, 108), f"{dlg.sp_w.value()} {dlg.sp_h.value()}")
+dlg.mode_abs.setChecked(True)
+check("overscan: final size mode shows 2112 × 1188", (dlg.sp_w.value(), dlg.sp_h.value()) == (2112, 1188))
+dlg.mode_add.setChecked(True)
+dlg._apply()
+check("overscan: render size set", (rt.renderWidth, rt.renderHeight) == (2112, 1188))
+check("overscan: copy made, renamed, put in the viewport, original untouched",
+      copies and copies[0].name == "CAM_010_overscan" and setcam == [copies[0]] and vcam.fov == 50.0
+      and abs(copies[0].fov - math.degrees(2 * math.atan(math.tan(math.radians(50) / 2) * 1.1))) < 1e-9)
+check("overscan: same window when opened again", mgr._open_overscan() is dlg)
+dlg.close()
+
+# 3 — Bake Camera window over the MAXScript functions
+inis = {}
+rt.execute = lambda c: None
+rt.fileIn = lambda p: None
+rt.STM_BakeCam_ini = "x.ini"
+rt.getINISetting = lambda f, s, k: inis.get(k, "")
+rt.setINISetting = lambda f, s, k, v: inis.__setitem__(k, v)
+rt.STM_BakeCam_types = lambda: [["Standard (Free Camera)", "free"], ["Physical Camera", "phys"]]
+rt.Name = lambda n: n
+src = Cam("abc_cam", film_width_mm=24.89)
+rt.STM_BakeCam_source = lambda: src
+rt.classOf = lambda o: "AlembicCamera"
+rt.animationRange = types.SimpleNamespace(start=types.SimpleNamespace(frame=1001.0), end=types.SimpleNamespace(frame=1100.0))
+calls = []
+baked = Cam("abc_cam_BAKED")
+rt.STM_BakeCam_bake = lambda *a: (calls.append(a), [baked, True, 100])[1]
+rt.select = lambda o: None
+bd = mgr._open_bake_camera()
+check("bake window opens with the source", isinstance(bd, stm.BakeCameraDialog) and bd.src_lbl.text() == "abc_cam")
+check("bake: frames from the animation range", (bd.sp_s.value(), bd.sp_e.value()) == (1001, 1100))
+check("bake: film from a physical source", abs(bd.sp_film.value() - 24.89) < 1e-6)
+check("bake: film off for Standard", not bd.sp_film.isEnabled())
+bd.cb_type.setCurrentIndex(1)
+check("bake: film on for Physical, type remembered", bd.sp_film.isEnabled() and inis.get("Type") == "phys")
+bd._bake()
+check("bake: calls STM_BakeCam_bake with the settings", calls and calls[-1][1] == "phys" and calls[-1][3:5] == (1001, 1100), str(calls[-1][1:5]))
+check("bake: result line", "100 frames" in bd.info.text() and "FOV keys" in bd.info.text(), bd.info.text())
+rt.STM_BakeCam_source = lambda: None
+bd._refresh_source()
+check("bake: no source → button off", not bd.bake_btn.isEnabled())
+bd.close()
+
+# 4 — Image Plane menu
+class Mod:
+    def __init__(s, n): s.name = n
+icam = Cam("CAM_A", modifiers=[])
+rt.selection = [icam]
+mgr._open_image_plane_menu()
+check("image plane: banner with the camera, create enabled",
+      any("CAM_A" in t and "no image plane" in t for t in captured["items"])
+      and next(a for a in captured["acts"] if a.text().startswith("Create")).isEnabled()
+      and not next(a for a in captured["acts"] if a.text().startswith("Delete")).isEnabled())
+called = []
+rt.STM_IP_create = lambda: (called.append("create"), "Image Plane added: pick the image in the modifier")[1]
+pick["text"] = "Create"; mgr._open_image_plane_menu(); pick["text"] = None
+check("image plane: create runs STM_IP_create, status", called == ["create"] and "added" in mgr.status_lbl.text().lower() or "Image Plane" in mgr.status_lbl.text())
+icam.modifiers = [Mod("Image Plane")]
+mgr._open_image_plane_menu()
+check("image plane: with a plane → controls + delete enabled, create off",
+      not next(a for a in captured["acts"] if a.text().startswith("Create")).isEnabled()
+      and next(a for a in captured["acts"] if a.text().startswith("Delete")).isEnabled())
+rt.selection = []
+mgr._open_image_plane_menu()
+check("image plane: no camera → note, all off", any("Select one camera" in t for t in captured["items"])
+      and not any(a.isEnabled() for a in captured["acts"] if a.text()))
+
+# 5 — the bar: every panel the same height
+panels = [f for f in mgr.findChildren(QtWidgets.QFrame) if f.objectName() == "stm_panel"]
+check("bar: 7 panels, all PANEL_H tall", len(panels) == 7 and all(p.height() == stm.PANEL_H or p.maximumHeight() == stm.PANEL_H for p in panels),
+      str([p.maximumHeight() for p in panels]))
+
+# 6 — presets: 💾 inside the field only when there is something new; ×2 / ½ / delete in the menu
+mgr.res_w.setValue(1998); mgr.res_h.setValue(1080); app = QtWidgets.QApplication.instance(); app.processEvents()
+mgr.res_note.setText("Flat 1.85")
+check("res: save icon shows for a new label", mgr.res_save_act.isVisible())
+mgr._manual_save_res()
+check("res: save icon hides once saved", not mgr.res_save_act.isVisible())
+mgr._show_res_menu()
+check("res menu: scale + this size + delete", any(t.startswith("Double") for t in captured["items"]) and any(t.startswith("Half") for t in captured["items"])
+      and any("Delete preset “Flat 1.85”" in t for t in captured["items"]), str(captured["items"][:8]))
+pick["text"] = "Double"; mgr._show_res_menu(); pick["text"] = None
+check("res menu: double from the menu", (mgr.res_w.value(), mgr.res_h.value()) == (3996, 2160))
+mgr.film_spin.setValue(30.0); mgr.film_note.setText("My lens"); app.processEvents()
+check("film: save icon for a new label", mgr.film_save_act.isVisible())
+pick["text"] = "Save as"; mgr._show_film_menu(); pick["text"] = None
+check("film: saved from the menu, icon hides", not mgr.film_save_act.isVisible()
+      and any(abs(p["v"] - 30.0) < 1e-6 and p["n"] == "My lens" for p in mgr.state["film_presets"]))
+check("no save / delete / ×2 / ½ buttons on the bar", not any(hasattr(mgr, a) for a in ("res_s", "res_d", "film_s", "film_d", "res_x2_btn", "res_d2_btn")))
+check("pipeline combos: icon on every entry", all(cb.count() == 0 or not cb.itemIcon(0).isNull()
+      for cb in (mgr.project_cb, mgr.sequence_cb, mgr.shot_cb, mgr.task_cb)))
+
+print("\n%d failures" % len(fails), fails)

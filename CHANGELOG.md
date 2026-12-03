@@ -1,5 +1,43 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.15.2
+- Pipeline Setup: the side column is as wide as the logo + name need with Max's font ("Studio Toolbar · for 3ds Max · v…" was cropped)
+
+## v2.15.1
+- Bar captions one point bigger (TOOLS ▾, RESOLUTION, FILM, UNIT, PIPELINE: 8 pt)
+- Roomier panels: 12 px inner margins, 4 px between items — less empty bar between them, less packed inside
+- Wider pipeline fields (project 140, shot 300, task 190 px) and the open lists are as wide as their longest entry: nothing cropped
+- Plain type again on FPS, OPEN / SAVE / GET / PATHS / SET RENDER, SHOT NAME and RESET (the small bold spaced capitals looked odd in Max)
+- Overall width: about the same as v2.11.0, before the redesign
+
+## v2.15.0
+- **Tool icons back to their old size** (28 px, in 32 px buttons that fill the panel); panels a bit closer together (4 px gaps, 7 px inner margins)
+- **Resolution / Film**: the save, delete, ×2 and ½ buttons are gone from the bar (~190 px narrower overall)
+  - 💾 inside the label field, only when the label isn't saved for this size / width yet (and isn't a standard name)
+  - The ▾ menu gets **SCALE** (Double ×2 / Half ½ with the resulting size) and **THIS SIZE / THIS FILM WIDTH** (Save as “label”, Delete preset “label”)
+- **Pipeline with the menus' look**: project / sequence / shot / task lists with an icon per entry (folder / tree / camera / tasks) and the menus' rows; the folder menu (Open in Explorer, shot and task names as hints) and the + new-task menu styled too
+- `dev/test_tools.py`: preset save icon, scale / delete in the menus, no extra buttons on the bar, pipeline icons (31)
+
+## v2.14.0
+- **Every panel of the bar has the same height** (34 px, between the old field rows and the old icon rows); the bar is 40 px tall and narrower again. Icon buttons are 30 px with icons drawn at 2× (sharp on 4K / scaled screens), rounded hover; BG swatch and Library button rounded
+- **All the dropdowns have the TOOLS look** (pipeline dropdowns aside): resolution presets, film sizes, FPS, viewport background (colour swatches), OPEN ▾ recent scenes, SAVE ▾, snapshot right-click and the status history — icon per item, captions, right-aligned values, the current option bold with ✓
+- **Image Plane**: the button opens a menu instead of a floating window — the selected camera and whether it has a plane, *Create image plane*, *Image plane controls* (Modify panel, on the modifier), *Delete image plane*. `STM_ImagePlane.ms` v03 exposes `STM_IP_create` / `STM_IP_delete`; run on its own it still opens its dialog
+- **Overscan** and **Bake Camera** open windows with the toolbar look (header, cards, main button):
+  - Overscan: current size and the camera that changes (viewport or selected), +2 / 5 / 10 / 15 / 20 % chips, *Add pixels* or *Final size*, keep aspect, live result line, work on a copy, key at the current frame. Free / Target cameras widen the FOV; **Physical / V-Ray now keep the focal length and widen the film back** (the old script also changed the FOV of a Physical camera)
+  - Bake Camera: live source, bake to + film width, frames + animation range, the three options (remembered as before). The bake itself is still `STM_BakeAlembic.ms` (v2.2.0: no dialog when the toolbar loads it)
+- **TOOLS ▾**: one colour for every section and script icon
+- **Pipeline Setup**: side column with the toolbar's logo, name and version, icons on the sections, *Created by Javi Bravo · github.com/javibravo-vfx*; new **About** page (version, links to the repos and changelog, the Houdini / Blender / Maya toolbars, where settings live)
+- `dev/test_tools.py`: Overscan maths and window, Bake Camera window, Image Plane menu, panel heights (23)
+
+## v2.13.0
+- **Interface redesign, same width or less** (the bar is ~40 px narrower than v2.11.0 at the same scale)
+  - Each section (Tools, Resolution, Film, FPS/Unit, Pipeline, Actions, Status) is a rounded panel on a darker bar, instead of thin dividers
+  - Section captions in small spaced capitals (TOOLS ▾ turns cyan on hover); the film caption reads `FILM · STANDARD / VRAYCAM / PHYSCAM`, still yellow / cyan per camera type
+  - Fields: rounded, darker, cyan border when focused or open; flat spinner arrows; combo lists with roomier rows
+  - Buttons: rounded, small bold capitals (OPEN / SAVE / GET / PATHS / SET RENDER), RESET as a red outline; GET keeps its yellow "attention" state
+  - SHOT NAME checkbox: rounded, cyan with a check mark when on; FPS as a chip
+- No behaviour changes
+
 ## v2.12.0
 - **Lookdev Rig: light texture library.** New **HDRI | Lights** switch next to the library dropdown. Lights mode browses light textures (softboxes, strips… `.exr` / `.hdr`) from `shared\lookdev\lights` (made the first time you switch) or any folder, with its own recent folders and last selection
   - **Select area lights and double-click a texture** (or right-click › Apply on selected lights). V-Ray Plane / Disc / Sphere / Mesh get a VRayBitmap on the light's UVs (3ds Max standard mapping) with Texture on; Arnold Quad / Disk / Cylinder / Mesh get an ai_image with the texture on and the light's own colour off. Other engines: any light with a texture slot (Corona, Redshift…) gets a Bitmap. Intensity is not touched; one Undo step

@@ -1,6 +1,6 @@
 -- ============================================================
 --  STM ImagePlane
---  Version : 02
+--  Version : 03
 --  Author  : javibravovfx
 --  License : MIT
 -- ------------------------------------------------------------
@@ -27,7 +27,9 @@
 --  INSTALLATION
 --    Drag-and-drop this file onto the 3ds Max viewport, or
 --    run it via MAXScript > Run Script.
---    The floating dialog opens automatically.
+--    The floating dialog opens automatically, unless the global
+--    STM_IP_NoDialog is true: the Studio Toolbar sets it and calls
+--    STM_IP_create / STM_IP_delete from its own Image Plane menu.
 --
 --  USAGE
 --    1. Select a camera.
@@ -43,11 +45,14 @@
 --  TESTED ON  3ds Max 2022 - 2026
 -- ============================================================
 
+global STM_IP_NoDialog
+global STM_IP_attribs
+global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 (
 	-- --------------------------------------------------------
 	-- 1. MODIFIER CUSTOM ATTRIBUTES
 	-- --------------------------------------------------------
-	local ipAttribs = attributes imagePlane_Props (
+	STM_IP_attribs = attributes imagePlane_Props (
 		parameters main rollout:params (
 			pRefPlane type:#maxobject
 			pScale    type:#float      default:100.0  ui:spnScale
@@ -411,7 +416,64 @@
 	)
 
 	-- --------------------------------------------------------
-	-- 2. MAIN FLOATING DIALOG
+	-- 2. ACTIONS (used by the dialog and by the Studio Toolbar)
+	--    Each returns a short message for the caller to show.
+	-- --------------------------------------------------------
+	fn STM_IP_camera = (
+		if selection.count == 1 and (superClassOf selection[1]) == camera then selection[1] else undefined
+	)
+
+	fn STM_IP_has cam = (
+		local hasMod = false
+		if cam != undefined do for m in cam.modifiers where m.name == "Image Plane" do hasMod = true
+		hasMod
+	)
+
+	fn STM_IP_create = (
+		local cam = STM_IP_camera()
+		if cam == undefined then "Select one camera"
+		else if STM_IP_has cam then (
+			max modify mode
+			"This camera already has an Image Plane"
+		)
+		else (
+			local eMod = EmptyModifier name:"Image Plane"
+			addModifier cam eMod
+			custAttributes.add eMod STM_IP_attribs
+			max modify mode
+			modPanel.setCurrentObject eMod
+			"Image Plane added: pick the image in the modifier"
+		)
+	)
+
+	fn STM_IP_delete = (
+		local cam = STM_IP_camera()
+		if cam == undefined then "Select one camera"
+		else if not (STM_IP_has cam) then "This camera has no Image Plane"
+		else (
+			local rp           = undefined
+			local modsToDelete = #()
+
+			for m in cam.modifiers where m.name == "Image Plane" do (
+				if (isProperty m #pRefPlane) and (classof m.pRefPlane) == NodeTransformMonitor then
+					rp = m.pRefPlane.node
+				append modsToDelete m
+			)
+
+			for m in modsToDelete do deleteModifier cam m
+			if isValidNode rp then delete rp
+
+			local nLayer = LayerManager.getLayerFromName "ImagePlanes"
+			if nLayer != undefined then (
+				local nodes; nLayer.nodes &nodes
+				if nodes.count == 0 then LayerManager.deleteLayerByName "ImagePlanes"
+			)
+			"Image Plane deleted"
+		)
+	)
+
+	-- --------------------------------------------------------
+	-- 3. MAIN FLOATING DIALOG (when run on its own)
 	-- --------------------------------------------------------
 	rollout rPipeIP "STM ImagePlane" width:200
 	(
@@ -419,46 +481,14 @@
 		button btnDelete "DELETE IMAGE PLANE" width:180 height:35
 
 		on btnCreate pressed do (
-			local cam = selection[1]
-			if selection.count == 1 and (superClassOf cam) == camera then (
-				local hasMod = false
-				for m in cam.modifiers where m.name == "Image Plane" do hasMod = true
-
-				if not hasMod then (
-					local eMod = EmptyModifier name:"Image Plane"
-					addModifier cam eMod
-					custAttributes.add eMod ipAttribs
-					max modify mode
-				)
-				else messagebox "This camera already has an Image Plane."
-			)
-			else messagebox "Please select a Camera object."
+			local msg = STM_IP_create()
+			if (findString msg "added") == undefined do messagebox msg
 		)
-
 		on btnDelete pressed do (
-			local cam = selection[1]
-			if selection.count == 1 and (superClassOf cam) == camera then (
-				local rp           = undefined
-				local modsToDelete = #()
-
-				for m in cam.modifiers where m.name == "Image Plane" do (
-					if (isProperty m #pRefPlane) and (classof m.pRefPlane) == NodeTransformMonitor then
-						rp = m.pRefPlane.node
-					append modsToDelete m
-				)
-
-				for m in modsToDelete do deleteModifier cam m
-				if isValidNode rp then delete rp
-
-				local nLayer = LayerManager.getLayerFromName "ImagePlanes"
-				if nLayer != undefined then (
-					local nodes; nLayer.nodes &nodes
-					if nodes.count == 0 then LayerManager.deleteLayerByName "ImagePlanes"
-				)
-			)
-			else messagebox "Select a camera to delete its Image Plane."
+			local msg = STM_IP_delete()
+			if msg != "Image Plane deleted" do messagebox msg
 		)
 	)
 
-	createDialog rPipeIP
+	if STM_IP_NoDialog != true do createDialog rPipeIP
 )

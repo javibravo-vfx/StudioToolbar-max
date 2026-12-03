@@ -8,7 +8,8 @@ pip install PySide6-Essentials
 QT_QPA_PLATFORM=offscreen python dev/render_toolbar.py StudioToolbar-max.py toolbar.png
 QT_QPA_PLATFORM=offscreen python dev/test_features.py  StudioToolbar-max.py
 QT_QPA_PLATFORM=offscreen python dev/preview.py        StudioToolbar-max.py   # toolbar + menus PNGs
-QT_QPA_PLATFORM=offscreen python dev/test_copycam.py  StudioToolbar-max.py   # Copy Cam: Nuke / AE / Max texts
+QT_QPA_PLATFORM=offscreen python dev/test_copycam.py  StudioToolbar-max.py   # Send To: Nuke / AE / Houdini / Max
+QT_QPA_PLATFORM=offscreen python dev/test_tools.py    StudioToolbar-max.py   # Overscan, Bake Camera, Image Plane, panels
 QT_QPA_PLATFORM=offscreen python dev/test_setup.py     StudioToolbar-max.py   # Setup dialog tests
 QT_QPA_PLATFORM=offscreen python dev/render_setup_pages.py StudioToolbar-max.py setup_   # Setup pages PNGs
 QT_QPA_PLATFORM=offscreen python dev/test_studiolibrary.py maintools/STM_StudioLibraryMAX.py   # pose engine + UI

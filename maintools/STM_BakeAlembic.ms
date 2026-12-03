@@ -1,6 +1,6 @@
 /*
 Script Name:    STM_BakeAlembic.ms
-Version:        v2.1.0
+Version:        v2.2.0
 Description:
     Bake Camera: copies any camera (an Alembic camera from Nuke, a camera with constraints,
     linked, on a path, a target camera...) into a native, editable camera with one key per frame:
@@ -22,6 +22,7 @@ try (destroyDialog STM_BakeCam_ro) catch ()
 try (callbacks.removeScripts id:#STM_BakeCam) catch ()
 
 global STM_BakeCam_ro
+global STM_BakeCam_NoDialog   -- the Studio Toolbar sets it: its own Bake Camera window uses these functions
 global STM_BakeCam_ini = (getDir #plugcfg) + "\\STM_BakeCamera.ini"
 
 -- the camera to bake: the selected node or, for an Alembic hierarchy (container / xform), the first camera under it
@@ -276,4 +277,4 @@ rollout STM_BakeCam_ro "STM Bake Camera" width:280
     )
 )
 
-createDialog STM_BakeCam_ro
+if STM_BakeCam_NoDialog != true do createDialog STM_BakeCam_ro

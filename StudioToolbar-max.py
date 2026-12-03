@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.12.0"
+VERSION = "2.15.2"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -240,6 +240,10 @@ MX_TEXT      = "#d8d8d8"
 MX_TEXT_DIM  = "#909090"
 MX_SEP       = "#4a4a4a"
 MX_SEL_BG    = "#4a6a8a"
+BAR_BG       = "#2e2e2e"   # the bar behind the section panels
+PANEL_BORDER = "#474747"
+FOCUS        = "#3f9aa0"   # focused field (dim cyan)
+CAPTION      = "#8c8c8c"   # section captions
 
 IC_BASE    = "#b8b8b8"
 IC_ACCENT  = "#4ec9c9"   # cyan
@@ -257,8 +261,9 @@ FONT_LABEL = "8.5pt"
 FONT_SMALL = "8pt"
 
 # Tool button dimensions — square, large icons
-TOOL_SZ = 40     # button width and height
-ICON_SZ = 28     # SVG size
+TOOL_SZ = 32     # button width and height (the panel's inner height)
+ICON_SZ = 28     # SVG size — as big as before the panels
+PANEL_H = 34     # every section panel of the bar has this height
 H       = 22     # standard height of inputs/combos/regular buttons
 
 # ── Combo/spinner arrows as SVG files on disk ─────────────────────────────────
@@ -271,11 +276,12 @@ def _ensure_style_icons():
         "arrow_down":    '<path d="M3 5.5l4 4 4-4"/>',
         "arrow_up":      '<path d="M3 8.5l4-4 4 4"/>',
         "arrow_down_hi": '<path d="M3 5.5l4 4 4-4"/>',
+        "check_hi":      '<path d="M3 7.4l2.6 2.6 5.4-5.6"/>',
     }
     try:
         os.makedirs(STYLE_ICON_DIR, exist_ok=True)
         for name, body in arrows.items():
-            col = "#ececec" if name.endswith("_hi") else "#b4b4b4"
+            col = "#1d2e30" if name == "check_hi" else ("#ececec" if name.endswith("_hi") else "#b4b4b4")
             svg = (f'<svg viewBox="0 0 14 14" width="14" height="14" xmlns="http://www.w3.org/2000/svg" fill="none" '
                    f'stroke="{col}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{body}</svg>')
             path = os.path.join(STYLE_ICON_DIR, name + ".svg")
@@ -300,10 +306,10 @@ QWidget {{
 
 /* ── inputs — never stretch, always fixed ───────────── */
 QComboBox, QLineEdit, QDoubleSpinBox, QSpinBox {{
-    background-color: {MX_BG_INPUT};
+    background-color: #2a2a2a;
     color: {MX_TEXT};
-    border: 1px solid {MX_BORDER};
-    border-radius: 1px;
+    border: 1px solid #4e4e4e;
+    border-radius: 3px;
     padding: 0px 5px;
     height: {H}px;
     font-family: "Tahoma", "Segoe UI", sans-serif;
@@ -311,23 +317,24 @@ QComboBox, QLineEdit, QDoubleSpinBox, QSpinBox {{
     selection-background-color: {MX_SEL_BG};
 }}
 QComboBox:hover, QLineEdit:hover, QDoubleSpinBox:hover, QSpinBox:hover {{ border-color: {MX_BORDER_HI}; }}
-QComboBox:focus, QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus {{ border-color: {MX_BORDER_HI}; outline: none; }}
+QComboBox:focus, QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus {{ border-color: {FOCUS}; outline: none; }}
+QComboBox:on {{ border-color: {FOCUS}; }}
 QComboBox::drop-down {{ border: none; width: 16px; background: transparent; }}
 QComboBox::down-arrow {{ image: url({_icon_url("arrow_down")}); width: 10px; height: 10px; margin-right: 3px; }}
 QComboBox::down-arrow:hover, QComboBox::down-arrow:on {{ image: url({_icon_url("arrow_down_hi")}); }}
 QComboBox QAbstractItemView {{
-    background-color: #2a2a2a; color: {MX_TEXT};
-    border: 1px solid {MX_BORDER};
+    background-color: #2b2b2b; color: {MX_TEXT};
+    border: 1px solid #575757; padding: 3px 0;
     selection-background-color: {MX_SEL_BG};
     outline: none; font-size: {FONT_MAIN};
 }}
+QComboBox QAbstractItemView::item {{ min-height: 21px; padding: 0 8px; }}
 QSpinBox::up-button, QSpinBox::down-button,
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
-    background-color: #484848; border: none;
-    border-left: 1px solid {MX_BORDER}; width: 14px;
+    background-color: transparent; border: none; width: 14px;
 }}
 QSpinBox::up-button:hover, QSpinBox::down-button:hover,
-QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {{ background-color: {MX_BG_BTN_HO}; }}
+QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {{ background-color: #444444; }}
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url({_icon_url("arrow_up")}); width: 10px; height: 10px; }}
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url({_icon_url("arrow_down")}); width: 10px; height: 10px; }}
 
@@ -359,10 +366,10 @@ QPushButton#lib_btn:pressed {{ background-color: #111111; }}
 
 /* ── action buttons ───────────────────────────────────── */
 QPushButton#action_btn {{
-    background-color: #484848;
+    background-color: #474747;
     color: {MX_TEXT};
-    border: 1px solid {MX_BORDER};
-    border-radius: 1px;
+    border: 1px solid #575757;
+    border-radius: 3px;
     padding: 0px 10px;
     font-size: {FONT_MAIN};
 }}
@@ -371,10 +378,10 @@ QPushButton#action_btn:pressed {{ background-color: {MX_BG_BTN_PR}; }}
 
 /* ── reset — subtle red tint ──────────────────────────── */
 QPushButton#reset_btn {{
-    background-color: #3a2e2e;
-    color: #c08080;
-    border: 1px solid #5a4040;
-    border-radius: 1px;
+    background-color: transparent;
+    color: #c07a7a;
+    border: 1px solid #5a4242;
+    border-radius: 3px;
     padding: 0px 10px;
     font-size: {FONT_MAIN};
 }}
@@ -395,7 +402,7 @@ QPushButton#del_btn:hover {{ background-color: #583030; color: #e06060; border-c
 /* ── add task ─────────────────────────────────────────── */
 QPushButton#add_btn {{
     background-color: #484848; color: {MX_TEXT_DIM};
-    border: 1px solid {MX_BORDER}; border-radius: 1px;
+    border: 1px solid {MX_BORDER}; border-radius: 3px;
     min-width: 20px; max-width: 20px; padding: 0;
     font-size: 12pt; font-weight: bold;
 }}
@@ -403,11 +410,11 @@ QPushButton#add_btn:hover {{ background-color: {MX_BG_BTN_HO}; color: {MX_TEXT};
 
 /* ── note fields ──────────────────────────────────────── */
 QLineEdit#note_field {{
-    background-color: {MX_BG_INPUT}; border: 1px solid {MX_BORDER};
+    background-color: #2a2a2a; border: 1px solid #4e4e4e;
     color: {MX_TEXT_DIM}; font-style: italic;
-    font-size: {FONT_LABEL}; border-radius: 1px;
+    font-size: {FONT_LABEL}; border-radius: 3px;
 }}
-QLineEdit#note_field:focus {{ border-color: {MX_BORDER_HI}; color: {MX_TEXT}; }}
+QLineEdit#note_field:focus {{ border-color: {FOCUS}; color: {MX_TEXT}; }}
 
 /* ── labels ───────────────────────────────────────────── */
 QLabel {{
@@ -428,12 +435,13 @@ QLabel#stretch_lbl {{
 }}
 
 /* ── checkbox ─────────────────────────────────────────── */
-QCheckBox {{ color: {MX_TEXT}; font-size: {FONT_MAIN}; spacing: 5px; }}
+QCheckBox {{ color: {MX_TEXT}; font-size: {FONT_MAIN}; spacing: 6px; background: transparent; }}
 QCheckBox::indicator {{
     width: 13px; height: 13px;
-    background-color: {MX_BG_INPUT}; border: 1px solid {MX_BORDER}; border-radius: 1px;
+    background-color: #2a2a2a; border: 1px solid #5a5a5a; border-radius: 3px;
 }}
-QCheckBox::indicator:checked {{ background-color: #5a8aaa; border-color: {MX_BORDER_HI}; }}
+QCheckBox::indicator:hover {{ border-color: {MX_BORDER_HI}; }}
+QCheckBox::indicator:checked {{ background-color: {IC_ACCENT}; border-color: {IC_ACCENT}; image: url({_icon_url("check_hi")}); }}
 QCheckBox:hover {{ color: {MX_TEXT}; }}
 
 /* ── menus ────────────────────────────────────────────── */
@@ -449,7 +457,7 @@ QMenu::separator {{ height: 1px; background: {MX_SEP}; margin: 2px 6px; }}
 
 /* ── mini icon buttons (presets, lock, ×2, ½, setup…) ─── */
 QToolButton#mini_btn, QToolButton#mini_del {{
-    background-color: #464646; border: 1px solid {MX_BORDER}; border-radius: 2px; padding: 0;
+    background-color: #454545; border: 1px solid #535353; border-radius: 3px; padding: 0;
 }}
 QToolButton#mini_btn:hover {{ background-color: {MX_BG_BTN_HO}; border-color: {MX_BORDER_HI}; }}
 QToolButton#mini_btn:pressed {{ background-color: {MX_BG_BTN_PR}; }}
@@ -459,14 +467,16 @@ QToolButton#mini_btn::menu-indicator {{ image: none; width: 0; }}
 
 /* ── split action buttons (OPEN ▾ / SAVE ▾) ───────────── */
 QToolButton#action_btn {{
-    background-color: #484848; color: {MX_TEXT};
-    border: 1px solid {MX_BORDER}; border-radius: 1px;
-    padding: 0px 18px 0px 10px; height: {H}px; font-size: {FONT_MAIN};
+    background-color: #474747; color: {MX_TEXT};
+    border: 1px solid #575757; border-radius: 3px;
+    padding: 0px 18px 0px 10px; height: {H}px;
+    font-size: {FONT_MAIN};
 }}
 QToolButton#action_btn:hover {{ background-color: {MX_BG_BTN_HO}; border-color: {MX_BORDER_HI}; }}
 QToolButton#action_btn:pressed {{ background-color: {MX_BG_BTN_PR}; }}
 QToolButton#action_btn::menu-button {{
-    width: 14px; border-left: 1px solid {MX_BORDER}; background: transparent;
+    width: 14px; border-left: 1px solid #575757; background: transparent;
+    border-top-right-radius: 3px; border-bottom-right-radius: 3px;
 }}
 QToolButton#action_btn::menu-button:hover {{ background-color: #5c5c5c; }}
 QToolButton#action_btn::menu-arrow {{ image: url({_icon_url("arrow_down")}); width: 9px; height: 9px; }}
@@ -478,14 +488,23 @@ QPushButton#action_btn[attention="true"] {{
 
 /* ── FPS clickeable ───────────────────────────────────── */
 QToolButton#fps_btn {{
-    background: transparent; border: 1px solid transparent; border-radius: 2px;
-    color: {MX_TEXT_DIM}; font-weight: bold; font-size: {FONT_MAIN}; padding: 0px;
+    background: #333333; border: 1px solid #4a4a4a; border-radius: 3px;
+    color: {MX_TEXT}; font-size: {FONT_MAIN}; padding: 0px;
 }}
-QToolButton#fps_btn:hover {{ border-color: {MX_BORDER}; color: {MX_TEXT}; background-color: #444444; }}
+QToolButton#fps_btn:hover {{ border-color: {MX_BORDER_HI}; color: #ffffff; background-color: #444444; }}
 QToolButton#fps_btn::menu-indicator {{ image: none; width: 0; }}
 
 /* ── aspect ratio readout ─────────────────────────────── */
 QLabel#aspect_lbl {{ color: #7d8f96; font-size: {FONT_SMALL}; }}
+
+/* ── bar + section panels ─────────────────────────────── */
+QWidget#stm_root, QWidget#stm_bar {{ background-color: {BAR_BG}; }}
+QFrame#stm_panel {{
+    background-color: {MX_BG}; border: 1px solid {PANEL_BORDER}; border-radius: 5px;
+}}
+QLabel#caption {{
+    color: {CAPTION}; font-size: 8pt; font-weight: bold; letter-spacing: 1px;
+}}
 
 /* ── tooltip ──────────────────────────────────────────── */
 QToolTip {{
@@ -1107,6 +1126,12 @@ def _svg_to_pixmap(svg_str, size=ICON_SZ):
     return pix
 
 
+def _svg_pixmap_hidpi(svg_str, size=ICON_SZ, ratio=2.0):
+    """Icon rendered at 2× and drawn at `size` — sharp on 4K / scaled screens."""
+    pix = _svg_to_pixmap(svg_str, int(size * ratio))
+    pix.setDevicePixelRatio(ratio)
+    return pix
+
 def _svg_to_pixmap_rect(svg_str, w, h):
     """Render an SVG to a QPixmap of arbitrary size."""
     renderer = QtSvg.QSvgRenderer(QtCore.QByteArray(svg_str.encode()))
@@ -1243,6 +1268,53 @@ G_PIN = _g('<circle cx="8" cy="6" r="3.8" fill="none" stroke="{b}" stroke-width=
 G_PLATE = _g('<rect x="1.5" y="3" width="13" height="10" rx="1" fill="none" stroke="{b}" stroke-width="1.2"/>'
              '<path d="M2,12.5 L6,7.5 L9,10.5 L11,8.5 L14,12.5 Z" fill="{a}" opacity="0.8"/><circle cx="11" cy="5.8" r="1.2" fill="{b}"/>')
 
+G_RES = _g('<rect x="1.5" y="3.5" width="13" height="9" rx="1" fill="none" stroke="{b}" stroke-width="1.2"/>'
+           '<path d="M1.5,6 V3.5 H4.5 M11.5,3.5 H14.5 V6 M14.5,10 V12.5 H11.5 M4.5,12.5 H1.5 V10" fill="none" stroke="{a}" stroke-width="1.4"/>')
+G_SENSOR = _g('<rect x="2" y="3.5" width="12" height="9" rx="1" fill="none" stroke="{b}" stroke-width="1.2"/>'
+              '<rect x="4.5" y="5.5" width="7" height="5" fill="{a}" opacity="0.75"/>')
+G_FPS = _g('<rect x="2.5" y="1.5" width="11" height="13" rx="1" fill="none" stroke="{b}" stroke-width="1.2"/>'
+           '<line x1="5" y1="1.5" x2="5" y2="14.5" stroke="{b}" stroke-width="0.9"/><line x1="11" y1="1.5" x2="11" y2="14.5" stroke="{b}" stroke-width="0.9"/>'
+           '<rect x="6.2" y="5" width="3.6" height="6" fill="{a}"/>')
+G_SAVE = _g('<path d="M2,2 H11.5 L14,4.5 V14 H2 Z" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+            '<rect x="4.5" y="2" width="6" height="3.6" fill="none" stroke="{b}" stroke-width="1"/>'
+            '<rect x="4.5" y="8.5" width="7" height="5.5" fill="{a}" opacity="0.8"/>')
+G_HISTORY = _g('<circle cx="8.5" cy="8.5" r="6" fill="none" stroke="{b}" stroke-width="1.2"/>'
+               '<polyline points="8.5,5 8.5,8.5 11,10" fill="none" stroke="{a}" stroke-width="1.4" stroke-linecap="round"/>')
+G_PALETTE = _g('<path d="M8,1.8 A6.2,6.2 0 1 0 8,14.2 C9.4,14.2 9.4,12.4 8.6,11.6 C7.8,10.6 8.6,9.4 10,9.4 H11.8 A2.4,2.4 0 0 0 14.2,7 A6.2,5.4 0 0 0 8,1.8 Z" '
+               'fill="none" stroke="{b}" stroke-width="1.2"/><circle cx="5" cy="7" r="1.1" fill="{a}"/><circle cx="7.6" cy="4.6" r="1.1" fill="{a}"/><circle cx="10.8" cy="5.4" r="1.1" fill="{a}"/>')
+G_PLUS = _g('<line x1="8" y1="3" x2="8" y2="13" stroke="{a}" stroke-width="1.6" stroke-linecap="round"/>'
+            '<line x1="3" y1="8" x2="13" y2="8" stroke="{a}" stroke-width="1.6" stroke-linecap="round"/>')
+G_TRASH = _g('<path d="M3.5,4.5 H12.5 L11.6,14 H4.4 Z" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+             '<line x1="2" y1="4.5" x2="14" y2="4.5" stroke="{b}" stroke-width="1.2"/><path d="M6,4.5 V2.5 H10 V4.5" fill="none" stroke="{b}" stroke-width="1.1"/>'
+             '<line x1="6.6" y1="7" x2="6.8" y2="12" stroke="{a}" stroke-width="1.1"/><line x1="9.4" y1="7" x2="9.2" y2="12" stroke="{a}" stroke-width="1.1"/>')
+G_UNDO = _g('<path d="M4.5,6.5 H10 A3.5,3.5 0 0 1 10,13.5 H6" fill="none" stroke="{b}" stroke-width="1.3" stroke-linecap="round"/>'
+            '<polyline points="7,3.5 4,6.5 7,9.5" fill="none" stroke="{a}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>')
+G_IMAGEPLANE = _g('<rect x="4.5" y="3" width="10" height="8" rx="0.8" fill="none" stroke="{b}" stroke-width="1.2"/>'
+                  '<path d="M5,10.6 L8,7 L10.2,9.2 L11.6,8 L14,10.6 Z" fill="{a}" opacity="0.85"/>'
+                  '<rect x="1" y="9" width="4.5" height="3.6" rx="0.6" fill="none" stroke="{b}" stroke-width="1.1"/><line x1="5.5" y1="10.8" x2="4.5" y2="9.8" stroke="{b}" stroke-width="0.9"/>')
+G_SLIDERS = _g('<line x1="2" y1="4.5" x2="14" y2="4.5" stroke="{b}" stroke-width="1.2"/><line x1="2" y1="11.5" x2="14" y2="11.5" stroke="{b}" stroke-width="1.2"/>'
+               '<circle cx="5.5" cy="4.5" r="1.9" fill="{a}"/><circle cx="10.5" cy="11.5" r="1.9" fill="{a}"/>')
+
+G_TASKS = _g('<rect x="2" y="2.5" width="3" height="3" rx="0.6" fill="{a}"/><rect x="2" y="7" width="3" height="3" rx="0.6" fill="{a}"/>'
+             '<rect x="2" y="11.5" width="3" height="3" rx="0.6" fill="{a}"/><line x1="7" y1="4" x2="14" y2="4" stroke="{b}" stroke-width="1.3"/>'
+             '<line x1="7" y1="8.5" x2="14" y2="8.5" stroke="{b}" stroke-width="1.3"/><line x1="7" y1="13" x2="12" y2="13" stroke="{b}" stroke-width="1.3"/>')
+G_TREE = _g('<rect x="1.5" y="1.5" width="5" height="4" rx="0.8" fill="{a}"/><rect x="9.5" y="6" width="5" height="4" rx="0.8" fill="none" stroke="{b}" stroke-width="1.1"/>'
+            '<rect x="9.5" y="11" width="5" height="4" rx="0.8" fill="none" stroke="{b}" stroke-width="1.1"/>'
+            '<path d="M4,5.5 V13 H9.5 M4,8 H9.5" fill="none" stroke="{b}" stroke-width="1.1"/>')
+G_OUTPUT = _g('<rect x="1.5" y="2.5" width="13" height="9" rx="1" fill="none" stroke="{b}" stroke-width="1.2"/>'
+              '<circle cx="8" cy="7" r="2.3" fill="{a}"/><line x1="5" y1="14" x2="11" y2="14" stroke="{b}" stroke-width="1.3"/>')
+G_INFO = _g('<circle cx="8" cy="8" r="6.3" fill="none" stroke="{b}" stroke-width="1.2"/>'
+            '<line x1="8" y1="7" x2="8" y2="11.5" stroke="{a}" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="4.6" r="1" fill="{a}"/>')
+
+G_GROW = _g('<rect x="1.5" y="1.5" width="13" height="13" rx="1" fill="none" stroke="{b}" stroke-width="1.2"/>'
+            '<rect x="3.5" y="8.5" width="4" height="4" fill="{a}" opacity="0.6"/>'
+            '<polyline points="8.5,4 12,4 12,7.5" fill="none" stroke="{a}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
+            '<line x1="12" y1="4" x2="8" y2="8" stroke="{a}" stroke-width="1.4" stroke-linecap="round"/>')
+G_SHRINK = _g('<rect x="1.5" y="1.5" width="13" height="13" rx="1" fill="none" stroke="{b}" stroke-width="1.2" stroke-dasharray="2 1.6"/>'
+              '<rect x="3.5" y="8.5" width="4" height="4" fill="{a}"/>'
+              '<polyline points="7,9 7,9 " fill="none"/><polyline points="12,4 8.6,7.4" fill="none" stroke="{a}" stroke-width="1.4" stroke-linecap="round"/>'
+              '<polyline points="8.5,4.6 8.5,7.5 11.4,7.5" fill="none" stroke="{a}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>')
+
 KIND_GLYPH = {"camera": G_CAMERA, "light": G_LIGHT, "card": G_CARD, "null": G_NULL}
 
 def menu_icon(glyph, base=IC_BASE, accent=IC_ACCENT, size=16):
@@ -1299,6 +1371,45 @@ class _PixmapDot(QtWidgets.QWidget):
     def paintEvent(self, e):
         QtGui.QPainter(self).drawPixmap(0, 0, self._pix)
 
+def menu_choice(menu, text, glyph, hint="", current=False, slot=None, tip="", accent=IC_ACCENT):
+    """An option of a list (preset, fps…): the current one is bold, lit and ✓-marked."""
+    return menu_item(menu, text, glyph, accent=accent if current else "#6a6a6a",
+                     hint=(f"{hint}   ✓" if hint else "✓") if current else hint,
+                     bold=current, slot=slot, tip=tip)
+
+def swatch_icon(hex_c, size=16):
+    p = QtGui.QPixmap(size * 2, size * 2); p.setDevicePixelRatio(2.0); p.fill(QtCore.Qt.transparent)
+    qp = QtGui.QPainter(p); qp.setRenderHint(QtGui.QPainter.Antialiasing)
+    qp.setPen(QtGui.QPen(QtGui.QColor("#777777"), 1)); qp.setBrush(QtGui.QColor(hex_c))
+    qp.drawRoundedRect(QtCore.QRectF(2.5, 2.5, size - 5, size - 5), 3, 3); qp.end()
+    return QtGui.QIcon(p)
+
+def dot_icon(hex_c, size=16):
+    p = QtGui.QPixmap(size * 2, size * 2); p.setDevicePixelRatio(2.0); p.fill(QtCore.Qt.transparent)
+    qp = QtGui.QPainter(p); qp.setRenderHint(QtGui.QPainter.Antialiasing)
+    qp.setPen(QtCore.Qt.NoPen); qp.setBrush(QtGui.QColor(hex_c))
+    qp.drawEllipse(QtCore.QRectF(size / 2 - 3.5, size / 2 - 3.5, 7, 7)); qp.end()
+    return QtGui.QIcon(p)
+
+def _decorate_combo(cb, glyph, accent=IC_ACCENT):
+    """Pipeline combo with the menus' look: icon on every entry, list styled like the menus."""
+    icon = menu_icon(glyph, accent=accent)
+    cb.setIconSize(QtCore.QSize(14, 14))
+    view = QtWidgets.QListView()
+    def tag(parent, a, b):
+        for i in range(a, b + 1):
+            cb.setItemIcon(i, icon)
+        # the open list is never narrower than its longest entry (nothing cropped)
+        view.setMinimumWidth(view.sizeHintForColumn(0) + 48)
+    cb.model().rowsInserted.connect(tag)
+    view.setStyleSheet(f"""
+        QListView {{ background-color: #2b2b2b; color: {MX_TEXT}; border: 1px solid #575757;
+                     padding: 4px 0; outline: none; font-size: {FONT_MAIN}; }}
+        QListView::item {{ min-height: 22px; padding: 0 10px 0 6px; margin: 0 4px; border-radius: 2px; }}
+        QListView::item:selected, QListView::item:hover {{ background-color: {MX_SEL_BG}; color: #ffffff; }}
+    """)
+    cb.setView(view)
+
 def menu_banner(menu, title, chips=(), note="", accent=IC_ACCENT):
     """Header: a title and a row of [icon count] chips or a dim note."""
     w = QtWidgets.QWidget()
@@ -1346,8 +1457,8 @@ class IconToolButton(QtWidgets.QPushButton):
         # No setFlat — we use our own paintEvent
         self.setFlat(True)
 
-        self._pix_normal = _svg_to_pixmap(svg_fn(base_color, accent_color))
-        self._pix_hover  = _svg_to_pixmap(svg_fn(IC_HOVER,   accent_color))
+        self._pix_normal = _svg_pixmap_hidpi(svg_fn(base_color, accent_color))
+        self._pix_hover  = _svg_pixmap_hidpi(svg_fn(IC_HOVER,   accent_color))
 
     def enterEvent(self, e): self._hovered = True;  self.update(); super().enterEvent(e)
     def leaveEvent(self, e): self._hovered = False; self.update(); super().leaveEvent(e)
@@ -1355,11 +1466,11 @@ class IconToolButton(QtWidgets.QPushButton):
     def paintEvent(self, event):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
-        p.fillRect(self.rect(), QtGui.QColor(self._bg_hover if self._hovered else self._bg))
+        p.fillRect(self.rect(), QtGui.QColor(self._bg))
         if self._hovered:
-            pen = QtGui.QPen(QtGui.QColor(MX_BORDER)); pen.setWidth(1)
-            p.setPen(pen)
-            p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+            p.setPen(QtGui.QPen(QtGui.QColor(MX_BORDER), 1))
+            p.setBrush(QtGui.QColor(self._bg_hover))
+            p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
         pix = self._pix_hover if self._hovered else self._pix_normal
         ix  = (TOOL_SZ - ICON_SZ) // 2
         iy  = (TOOL_SZ - ICON_SZ) // 2
@@ -1506,14 +1617,11 @@ class ViewportColorButton(QtWidgets.QPushButton):
 
         # button background: current viewport color
         col = QtGui.QColor(self._cur_hex)
-        p.fillRect(self.rect(), col)
-
-        # border — brighter on hover
-        border_col = QtGui.QColor(MX_BORDER_HI if self._hovered else MX_BORDER)
-        pen = QtGui.QPen(border_col)
-        pen.setWidth(1)
-        p.setPen(pen)
-        p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        p.fillRect(self.rect(), QtGui.QColor(MX_BG))
+        # rounded swatch, border brighter on hover
+        p.setPen(QtGui.QPen(QtGui.QColor(MX_BORDER_HI if self._hovered else MX_BORDER), 1))
+        p.setBrush(col)
+        p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
 
         # dropdown triangle in the bottom-right corner
         arrow_col = QtGui.QColor(255, 255, 255, 160) if col.lightness() < 128 else QtGui.QColor(0, 0, 0, 120)
@@ -1540,70 +1648,20 @@ class ViewportColorButton(QtWidgets.QPushButton):
 
     def _show_menu(self):
         presets = _get_vp_color_presets()
-        menu = QtWidgets.QMenu(self)
-        menu.setStyleSheet(f"""
-            QMenu {{
-                background-color: #2a2a2a;
-                color: {MX_TEXT};
-                border: 1px solid {MX_BORDER};
-                font-size: {FONT_MAIN};
-            }}
-            QMenu::item {{ padding: 4px 28px 4px 8px; }}
-            QMenu::item:selected {{ background-color: {MX_SEL_BG}; }}
-            QMenu::separator {{ height: 1px; background: {MX_SEP}; margin: 3px 0; }}
-        """)
-
-        # — Presets with color swatch via QWidgetAction ───────────────────
-        menu.setStyleSheet(menu.styleSheet() + "QMenu::item { padding-left: 8px; }")
+        menu = styled_menu(self)
+        menu_section(menu, "Viewport background", first=True)
         for i, preset in enumerate(presets):
-            hex_c  = preset["hex"]
-            name   = preset["name"]
-            # Custom widget: swatch + label with padding
-            wa = QtWidgets.QWidgetAction(menu)
-            row = QtWidgets.QWidget()
-            row.setStyleSheet("background: transparent;")
-            hl  = QtWidgets.QHBoxLayout(row)
-            hl.setContentsMargins(8, 3, 12, 3)
-            hl.setSpacing(8)
-            swatch = QtWidgets.QLabel()
-            swatch.setFixedSize(14, 14)
-            swatch.setStyleSheet(
-                f"background-color: {hex_c}; border: 1px solid {MX_BORDER};"
-                " border-radius: 1px;")
-            lbl = QtWidgets.QLabel(name)
-            lbl.setStyleSheet(f"color: {MX_TEXT}; font-size: {FONT_MAIN}; background: transparent;")
-            hl.addWidget(swatch)
-            hl.addWidget(lbl)
-            hl.addStretch()
-            wa.setDefaultWidget(row)
-            wa.setData(("apply", i))
-            # Hover effect
-            row._wa = wa
-            row._hex = hex_c
-            row._idx = i
-            menu.addAction(wa)
-
+            act = menu.addAction(swatch_icon(preset["hex"]), f"{preset['name']}\t{preset['hex'].upper()}")
+            act.setData(("apply", i))
+            if preset["hex"].lower() == self._cur_hex.lower():
+                f = act.font(); f.setBold(True); act.setFont(f)
+                act.setText(f"{preset['name']}\t{preset['hex'].upper()}   ✓")
         menu.addSeparator()
-
-        # — Custom color —
-        act_custom = menu.addAction("Custom color…")
-        act_custom.setData(("custom", -1))
-
-        menu.addSeparator()
-
-        # — Add current as preset —
-        act_add = menu.addAction("Add current as preset…")
-        act_add.setData(("add", -1))
-
-        # — Delete preset —
-        act_del = menu.addAction("Delete a preset…")
-        act_del.setData(("delete", -1))
-
-        menu.addSeparator()
-
-        # — Restore original —
-        act_restore = menu.addAction("Restore original")
-        act_restore.setData(("restore", -1))
+        menu_item(menu, "Custom color…", G_PALETTE).setData(("custom", -1))
+        menu_item(menu, "Restore original", G_UNDO).setData(("restore", -1))
+        menu_section(menu, "Presets", accent="#9a9a9a")
+        menu_item(menu, "Add current as preset…", G_PLUS, accent="#9a9a9a").setData(("add", -1))
+        menu_item(menu, "Delete a preset…", G_TRASH, accent="#c07a7a").setData(("delete", -1))
 
         action = menu.exec(self.mapToGlobal(QtCore.QPoint(0, self.height())))
         if action is None:
@@ -1673,19 +1731,38 @@ class LibraryIconButton(IconToolButton):
     def paintEvent(self, event):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
-        p.fillRect(self.rect(), QtGui.QColor(LIB_BG_HO if self._hovered else LIB_BG))
-        pen = QtGui.QPen(QtGui.QColor(MX_BORDER_HI if self._hovered else LIB_BORDER))
-        pen.setWidth(1)
-        p.setPen(pen)
-        p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        p.fillRect(self.rect(), QtGui.QColor(MX_BG))
+        p.setPen(QtGui.QPen(QtGui.QColor(MX_BORDER_HI if self._hovered else LIB_BORDER), 1))
+        p.setBrush(QtGui.QColor(LIB_BG_HO if self._hovered else LIB_BG))
+        p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
         pix = self._pix_hover if self._hovered else self._pix_normal
         if self._hovered:
-            pix = _svg_to_pixmap(_svg_library(LIB_TEXT_HO, IC_ACCENT))
+            pix = _svg_pixmap_hidpi(_svg_library(LIB_TEXT_HO, IC_ACCENT))
         ix = (TOOL_SZ - ICON_SZ) // 2
         iy = (TOOL_SZ - ICON_SZ) // 2
         p.drawPixmap(ix, iy, pix)
         p.end()
 
+
+# ── Section panel: a rounded box on the darker bar ───────────────────────────
+def _panel(row, first=False):
+    """New section: a panel added to the bar row; returns its layout."""
+    if not first:
+        row.addSpacing(4)
+    f = QtWidgets.QFrame()
+    f.setObjectName("stm_panel")
+    f.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
+    f.setFixedHeight(PANEL_H)
+    lay = QtWidgets.QHBoxLayout(f)
+    lay.setContentsMargins(12, 0, 12, 0)
+    lay.setSpacing(4)
+    row.addWidget(f, 0, QtCore.Qt.AlignVCenter)
+    return lay
+
+def _caption(text):
+    l = QtWidgets.QLabel(text.upper())
+    l.setObjectName("caption")
+    return l
 
 # ── Full-height section separator ────────────────────────────────────────────
 def _section_sep(layout):
@@ -1840,6 +1917,8 @@ class StudioToolbar(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(300, self._populate_projects)
 
     def _build_ui(self):
+        self.setObjectName("stm_root")
+        self.setAttribute(QtCore.Qt.WA_StyledBackground, True)
         self.setStyleSheet(STYLE)
 
         outer = QtWidgets.QVBoxLayout(self)
@@ -1848,28 +1927,30 @@ class StudioToolbar(QtWidgets.QWidget):
 
         # Row widget with horizontal layout — takes all available width
         row_w = QtWidgets.QWidget()
+        row_w.setObjectName("stm_bar")
         row_w.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
-        L = QtWidgets.QHBoxLayout(row_w)
-        L.setContentsMargins(14, 0, 14, 0)
-        L.setSpacing(2)
+        ROW = QtWidgets.QHBoxLayout(row_w)
+        ROW.setContentsMargins(6, 0, 6, 0)
+        ROW.setSpacing(0)
 
         outer.addStretch(1)
         outer.addWidget(row_w)
         outer.addStretch(1)
 
         # ── SECTION: TOOLS ───────────────────────────────────────────────────
+        L = _panel(ROW, first=True)
         # "TOOLS" button that opens a QMenu with the scripts in PATH_TOOLS_DIR
         self.btn_tools_menu = QtWidgets.QPushButton("TOOLS ▾")
         self.btn_tools_menu.setObjectName("tools_menu_btn")
         self.btn_tools_menu.setFixedHeight(16)
         self.btn_tools_menu.setStyleSheet(f"""
             QPushButton#tools_menu_btn {{
-                color: {MX_TEXT_DIM}; font-size: {FONT_LABEL}; font-weight: bold;
+                color: {CAPTION}; font-size: 8pt; font-weight: bold; letter-spacing: 1px;
                 background: transparent; border: none; padding: 0px 2px;
                 text-align: left;
             }}
             QPushButton#tools_menu_btn:hover {{
-                color: {MX_TEXT};
+                color: {IC_ACCENT};
             }}
             QPushButton#tools_menu_btn:pressed {{
                 color: #c8a84a;
@@ -1887,7 +1968,8 @@ class StudioToolbar(QtWidgets.QWidget):
         self.btn_lookdev   = IconToolButton(_svg_lookdev,   accent_color=IC_ACCENT)
         self.btn_library   = LibraryIconButton()
 
-        self.btn_img_plane.setToolTip("Image Plane\nCreates a reference image plane inside the active viewport")
+        self.btn_img_plane.setToolTip("Image Plane\nA reference image in front of the selected camera, sized to its frustum\n"
+                                      "(a modifier on the camera: image, distance, scale, offset, opacity)")
         self.btn_rem_back.setToolTip("Remove Background\nRemoves/hides the environment background from the scene")
         self.btn_paste_cam.setToolTip("Paste From\nCreates what was copied in 3D Camera Pin, BackplateLab or Send To (another Max):\n"
                                       "cameras and helpers, with their animation")
@@ -1899,19 +1981,17 @@ class StudioToolbar(QtWidgets.QWidget):
         for b in [self.btn_img_plane, self.btn_rem_back,
                   self.btn_paste_cam, self.btn_copy_cam, self.btn_lookdev]:
             L.addWidget(b)
-            L.addSpacing(3)
+            L.addSpacing(1)
         L.addSpacing(4)
         L.addWidget(self.btn_library)
 
         # Stretch after tools — absorbs leftover space in the TOOLS section
-        _stretch(L)
+        _stretch(ROW)
 
         # ── SECTION: RESOLUTION ───────────────────────────────────────────────
-        _section_sep(L)
+        L = _panel(ROW)
 
-        lbl_res = QtWidgets.QLabel("RESOLUTION")
-        lbl_res.setStyleSheet(f"color:{MX_TEXT_DIM}; font-size:{FONT_LABEL}; font-weight:bold; background:transparent;")
-        L.addWidget(lbl_res); L.addSpacing(5)
+        L.addWidget(_caption("Resolution")); L.addSpacing(7)
 
         self.res_w = QtWidgets.QSpinBox()
         self.res_w.setRange(1,32000); self.res_w.setFixedWidth(82); self.res_w.setFixedHeight(H)
@@ -1929,8 +2009,6 @@ class StudioToolbar(QtWidgets.QWidget):
                                       checkable=True)
         self._ic_lock, self._ic_unlock = _mini_icon("lock", "#4ec9c9", "#7fe0e0"), _mini_icon("unlock")
 
-        self.res_x2_btn = _mini_btn("x2",   "Double the resolution (W and H × 2, always even)")
-        self.res_d2_btn = _mini_btn("half", "Halve the resolution (W and H ÷ 2, always even)")
 
         self.res_aspect = QtWidgets.QLabel("1.78")
         self.res_aspect.setObjectName("aspect_lbl")
@@ -1944,33 +2022,30 @@ class StudioToolbar(QtWidgets.QWidget):
         self.res_note.setToolTip("Resolution preset label — click the arrow to pick a preset")
         # Preset list as an arrow INSIDE the field (was a separate L button)
         self.res_list_act = self.res_note.addAction(_mini_icon("chevron"), QtWidgets.QLineEdit.TrailingPosition)
-        self.res_list_act.setToolTip("Saved + standard resolution presets")
-
-        self.res_s = _mini_btn("save",  "Save resolution preset (uses the label)")
-        self.res_d = _mini_btn("trash", "Delete current resolution preset", obj="mini_del")
+        self.res_list_act.setToolTip("Presets · ×2 / ½ · save / delete")
+        # save sits inside the field and only shows when the label isn't saved for this size yet
+        self.res_save_act = self.res_note.addAction(menu_icon(G_SAVE, accent=IC_ACCENT2), QtWidgets.QLineEdit.TrailingPosition)
+        self.res_save_act.setToolTip("Save this size with this label as a preset")
 
         for w in [self.res_w, _x, self.res_h]: L.addWidget(w)
         L.addSpacing(2)
         L.addWidget(self.res_aspect)
         L.addSpacing(2)
         L.addWidget(self.res_lock_btn)
-        L.addSpacing(2)
-        L.addWidget(self.res_x2_btn)
-        L.addWidget(self.res_d2_btn)
         L.addSpacing(6)
-        for w in [self.res_note, self.res_s, self.res_d]: L.addWidget(w)
+        L.addWidget(self.res_note)
         L.addSpacing(0)
 
         # Stretch after RESOLUTION — FILM size is its own section
-        _stretch(L)
+        _stretch(ROW)
 
         # ── SECTION: FILM ────────────────────────────────────────────────
-        _section_sep(L)
+        L = _panel(ROW)
 
-        self.film_lbl = QtWidgets.QLabel("FILM (Standard)"); self.film_lbl.setObjectName("film_lbl")
-        self.film_lbl.setStyleSheet(f"color:{MX_TEXT_DIM}; font-size:{FONT_LABEL}; font-weight:bold; background:transparent;")
-        self.film_lbl.setFixedWidth(150)
-        L.addWidget(self.film_lbl); L.addSpacing(10)
+        self.film_lbl = QtWidgets.QLabel("FILM · STANDARD"); self.film_lbl.setObjectName("film_lbl")
+        self.film_lbl.setStyleSheet(f"color:{CAPTION}; font-size:8pt; font-weight:bold; letter-spacing:1px; background:transparent;")
+        self.film_lbl.setFixedWidth(132)
+        L.addWidget(self.film_lbl); L.addSpacing(4)
 
         self.film_spin = QtWidgets.QDoubleSpinBox()
         self.film_spin.setRange(0.01,1000.0); self.film_spin.setDecimals(2)
@@ -1986,19 +2061,18 @@ class StudioToolbar(QtWidgets.QWidget):
         self.film_note.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
         self.film_note.setToolTip("Film size preset label — click the arrow for saved presets and camera sensors")
         self.film_list_act = self.film_note.addAction(_mini_icon("chevron"), QtWidgets.QLineEdit.TrailingPosition)
-        self.film_list_act.setToolTip("Saved presets + camera sensor widths")
-
-        self.film_s = _mini_btn("save",  "Save film size preset (uses the label)")
-        self.film_d = _mini_btn("trash", "Delete current film size preset", obj="mini_del")
+        self.film_list_act.setToolTip("Saved presets + camera sensor widths · save / delete")
+        self.film_save_act = self.film_note.addAction(menu_icon(G_SAVE, accent=IC_ACCENT2), QtWidgets.QLineEdit.TrailingPosition)
+        self.film_save_act.setToolTip("Save this film width with this label as a preset")
 
         L.addWidget(self.film_spin); L.addWidget(_mm)
-        for w in [self.film_note, self.film_s, self.film_d]: L.addWidget(w)
+        L.addWidget(self.film_note)
 
         # Stretch after FILM
-        _stretch(L)
+        _stretch(ROW)
 
         # ── SECTION: FPS ──────────────────────────────────────────────────────
-        _section_sep(L)
+        L = _panel(ROW)
 
         self.fps_lbl = QtWidgets.QToolButton()
         self.fps_lbl.setObjectName("fps_btn")
@@ -2018,29 +2092,25 @@ class StudioToolbar(QtWidgets.QWidget):
         L.addWidget(_inner)
         L.addSpacing(8)
 
-        lbl_unit = QtWidgets.QLabel("UNIT")
-        lbl_unit.setStyleSheet(f"color:{MX_TEXT_DIM}; font-size:{FONT_LABEL}; font-weight:bold; background:transparent;")
-        L.addWidget(lbl_unit); L.addSpacing(8)
+        L.addWidget(_caption("Unit")); L.addSpacing(6)
 
         self.unit_lbl = QtWidgets.QLabel("—")
         self.unit_lbl.setObjectName("unit_val_lbl")
-        self.unit_lbl.setStyleSheet(f"color:{MX_TEXT_DIM}; font-size:{FONT_MAIN}; background:transparent;")
+        self.unit_lbl.setStyleSheet(f"color:{MX_TEXT}; font-size:{FONT_SMALL}; background:transparent;")
         self.unit_lbl.setFixedWidth(110)   # fixed width — "Kilometers" is the longest
         self.unit_lbl.setToolTip("Current scene system unit (read-only)")
         L.addWidget(self.unit_lbl)
 
         # Stretch after FPS/UNIT
-        _stretch(L)
+        _stretch(ROW)
 
         # ── SECTION: PIPELINE ─────────────────────────────────────────────────
-        _section_sep(L)
+        L = _panel(ROW)
 
-        lbl_pipe = QtWidgets.QLabel("PIPELINE")
-        lbl_pipe.setStyleSheet(f"color:{MX_TEXT_DIM}; font-size:{FONT_LABEL}; font-weight:bold; background:transparent;")
-        L.addWidget(lbl_pipe); L.addSpacing(5)
+        L.addWidget(_caption("Pipeline")); L.addSpacing(7)
 
         self.project_cb = QtWidgets.QComboBox()
-        self.project_cb.setFixedWidth(110); self.project_cb.setFixedHeight(H)
+        self.project_cb.setFixedWidth(140); self.project_cb.setFixedHeight(H)
         self.project_cb.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
         self.project_cb.setToolTip("Active project")
 
@@ -2050,18 +2120,22 @@ class StudioToolbar(QtWidgets.QWidget):
         self.sequence_cb.setToolTip("Sequence folder")
 
         self.shot_cb = QtWidgets.QComboBox()
-        self.shot_cb.setFixedWidth(274); self.shot_cb.setFixedHeight(H)
+        self.shot_cb.setFixedWidth(300); self.shot_cb.setFixedHeight(H)
         self.shot_cb.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
         self.shot_cb.setToolTip("Shot")
 
         self.task_cb = QtWidgets.QComboBox()
-        self.task_cb.setFixedWidth(160); self.task_cb.setFixedHeight(H)
+        self.task_cb.setFixedWidth(190); self.task_cb.setFixedHeight(H)
         self.task_cb.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
         self.task_cb.setToolTip("Task / department folder (e.g. 5_matchmove)")
 
         self.add_btn = _mini_btn("plus", "Create a new task folder for the selected shot")
         self.folder_btn = _mini_btn("folder", "Open shot / task folders in Explorer")
 
+        # the pipeline lists get the menus' look: an icon per entry, roomy rows
+        for cb, glyph, accent in ((self.project_cb, G_FOLDER, IC_ACCENT2), (self.sequence_cb, G_TREE, IC_ACCENT),
+                                  (self.shot_cb, G_CAMERA, IC_ACCENT), (self.task_cb, G_TASKS, IC_ACCENT)):
+            _decorate_combo(cb, glyph, accent)
         for w in [self.project_cb, self.sequence_cb, self.shot_cb, self.task_cb]:
             L.addWidget(w); L.addSpacing(2)
         L.addWidget(self.add_btn)
@@ -2069,10 +2143,10 @@ class StudioToolbar(QtWidgets.QWidget):
         L.addWidget(self.folder_btn)
 
         # Stretch after PIPELINE
-        _stretch(L)
+        _stretch(ROW)
 
         # ── SECTION: ACTIONS ─────────────────────────────────────────────────
-        _section_sep(L)
+        L = _panel(ROW)
 
         # Snap button — between the two boxes, original icon size
         self.btn_snap = IconToolButton(_svg_snap, accent_color=IC_ACCENT2)
@@ -2096,7 +2170,7 @@ class StudioToolbar(QtWidgets.QWidget):
             b.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
             b.setPopupMode(QtWidgets.QToolButton.MenuButtonPopup)
             b.setToolTip(tip)
-            m = QtWidgets.QMenu(b); b.setMenu(m)
+            m = QtWidgets.QMenu(b); m.setStyleSheet(MENU_QSS); m.setToolTipsVisible(True); b.setMenu(m)
             return b, m
 
         self.open_btn, self._open_menu = _split_btn(
@@ -2146,7 +2220,7 @@ class StudioToolbar(QtWidgets.QWidget):
         L.addWidget(self.reset_btn)
 
         # ── STATUS ────────────────────────────────────────────────────────────
-        _section_sep(L)
+        L = _panel(ROW)
 
         self.status_lbl  = QtWidgets.QLabel("Ready")
         self.status_lbl.setTextFormat(QtCore.Qt.RichText)
@@ -2165,7 +2239,7 @@ class StudioToolbar(QtWidgets.QWidget):
 
     # ── signals ───────────────────────────────────────────────────────────────
     def _connect_signals(self):
-        self.btn_img_plane.clicked.connect(lambda: self._run_smart_script(PATH_IMAGE_PLANE))
+        self.btn_img_plane.clicked.connect(self._open_image_plane_menu)
         self.btn_rem_back.clicked.connect(lambda: self._run_smart_script(PATH_REMOVE_BACK))
         self.btn_paste_cam.clicked.connect(self._open_paste_menu)
         self.btn_copy_cam.clicked.connect(self._open_copy_cam_menu)
@@ -2178,16 +2252,18 @@ class StudioToolbar(QtWidgets.QWidget):
         self.res_w.valueChanged.connect(self._on_res_w_change)
         self.res_h.valueChanged.connect(self._on_res_h_change)
         self.res_lock_btn.toggled.connect(self._on_lock_toggled)
-        self.res_x2_btn.clicked.connect(self._res_multiply_2)
-        self.res_d2_btn.clicked.connect(self._res_divide_2)
-        self.res_s.clicked.connect(self._manual_save_res)
+        self.res_save_act.triggered.connect(self._manual_save_res)
         self.res_list_act.triggered.connect(self._show_res_menu)
-        self.res_d.clicked.connect(self._delete_res_preset)
+        self.res_note.textChanged.connect(self._refresh_save_acts)
         self.film_spin.valueChanged.connect(self._on_film_ui_change)
         self.film_spin.editingFinished.connect(self._write_film_to_max)
-        self.film_s.clicked.connect(self._manual_save_film)
+        self.film_save_act.triggered.connect(self._manual_save_film)
         self.film_list_act.triggered.connect(self._show_film_menu)
-        self.film_d.clicked.connect(self._delete_film_preset)
+        self.film_note.textChanged.connect(self._refresh_save_acts)
+        self.res_w.valueChanged.connect(self._refresh_save_acts)
+        self.res_h.valueChanged.connect(self._refresh_save_acts)
+        self.film_spin.valueChanged.connect(self._refresh_save_acts)
+        QtCore.QTimer.singleShot(0, self._refresh_save_acts)
         self.get_btn.clicked.connect(self._get_pipeline_from_path)
         self.project_cb.currentTextChanged.connect(self._on_project_changed)
         self.sequence_cb.currentTextChanged.connect(self._populate_shots)
@@ -2273,7 +2349,7 @@ class StudioToolbar(QtWidgets.QWidget):
         for d in entries:
             sub = os.path.join(folder, d)
             if os.path.isdir(sub) and not d.startswith(("_", ".")):
-                sm = menu.addMenu(menu_icon(G_FOLDER, accent=IC_ACCENT2), self._tool_label(d))
+                sm = menu.addMenu(menu_icon(G_FOLDER), self._tool_label(d))
                 sm.setToolTipsVisible(True)
                 n = self._fill_tools_menu(sm, sub)
                 if n == 0: menu.removeAction(sm.menuAction())
@@ -2283,7 +2359,7 @@ class StudioToolbar(QtWidgets.QWidget):
             if (os.path.isfile(full) and f.lower().endswith((".ms", ".mse", ".py"))
                     and not f.startswith(("_", "."))):
                 act = menu.addAction(self._tool_label(f))
-                act.setIcon(menu_icon(G_SCRIPT, accent=IC_ACCENT if f.lower().endswith(".py") else IC_ACCENT2))
+                act.setIcon(menu_icon(G_SCRIPT))
                 tip = self._tool_description(full)
                 act.setToolTip(f"{tip}\n\n{f}" if tip else f)
                 act.triggered.connect(lambda checked=False, p=full: self._run_smart_script(p))
@@ -2293,27 +2369,49 @@ class StudioToolbar(QtWidgets.QWidget):
     def _add_builtin_tools(self, menu):
         menu_section(menu, "Camera", first=True)
         menu_item(menu, "Overscan", G_OVERSCAN, tip="Adjusts camera overscan — adds bleed area outside the render frame",
-                  slot=lambda: self._run_smart_script(PATH_OVERSCAN))
+                  slot=self._open_overscan)
         menu_item(menu, "Bake Camera", G_BAKECAM,
                   tip="Select any camera (Alembic too) — bakes its transform and FOV into a native Standard, Physical or V-Ray camera",
-                  slot=lambda: self._run_smart_script(PATH_BAKE_CAM))
-        menu_section(menu, "Viewport", accent=IC_ACCENT2)
-        menu_item(menu, "Show Textures (toggle)", G_TEXTURES, accent=IC_ACCENT2,
+                  slot=self._open_bake_camera)
+        menu_section(menu, "Viewport")
+        menu_item(menu, "Show Textures (toggle)", G_TEXTURES,
                   tip="Toggles texture display for every material in the viewport",
                   slot=lambda: self._run_smart_script(PATH_TEXTURES))
+
+    def _open_tool_window(self, attr, cls):
+        """One window per tool: brings it back to the front if it is already open."""
+        w = getattr(self, attr, None)
+        try:
+            if w is not None and w.isVisible():
+                w.raise_(); w.activateWindow(); return w
+        except RuntimeError:
+            pass
+        try:
+            w = cls(self)
+        except Exception as e:
+            self._set_status("Error", "#e06060", str(e)); return None
+        setattr(self, attr, w)
+        w.show()
+        return w
+
+    def _open_overscan(self):
+        return self._open_tool_window("_overscan_win", OverscanDialog)
+
+    def _open_bake_camera(self):
+        return self._open_tool_window("_bake_win", BakeCameraDialog)
 
     def _open_tools_menu(self):
         tools_dir = PATH_TOOLS_DIR
         menu = styled_menu(self)
         self._add_builtin_tools(menu)
-        menu_section(menu, "Scripts", accent="#9a9a9a")
+        menu_section(menu, "Scripts")
         if not os.path.isdir(tools_dir):
             menu_item(menu, f"Folder not found: {tools_dir}", enabled=False)
         else:
             if self._fill_tools_menu(menu, tools_dir) == 0:
                 menu_item(menu, "No scripts found", enabled=False)
             menu.addSeparator()
-            menu_item(menu, "Open tools folder…", G_FOLDER, accent="#9a9a9a", tip=tools_dir,
+            menu_item(menu, "Open tools folder…", G_FOLDER, tip=tools_dir,
                       slot=lambda: os.startfile(tools_dir))
         # Open the menu right below the button
         menu.exec(self.btn_tools_menu.mapToGlobal(
@@ -2326,6 +2424,67 @@ class StudioToolbar(QtWidgets.QWidget):
         m.addSeparator()
         menu_item(m, "Pipeline Setup…", G_GEAR, accent="#9a9a9a", slot=self._open_setup)
         m.exec(self.mapToGlobal(pos))
+
+    # ── Image Plane (menu over STM_ImagePlane.ms) ─────────────────────────────
+    def _image_plane_call(self, fn_name):
+        """Loads STM_ImagePlane.ms without its dialog and runs one of its actions."""
+        try:
+            if getattr(rt, fn_name, None) is None:
+                rt.execute("global STM_IP_NoDialog = true")
+                try:
+                    rt.fileIn(PATH_IMAGE_PLANE)
+                finally:
+                    rt.execute("STM_IP_NoDialog = false")
+            msg = str(getattr(rt, fn_name)())
+            ok = any(w in msg for w in ("added", "deleted"))
+            self._set_status(msg if len(msg) <= 22 else msg[:21] + "…", "#70aa70" if ok else "#d4a017", msg)
+            rt.redrawViews()
+        except Exception as e:
+            self._set_status("Image Plane error", "#e06060", str(e))
+
+    def _image_plane_state(self):
+        """(camera or None, has an Image Plane modifier)."""
+        try:
+            sel = list(rt.selection)
+            cam = sel[0] if len(sel) == 1 and self._is_camera(sel[0]) else None
+        except Exception:
+            cam = None
+        has = False
+        if cam is not None:
+            try:
+                has = any(str(m.name) == "Image Plane" for m in cam.modifiers)
+            except Exception:
+                has = False
+        return cam, has
+
+    def _open_image_plane_menu(self):
+        cam, has = self._image_plane_state()
+        m = styled_menu(self)
+        if cam is None:
+            menu_banner(m, "IMAGE PLANE", note="Select one camera: the image goes in front of it, sized to what it sees.")
+        else:
+            menu_banner(m, "IMAGE PLANE", chips=[(G_CAMERA, f"{cam.name}  ·  {'has an image plane' if has else 'no image plane'}")],
+                        accent=IC_ACCENT2)
+        m.addSeparator()
+        menu_item(m, "Create image plane", G_IMAGEPLANE, accent=IC_ACCENT2, bold=cam is not None and not has,
+                  hint="on the camera", enabled=cam is not None and not has,
+                  slot=lambda: self._image_plane_call("STM_IP_create"))
+        menu_item(m, "Image plane controls", G_SLIDERS, accent=IC_ACCENT2, hint="Modify panel",
+                  tip="Image, distance, lock optical size, scale, offset, opacity, export to scene",
+                  enabled=has, slot=lambda: self._image_plane_controls(cam))
+        menu_item(m, "Delete image plane", G_TRASH, accent="#c07a7a", enabled=has,
+                  slot=lambda: self._image_plane_call("STM_IP_delete"))
+        m.exec(self.btn_img_plane.mapToGlobal(QtCore.QPoint(0, self.btn_img_plane.height())))
+
+    def _image_plane_controls(self, cam):
+        try:
+            rt.select(cam)
+            rt.execute("max modify mode")
+            mod = next((x for x in cam.modifiers if str(x.name) == "Image Plane"), None)
+            if mod is not None:
+                rt.modPanel.setCurrentObject(mod)
+        except Exception as e:
+            self._set_status("Image Plane error", "#e06060", str(e))
 
     # ── Paste Cam (3D Camera Pin / BackplateLab) ─────────────────────────────
     # Both apps copy the same MAXScript; its first line is a comment naming the app:
@@ -2761,37 +2920,37 @@ class StudioToolbar(QtWidgets.QWidget):
 
     def _show_folder_menu(self):
         cfg = _cfg()
-        m = QtWidgets.QMenu(self)
-        entries = [("Shot", self._shot_dir()), ("Task", self._task_dir())]
-        entries += [(f"   {sub}", self._task_dir(sub)) for sub in get_subfolders()]
+        m = styled_menu(self)
+        _, _, shot, task = self._sel()
+        menu_section(m, "Open in Explorer", first=True)
+        entries = [("Shot", self._shot_dir(), G_CAMERA, shot), ("Task", self._task_dir(), G_TASKS, task)]
+        entries += [(f"   {sub}", self._task_dir(sub), G_FOLDER, "") for sub in get_subfolders()]
         snap = self._snapshot_dir()
         if snap and snap not in [e[1] for e in entries]:
-            entries.append(("   Snapshots", snap))
-        for label, path in entries:
-            a = m.addAction(label)
+            entries.append(("   Snapshots", snap, G_OUTPUT, ""))
+        for label, path, glyph, hint in entries:
             ok = bool(path) and os.path.isdir(path)
-            a.setEnabled(ok)
-            if path: a.setToolTip(path)
-            a.triggered.connect(lambda c=False, p=path: self._open_in_explorer(p))
-        m.setToolTipsVisible(True)
+            menu_item(m, label, glyph, hint=hint or "", tip=path or "", enabled=ok,
+                      slot=lambda p=path: self._open_in_explorer(p))
         m.exec(self._menu_below(self.folder_btn))
 
     def _snap_context_menu(self, pos):
         d = self._snapshot_dir()
-        m = QtWidgets.QMenu(self)
-        a = m.addAction("Open snapshots folder")
-        a.setEnabled(bool(d) and os.path.isdir(d))
-        a.triggered.connect(lambda: self._open_in_explorer(d))
+        m = styled_menu(self)
+        menu_section(m, "Viewport snapshot", accent=IC_ACCENT2, first=True)
+        menu_item(m, "Capture now", G_CAMERA, accent=IC_ACCENT2, slot=self._capture_viewport)
+        menu_item(m, "Open snapshots folder", G_FOLDER, accent=IC_ACCENT2, tip=d or "",
+                  enabled=bool(d) and os.path.isdir(d), slot=lambda: self._open_in_explorer(d))
         m.exec(self.btn_snap.mapToGlobal(pos))
 
     # ── FPS ──────────────────────────────────────────────────────────────────
     def _show_fps_menu(self):
-        m = QtWidgets.QMenu(self)
+        m = styled_menu(self)
         try: cur = int(rt.frameRate)
         except Exception: cur = None
-        for fps in (24, 25, 30, 48, 50, 60):
-            a = m.addAction(f"{fps} fps"); a.setCheckable(True); a.setChecked(fps == cur)
-            a.triggered.connect(lambda c=False, f=fps: self._set_fps(f))
+        menu_section(m, "Frame rate", first=True)
+        for fps, hint in ((24, "film"), (25, "PAL"), (30, "NTSC"), (48, "HFR film"), (50, "PAL HFR"), (60, "NTSC HFR")):
+            menu_choice(m, f"{fps} fps", G_FPS, hint, fps == cur, slot=lambda f=fps: self._set_fps(f))
         m.exec(self._menu_below(self.fps_lbl))
 
     def _set_fps(self, fps):
@@ -2810,15 +2969,13 @@ class StudioToolbar(QtWidgets.QWidget):
             files = sorted((f for f in os.listdir(scene_dir) if f.lower().endswith(".max")),
                            key=lambda f: os.path.getmtime(os.path.join(scene_dir, f)), reverse=True)
         if not files:
-            m.addAction("No scenes in this task yet").setEnabled(False); return
+            menu_item(m, "No scenes in this task yet", enabled=False); return
         self._menu_header(m, "Recent in this task")
         current = str(rt.maxFileName)
         for f in files[:12]:
             full = os.path.join(scene_dir, f)
             when = datetime.fromtimestamp(os.path.getmtime(full)).strftime("%d %b %H:%M")
-            a = m.addAction(f"{f}      {when}")
-            if f == current: a.setCheckable(True); a.setChecked(True)
-            a.triggered.connect(lambda c=False, p=full: self._load_scene(p))
+            menu_choice(m, f, G_CUBE, when, f == current, tip=full, slot=lambda p=full: self._load_scene(p))
 
     def _load_scene(self, path):
         try:
@@ -2848,9 +3005,10 @@ class StudioToolbar(QtWidgets.QWidget):
         m = self._save_menu; m.clear()
         nxt = self._next_scene_path()
         if not nxt:
-            m.addAction("Select a task first").setEnabled(False); return
-        a = m.addAction(f"Save next version now  →  {os.path.basename(nxt)}")
-        a.triggered.connect(self._quick_save_next)
+            menu_item(m, "Select a task first", enabled=False); return
+        menu_section(m, "Quick save", first=True)
+        menu_item(m, "Save next version now", G_SAVE, hint=os.path.basename(nxt), tip=nxt, bold=True,
+                  slot=self._quick_save_next)
 
     def _quick_save_next(self):
         nxt = self._next_scene_path()
@@ -2865,16 +3023,15 @@ class StudioToolbar(QtWidgets.QWidget):
 
     # ── status history ───────────────────────────────────────────────────────
     def _show_status_log(self):
-        m = QtWidgets.QMenu(self)
+        m = styled_menu(self)
+        menu_section(m, "Last actions", accent="#9a9a9a", first=True)
         if not self._status_log:
-            m.addAction("No actions yet").setEnabled(False)
+            menu_item(m, "No actions yet", enabled=False)
         for t, text, col, detail in reversed(self._status_log):
-            pm = QtGui.QPixmap(8, 8); pm.fill(QtGui.QColor(col))
-            a = m.addAction(QtGui.QIcon(pm), f"{t}   {text}")
+            a = m.addAction(dot_icon(col), f"{text}\t{t}")
             if detail:
                 a.setToolTip(f"{detail}\nClick to copy")
                 a.triggered.connect(lambda c=False, d=detail: QtWidgets.QApplication.clipboard().setText(d))
-        m.setToolTipsVisible(True)
         m.exec(self._menu_below(self.status_lbl))
 
     # ── GET highlighted when the file is in another shot/task ────────────────
@@ -2960,6 +3117,29 @@ class StudioToolbar(QtWidgets.QWidget):
         txt = f"{w / h:.2f}" if h else "—"
         if self.res_aspect.text() != txt: self.res_aspect.setText(txt)
 
+    def _preset_actions(self, m, kind):
+        """'This size' section of the res / film menus: save the label, delete the saved preset."""
+        if kind == "res":
+            n, saved = self.res_note.text().strip(), self._res_saved()
+            value = f"{self.res_w.value()} × {self.res_h.value()}"
+            save, delete = self._manual_save_res, self._delete_res_preset
+            act = self.res_save_act
+        else:
+            n, saved = self.film_note.text().strip(), self._film_saved()
+            value = f"{self.film_spin.value():.2f} mm"
+            save, delete = self._manual_save_film, self._delete_film_preset
+            act = self.film_save_act
+        self._refresh_save_acts()
+        if not act.isVisible() and not saved:
+            return                          # a standard preset with its own name: nothing to save or delete
+        self._menu_header(m, "This " + ("size" if kind == "res" else "film width"))
+        if act.isVisible():
+            menu_item(m, f"Save as “{n}”", G_SAVE, accent=IC_ACCENT2, hint=value, slot=save)
+        elif not n:
+            menu_item(m, "Type a label in the field to save it", G_SAVE, enabled=False)
+        if saved:
+            menu_item(m, f"Delete preset “{saved.get('n', '') or value}”", G_TRASH, accent="#c07a7a", hint=value, slot=delete)
+
     def _res_multiply_2(self):
         self._res_set(self.res_w.value() * 2, self.res_h.value() * 2)
 
@@ -3000,12 +3180,32 @@ class StudioToolbar(QtWidgets.QWidget):
         self._write_res_to_max()
         self.res_note.setText(self._res_label(self.res_w.value(), self.res_h.value()))
 
+    def _res_saved(self):
+        """The saved preset for the current W × H, or None."""
+        w, h = self.res_w.value(), self.res_h.value()
+        return next((p for p in self.state.get("res_presets", []) if p['w'] == w and p['h'] == h), None)
+
+    def _film_saved(self):
+        v = self.film_spin.value()
+        return next((p for p in self.state.get("film_presets", []) if abs(p['v'] - v) < 0.001), None)
+
+    def _refresh_save_acts(self, *a):
+        """The 💾 inside the fields shows only when there is something new to save."""
+        if not hasattr(self, "film_save_act"): return
+        n = self.res_note.text().strip(); p = self._res_saved()
+        self.res_save_act.setVisible(bool(n) and not (p and p.get('n', "") == n)
+                                     and not any(b[0] == n and (b[1], b[2]) == (self.res_w.value(), self.res_h.value()) for b in BUILTIN_RES))
+        n = self.film_note.text().strip(); p = self._film_saved()
+        self.film_save_act.setVisible(bool(n) and not (p and p.get('n', "") == n)
+                                      and not any(b[0] == n and abs(b[1] - self.film_spin.value()) < 0.001 for b in BUILTIN_FILM))
+
     def _manual_save_res(self):
         w,h,n = self.res_w.value(), self.res_h.value(), self.res_note.text()
         pl = self.state.get("res_presets",[]); ex = next((p for p in pl if p['w']==w and p['h']==h), None)
         if ex: ex['n']=n
         else: pl.insert(0,{"w":w,"h":h,"n":n})
         self.state["res_presets"] = pl[:30]; save_state({"res_presets": self.state["res_presets"]}); self._set_status("Saved")
+        self._refresh_save_acts()
 
     def _delete_res_preset(self):
         w,h = self.res_w.value(), self.res_h.value()
@@ -3026,28 +3226,29 @@ class StudioToolbar(QtWidgets.QWidget):
         """Section header in a menu. addSection() depends on the Windows style
         and sometimes skips the text; a disabled action looks the same everywhere."""
         if m.actions(): m.addSeparator()
-        a = m.addAction(text.upper()); a.setEnabled(False)
-        f = a.font(); f.setPointSizeF(7.5); f.setBold(True); a.setFont(f)
-        return a
+        return menu_section(m, text, first=not m.actions())
 
     def _menu_below(self, widget):
         return widget.mapToGlobal(QtCore.QPoint(0, widget.height()))
 
     def _show_res_menu(self):
-        m = QtWidgets.QMenu(self); presets = self.state.get("res_presets",[])
+        m = styled_menu(self); presets = self.state.get("res_presets",[])
         cur = (self.res_w.value(), self.res_h.value())
+        w, h = cur
+        self._menu_header(m, "Scale")
+        menu_item(m, "Double  ×2", G_GROW, hint=f"{w * 2} × {h * 2}", slot=self._res_multiply_2)
+        menu_item(m, "Half  ½", G_SHRINK, hint=f"{w // 2} × {h // 2}", slot=self._res_divide_2)
+        self._preset_actions(m, "res")
         self._menu_header(m, "Saved")
         if presets:
             for p in presets:
-                a = m.addAction(f"{p['w']} × {p['h']}    {p['n']}")
-                a.setCheckable(True); a.setChecked((p['w'], p['h']) == cur)
-                a.triggered.connect(lambda c=False, x=p: self._apply_res(x))
-        else: m.addAction("(none yet — type a label and press Save)").setEnabled(False)
+                menu_choice(m, p['n'] or "(no label)", G_RES, f"{p['w']} × {p['h']}", (p['w'], p['h']) == cur,
+                            slot=lambda x=p: self._apply_res(x), accent=IC_ACCENT2)
+        else: menu_item(m, "None yet — type a label and press Save", enabled=False)
         self._menu_header(m, "Standard")
         for name, w, h in BUILTIN_RES:
-            a = m.addAction(f"{w} × {h}    {name}")
-            a.setCheckable(True); a.setChecked((w, h) == cur)
-            a.triggered.connect(lambda c=False, x={"w": w, "h": h, "n": name}: self._apply_res(x))
+            menu_choice(m, name, G_RES, f"{w} × {h}", (w, h) == cur,
+                        slot=lambda x={"w": w, "h": h, "n": name}: self._apply_res(x))
         m.exec(self._menu_below(self.res_note))
 
     def _apply_res(self, p):
@@ -3076,6 +3277,7 @@ class StudioToolbar(QtWidgets.QWidget):
         if ex: ex['n']=n
         else: pl.insert(0,{"v":v,"n":n})
         self.state["film_presets"] = pl[:30]; save_state({"film_presets": self.state["film_presets"]}); self._set_status("Saved")
+        self._refresh_save_acts()
 
     def _delete_film_preset(self):
         v  = self.film_spin.value()
@@ -3092,20 +3294,19 @@ class StudioToolbar(QtWidgets.QWidget):
         self.film_note.clear(); self._set_status("Deleted")
 
     def _show_film_menu(self):
-        m = QtWidgets.QMenu(self); presets = self.state.get("film_presets",[])
+        m = styled_menu(self); presets = self.state.get("film_presets",[])
         cur = self.film_spin.value()
+        self._preset_actions(m, "film")
         self._menu_header(m, "Saved")
         if presets:
             for p in presets:
-                a = m.addAction(f"{p['v']:.2f} mm    {p['n']}")
-                a.setCheckable(True); a.setChecked(abs(p['v'] - cur) < 0.001)
-                a.triggered.connect(lambda c=False, x=p: self._apply_film(x))
-        else: m.addAction("(none yet — type a label and press Save)").setEnabled(False)
+                menu_choice(m, p['n'] or "(no label)", G_SENSOR, f"{p['v']:.2f} mm", abs(p['v'] - cur) < 0.001,
+                            slot=lambda x=p: self._apply_film(x), accent=IC_ACCENT2)
+        else: menu_item(m, "None yet — type a label and press Save", enabled=False)
         self._menu_header(m, "Camera sensors (width)")
         for name, v in BUILTIN_FILM:
-            a = m.addAction(f"{v:.2f} mm    {name}")
-            a.setCheckable(True); a.setChecked(abs(v - cur) < 0.001)
-            a.triggered.connect(lambda c=False, x={"v": v, "n": name}: self._apply_film(x))
+            menu_choice(m, name, G_SENSOR, f"{v:.2f} mm", abs(v - cur) < 0.001,
+                        slot=lambda x={"v": v, "n": name}: self._apply_film(x))
         m.exec(self._menu_below(self.film_note))
 
     def _apply_film(self, p):
@@ -3505,12 +3706,15 @@ class StudioToolbar(QtWidgets.QWidget):
         base_path = os.path.join(get_pipeline_base(), f"{cfg['project_prefix']}{project}", seq, shot, "3D")
         os.makedirs(base_path, exist_ok=True)
         existing  = safe_listdir(base_path)
-        menu      = QtWidgets.QMenu(self)
+        menu      = styled_menu(self)
+        menu_section(menu, f"New task in {shot}", first=True)
+        n = 0
         for t in get_tasks_template():
             if t not in existing:
-                act = menu.addAction(t)
-                act.triggered.connect(lambda checked=False, tt=t, bp=base_path: self._create_task_folder(bp, tt))
-        menu.exec(QtGui.QCursor.pos())
+                menu_item(menu, t, G_PLUS, slot=lambda tt=t, bp=base_path: self._create_task_folder(bp, tt)); n += 1
+        if not n:
+            menu_item(menu, "Every task of the template is already there", enabled=False)
+        menu.exec(self._menu_below(self.add_btn))
 
     def _create_task_folder(self, base_path, task):
         task_path    = os.path.join(base_path, task)
@@ -3587,8 +3791,8 @@ class StudioToolbar(QtWidgets.QWidget):
                 if abs(self.film_spin.value()-float(val))>0.001:
                     self.film_spin.blockSignals(True); self.film_spin.setValue(float(val)); self.film_spin.blockSignals(False)
                     self._on_film_ui_change()
-            self.film_lbl.setText(f"FILM ({source})")
-            self.film_lbl.setStyleSheet(f"color:{color}; font-size:{FONT_LABEL}; font-weight:bold; background:transparent;")
+            self.film_lbl.setText(f"FILM · {source.upper()}")
+            self.film_lbl.setStyleSheet(f"color:{color}; font-size:8pt; font-weight:bold; letter-spacing:1px; background:transparent;")
             self._current_source = source
             self._current_obj    = sel[0] if len(sel)==1 else None
             # FPS — read-only from rt.frameRate
@@ -3813,6 +4017,14 @@ class PipelineSetupDialog(QtWidgets.QDialog):
         QToolButton#mini_btn:hover {{ background-color: #484848; border-color: #6a6a6a; }}
         QToolButton#mini_del:hover {{ background-color: #583030; border-color: #884444; }}
         QWidget#footer {{ border-top: 1px solid #3a3a3a; }}
+        QWidget#side {{ background: #242424; border-right: 1px solid #3a3a3a; }}
+        QListWidget#nav {{ border-right: none; }}
+        QLabel#brand_title {{ color: #ececec; font-size: 10.5pt; font-weight: 600; }}
+        QLabel#brand_sub   {{ color: #7d7d7d; font-size: 8pt; }}
+        QLabel#credit      {{ color: #6f6f6f; font-size: 7.5pt; }}
+        QLabel#about_title {{ color: #f0f0f0; font-size: 16pt; font-weight: 600; }}
+        QLabel#about_line  {{ color: #b8b8b8; font-size: 9.5pt; }}
+        QLabel#link        {{ color: #9a9a9a; font-size: 9pt; }}
     """
 
     def __init__(self, parent=None):
@@ -4016,9 +4228,33 @@ class PipelineSetupDialog(QtWidgets.QDialog):
         body = QtWidgets.QHBoxLayout(); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(0)
         outer.addLayout(body, 1)
 
-        self.nav = QtWidgets.QListWidget(); self.nav.setObjectName("nav"); self.nav.setFixedWidth(170)
+        # left column: brand · sections · credit
+        side = QtWidgets.QWidget(); side.setObjectName("side")
+        side.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        sv = QtWidgets.QVBoxLayout(side); sv.setContentsMargins(0, 0, 0, 0); sv.setSpacing(0)
+        brand = QtWidgets.QWidget(); bl = QtWidgets.QHBoxLayout(brand); bl.setContentsMargins(16, 16, 12, 10); bl.setSpacing(10)
+        logo = QtWidgets.QLabel(); logo.setPixmap(_svg_pixmap_hidpi(_svg_copycam("#d8d8d8", IC_ACCENT), 28))
+        bl.addWidget(logo, 0, QtCore.Qt.AlignTop)
+        btv = QtWidgets.QVBoxLayout(); btv.setSpacing(0)
+        bt = QtWidgets.QLabel("Studio Toolbar"); bt.setObjectName("brand_title")
+        bs = QtWidgets.QLabel(f"for 3ds Max  ·  v{VERSION}"); bs.setObjectName("brand_sub")
+        btv.addWidget(bt); btv.addWidget(bs); bl.addLayout(btv, 1)
+        sv.addWidget(brand)
+        self.nav = QtWidgets.QListWidget(); self.nav.setObjectName("nav")
+        self.nav.setIconSize(QtCore.QSize(16, 16))
+        sv.addWidget(self.nav, 1)
+        credit = QtWidgets.QLabel("Created by Javi Bravo<br>"
+                                  "<a href='https://github.com/javibravo-vfx' style='color:#4ec9c9; text-decoration:none'>"
+                                  "github.com/javibravo-vfx</a>")
+        credit.setObjectName("credit"); credit.setOpenExternalLinks(True)
+        credit.setContentsMargins(16, 8, 12, 14)
+        sv.addWidget(credit)
+        # as wide as the brand needs with Max's real font (never cropped), at least 190
+        for w in (bt, bs, credit): w.ensurePolished()
+        brand.ensurePolished()
+        side.setFixedWidth(max(190, brand.sizeHint().width() + 6, credit.sizeHint().width() + 6))
         self.pages = QtWidgets.QStackedWidget()
-        body.addWidget(self.nav); body.addWidget(self.pages, 1)
+        body.addWidget(side); body.addWidget(self.pages, 1)
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
 
         subs = []
@@ -4169,6 +4405,7 @@ class PipelineSetupDialog(QtWidgets.QDialog):
         v.addStretch()
         self._add_page("Output", pg)
         self._update_snap_preview()
+        self._add_page("About", self._about_page())
 
         # ── FOOTER: presets + buttons ────────────────────────────────────────
         footer = QtWidgets.QWidget(); footer.setObjectName("footer")
@@ -4230,8 +4467,51 @@ class PipelineSetupDialog(QtWidgets.QDialog):
         self.setMinimumSize(0, 0)
         self.resize(max(860, self.minimumSizeHint().width()), max(600, self.minimumSizeHint().height()))
 
+    NAV_GLYPH = {"Project": G_FOLDER, "Tasks": G_TASKS, "Folders": G_TREE, "Output": G_OUTPUT, "About": G_INFO}
+
     def _add_page(self, name, widget):
-        self.nav.addItem(name); self.pages.addWidget(widget)
+        it = QtWidgets.QListWidgetItem(name)
+        g = self.NAV_GLYPH.get(name)
+        if g: it.setIcon(menu_icon(g))
+        self.nav.addItem(it); self.pages.addWidget(widget)
+
+    def _about_page(self):
+        pg, v = self._page("About", "")
+        head = QtWidgets.QHBoxLayout(); head.setSpacing(16)
+        logo = QtWidgets.QLabel(); logo.setPixmap(_svg_pixmap_hidpi(_svg_copycam("#e0e0e0", IC_ACCENT), 56))
+        head.addWidget(logo, 0, QtCore.Qt.AlignTop)
+        tv = QtWidgets.QVBoxLayout(); tv.setSpacing(4)
+        t = QtWidgets.QLabel("Studio Toolbar for 3ds Max"); t.setObjectName("about_title")
+        ver = QtWidgets.QLabel(f"Version {VERSION}"); ver.setObjectName("about_line")
+        by = QtWidgets.QLabel("Created by <b>Javi Bravo</b>"); by.setObjectName("about_line")
+        tv.addWidget(t); tv.addWidget(ver); tv.addWidget(by)
+        head.addLayout(tv, 1)
+        v.addLayout(head)
+        v.addSpacing(6)
+        card, c = self._card("Links")
+        def link(url, text, sub=""):
+            l = QtWidgets.QLabel(f"<a href='{url}' style='color:#4ec9c9; text-decoration:none'>{text}</a>"
+                                 + (f"&nbsp;&nbsp;<span style='color:#6f6f6f'>{sub}</span>" if sub else ""))
+            l.setObjectName("link"); l.setOpenExternalLinks(True)
+            return l
+        c.addWidget(link("https://github.com/javibravo-vfx", "github.com/javibravo-vfx", "all the tools"))
+        c.addWidget(link("https://github.com/javibravo-vfx/StudioToolbar-max", "StudioToolbar-max", "this toolbar"))
+        c.addWidget(link("https://github.com/javibravo-vfx/StudioToolbar-max/blob/main/CHANGELOG.md", "Changelog", "what changed in each version"))
+        v.addWidget(card)
+        card, c = self._card("Also for")
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(18)
+        for app, repo in (("Houdini", "StudioToolbar-houdini"), ("Blender", "StudioToolbar-blender"), ("Maya", "StudioToolbar-maya")):
+            row.addWidget(link(f"https://github.com/javibravo-vfx/{repo}", app))
+        row.addStretch()
+        c.addLayout(row)
+        c.addWidget(self._hint("The DCC toolbars share the same pipeline, Lookdev library and HDRIs (shared folder)."))
+        v.addWidget(card)
+        card, c = self._card("This machine")
+        c.addWidget(self._hint(f"Settings and presets:  {PIPE_DIR}"))
+        c.addWidget(self._hint(f"Toolbar script:  {os.path.abspath(__file__) if '__file__' in globals() else 'StudioToolbar-max.py'}"))
+        v.addWidget(card)
+        v.addStretch()
+        return pg
 
     def _browse_root(self):
         d = QtWidgets.QFileDialog.getExistingDirectory(self, "Projects root", self.ed_drive.text() or "")
@@ -4410,6 +4690,400 @@ class PipelineSetupDialog(QtWidgets.QDialog):
 
 
 # ── Dock ─────────────────────────────────────────────────────────────────────
+# ══════════════════════════════════════════════════════════════════════════════
+#  Tool windows with the toolbar look — Overscan, Bake Camera
+# ══════════════════════════════════════════════════════════════════════════════
+class StmToolDialog(QtWidgets.QDialog):
+    """Floating tool window: header (glyph, title, line), cards, footer with the main button."""
+    EXTRA_QSS = f"""
+        QWidget#tool_head {{ background: #262626; border-bottom: 1px solid #3a3a3a; }}
+        QLabel#tool_title {{ color: #ececec; font-size: 12pt; font-weight: 600; }}
+        QLabel#tool_sub   {{ color: #8c8c8c; font-size: 8.5pt; }}
+        QLabel#value      {{ color: #e0e0e0; font-size: 9pt; }}
+        QLabel#value_big  {{ color: #ffffff; font-size: 11pt; font-weight: 600; }}
+        QLabel#result     {{ color: {IC_ACCENT}; font-size: 9pt; }}
+        QLabel#caption    {{ color: {CAPTION}; font-size: 7pt; font-weight: bold; letter-spacing: 1px; }}
+        QSpinBox, QDoubleSpinBox {{
+            background-color: #1f1f1f; color: {MX_TEXT}; border: 1px solid #4a4a4a; border-radius: 3px;
+            padding: 3px 6px; font-size: 9pt; selection-background-color: #3f6f80;
+        }}
+        QSpinBox:focus, QDoubleSpinBox:focus {{ border-color: {IC_ACCENT}; }}
+        QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
+            background: transparent; border: none; width: 14px; }}
+        QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url({_icon_url("arrow_up")}); width: 9px; height: 9px; }}
+        QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url({_icon_url("arrow_down")}); width: 9px; height: 9px; }}
+        QSpinBox:disabled, QDoubleSpinBox:disabled {{ color: #666666; border-color: #3a3a3a; }}
+        QPushButton#chip {{ padding: 3px 10px; border-radius: 10px; background: #333333; border-color: #4a4a4a; font-size: 8.5pt; }}
+        QPushButton#chip:hover {{ background: #3f4a4c; border-color: {IC_ACCENT}; color: #ffffff; }}
+        QPushButton#seg {{ padding: 4px 12px; border-radius: 0; background: #2a2a2a; border-color: #4a4a4a; color: #a8a8a8; }}
+        QPushButton#seg:checked {{ background: #2f5560; border-color: {IC_ACCENT}; color: #ffffff; }}
+    """
+
+    def __init__(self, glyph, title, subtitle, parent=None, accent=IC_ACCENT):
+        super().__init__(parent)
+        self.setWindowTitle(f"{title}  —  Studio Toolbar")
+        self.setStyleSheet(PipelineSetupDialog.DIALOG_STYLE + self.EXTRA_QSS)
+        self.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, False)
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
+        outer = QtWidgets.QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(0)
+        head = QtWidgets.QWidget(); head.setObjectName("tool_head")
+        hl = QtWidgets.QHBoxLayout(head); hl.setContentsMargins(18, 14, 18, 14); hl.setSpacing(12)
+        ic = QtWidgets.QLabel(); ic.setPixmap(menu_icon(glyph, accent=accent).pixmap(30, 30))
+        hl.addWidget(ic, 0, QtCore.Qt.AlignTop)
+        tv = QtWidgets.QVBoxLayout(); tv.setSpacing(2)
+        t = QtWidgets.QLabel(title); t.setObjectName("tool_title")
+        st = QtWidgets.QLabel(subtitle); st.setObjectName("tool_sub"); st.setWordWrap(True)
+        tv.addWidget(t); tv.addWidget(st)
+        hl.addLayout(tv, 1)
+        outer.addWidget(head)
+        body = QtWidgets.QWidget(); body.setObjectName("page")
+        self.body = QtWidgets.QVBoxLayout(body); self.body.setContentsMargins(16, 14, 16, 10); self.body.setSpacing(10)
+        outer.addWidget(body, 1)
+        foot = QtWidgets.QWidget(); foot.setObjectName("footer")
+        self.foot = QtWidgets.QHBoxLayout(foot); self.foot.setContentsMargins(16, 10, 16, 12); self.foot.setSpacing(8)
+        outer.addWidget(foot)
+
+    def card(self, title=None):
+        f = QtWidgets.QFrame(); f.setObjectName("card")
+        v = QtWidgets.QVBoxLayout(f); v.setContentsMargins(12, 10, 12, 12); v.setSpacing(8)
+        if title:
+            c = QtWidgets.QLabel(title.upper()); c.setObjectName("caption"); v.addWidget(c)
+        self.body.addWidget(f)
+        return v
+
+    @staticmethod
+    def label(text, obj=""):
+        l = QtWidgets.QLabel(text)
+        if obj: l.setObjectName(obj)
+        return l
+
+    def main_button(self, text, slot):
+        b = QtWidgets.QPushButton(text); b.setObjectName("ok_btn"); b.setAutoDefault(False)
+        b.clicked.connect(slot)
+        return b
+
+    def flat_button(self, text, slot, tip=""):
+        b = QtWidgets.QPushButton(text); b.setObjectName("flat_btn"); b.setAutoDefault(False)
+        if tip: b.setToolTip(tip)
+        b.clicked.connect(slot)
+        return b
+
+
+class OverscanDialog(StmToolDialog):
+    """Overscan: more pixels around the frame, the camera sees more, the image keeps its size and place.
+    Free / Target cameras widen their FOV; Physical / V-Ray keep the focal length and widen the film back."""
+
+    def __init__(self, parent=None):
+        super().__init__(G_OVERSCAN, "Overscan",
+                         "Adds pixels around the frame. The camera sees more, so the original image keeps "
+                         "its size and place — Free / Target widen the FOV, Physical / V-Ray the film back.", parent)
+        c = self.card("Now")
+        row = QtWidgets.QHBoxLayout()
+        self.cur_lbl = self.label("", "value_big"); row.addWidget(self.cur_lbl); row.addStretch()
+        self.cam_lbl = self.label("", "value"); row.addWidget(self.cam_lbl)
+        c.addLayout(row)
+
+        c = self.card("Overscan")
+        chips = QtWidgets.QHBoxLayout(); chips.setSpacing(6)
+        for pct in (2, 5, 10, 15, 20):
+            b = QtWidgets.QPushButton(f"+{pct}%"); b.setObjectName("chip"); b.setAutoDefault(False)
+            b.setToolTip(f"Adds {pct}% to width and height (even pixels)")
+            b.clicked.connect(lambda c_=False, p=pct: self._add_percent(p))
+            chips.addWidget(b)
+        chips.addStretch()
+        c.addLayout(chips)
+        seg = QtWidgets.QHBoxLayout(); seg.setSpacing(0)
+        self.mode_add = QtWidgets.QPushButton("Add pixels"); self.mode_abs = QtWidgets.QPushButton("Final size")
+        grp = QtWidgets.QButtonGroup(self)
+        for b in (self.mode_add, self.mode_abs):
+            b.setObjectName("seg"); b.setCheckable(True); b.setAutoDefault(False); grp.addButton(b); seg.addWidget(b)
+        self.mode_add.setChecked(True)
+        seg.addStretch()
+        c.addLayout(seg)
+        grid = QtWidgets.QGridLayout(); grid.setHorizontalSpacing(10); grid.setVerticalSpacing(6)
+        self.sp_w = QtWidgets.QSpinBox(); self.sp_h = QtWidgets.QSpinBox()
+        for sp in (self.sp_w, self.sp_h):
+            sp.setRange(-32000, 32000); sp.setMinimumWidth(110); sp.setAccelerated(True)
+        self.chk_lock = QtWidgets.QCheckBox("Keep aspect")
+        self.chk_lock.setToolTip("Height follows width with the current aspect")
+        grid.addWidget(self.label("Width", "field_lbl"), 0, 0); grid.addWidget(self.sp_w, 0, 1)
+        grid.addWidget(self.label("Height", "field_lbl"), 1, 0); grid.addWidget(self.sp_h, 1, 1)
+        grid.addWidget(self.chk_lock, 0, 2)
+        grid.setColumnStretch(3, 1)
+        c.addLayout(grid)
+        self.res_lbl = self.label("", "result")
+        c.addWidget(self.res_lbl)
+
+        c = self.card("Camera")
+        self.chk_keep = QtWidgets.QCheckBox("Work on a copy  (CAM_overscan) — the original stays as it is")
+        self.chk_keep.setChecked(True)
+        self.chk_key = QtWidgets.QCheckBox("Key the change at the current frame")
+        self.chk_key.setToolTip("Sets the new FOV / film back with Auto Key at the current frame")
+        c.addWidget(self.chk_keep); c.addWidget(self.chk_key)
+
+        self.foot.addWidget(self.flat_button("Reset", self._reset, "Back to the current render size, nothing added"))
+        self.foot.addStretch()
+        self.foot.addWidget(self.flat_button("Close", self.close))
+        self.foot.addWidget(self.main_button("Overscan", self._apply))
+
+        self.mode_add.toggled.connect(self._mode_changed)
+        self.sp_w.valueChanged.connect(self._w_changed)
+        self.sp_h.valueChanged.connect(self._update)
+        self.chk_lock.toggled.connect(self._update)
+        self._timer = QtCore.QTimer(self); self._timer.timeout.connect(self._refresh_now); self._timer.start(700)
+        self._reset()
+        self.resize(460, self.sizeHint().height())
+
+    # current render size and the camera that will change
+    @staticmethod
+    def _size():
+        return int(rt.renderWidth), int(rt.renderHeight)
+
+    @staticmethod
+    def _target_cam():
+        try:
+            cam = rt.viewport.getCamera()
+            if cam is not None:
+                return cam, "viewport"
+        except Exception:
+            pass
+        try:
+            sel = list(rt.selection)
+            if len(sel) == 1 and rt.superClassOf(sel[0]) == rt.camera:
+                return sel[0], "selected"
+        except Exception:
+            pass
+        return None, ""
+
+    def _refresh_now(self):
+        w, h = self._size()
+        self.cur_lbl.setText(f"{w} × {h}   ·   {w / float(h):.3f}")
+        cam, how = self._target_cam()
+        self.cam_lbl.setText(f"{cam.name}  ({how})" if cam is not None else "No camera — look through one or select it")
+        self._update()
+
+    def _reset(self):
+        self.mode_add.setChecked(True)
+        self.sp_w.blockSignals(True); self.sp_h.blockSignals(True)
+        self.sp_w.setValue(0); self.sp_h.setValue(0)
+        self.sp_w.blockSignals(False); self.sp_h.blockSignals(False)
+        self._refresh_now()
+
+    def _mode_changed(self, add):
+        w, h = self._size()
+        nw, nh = self._final(not add)          # the values still follow the previous mode
+        self.sp_w.blockSignals(True); self.sp_h.blockSignals(True)
+        if add:
+            self.sp_w.setValue(nw - w); self.sp_h.setValue(nh - h)
+        else:
+            self.sp_w.setValue(nw); self.sp_h.setValue(nh)
+        self.sp_w.blockSignals(False); self.sp_h.blockSignals(False)
+        self._update()
+
+    def _w_changed(self, v):
+        if self.chk_lock.isChecked():
+            w, h = self._size()
+            nw = (w + v) if self.mode_add.isChecked() else v
+            nh = int(round(nw * h / float(w)))
+            self.sp_h.blockSignals(True)
+            self.sp_h.setValue(nh - h if self.mode_add.isChecked() else nh)
+            self.sp_h.blockSignals(False)
+        self._update()
+
+    def _add_percent(self, pct):
+        w, h = self._size()
+        aw = int(round(w * pct / 100.0 / 2.0)) * 2
+        ah = int(round(h * pct / 100.0 / 2.0)) * 2
+        self.sp_w.blockSignals(True); self.sp_h.blockSignals(True)
+        if self.mode_add.isChecked():
+            self.sp_w.setValue(aw); self.sp_h.setValue(ah)
+        else:
+            self.sp_w.setValue(w + aw); self.sp_h.setValue(h + ah)
+        self.sp_w.blockSignals(False); self.sp_h.blockSignals(False)
+        self._update()
+
+    def _final(self, add=None):
+        w, h = self._size()
+        if self.mode_add.isChecked() if add is None else add:
+            return w + self.sp_w.value(), h + self.sp_h.value()
+        return self.sp_w.value(), self.sp_h.value()
+
+    def _update(self, *a):
+        w, h = self._size()
+        nw, nh = self._final()
+        if nw <= 0 or nh <= 0:
+            self.res_lbl.setText("The size has to be greater than 0"); return
+        self.res_lbl.setText(f"→  {nw} × {nh}    ·    +{nw - w} × +{nh - h} px    ·    the camera sees {nw / float(w):.3f}× wider")
+
+    def _apply(self):
+        cam, how = self._target_cam()
+        if cam is None:
+            QtWidgets.QMessageBox.warning(self, "Overscan", "Select a camera or look through one in the active viewport.")
+            return
+        w, h = self._size()
+        nw, nh = self._final()
+        if nw <= 0 or nh <= 0:
+            QtWidgets.QMessageBox.warning(self, "Overscan", "The size has to be greater than 0.")
+            return
+        factor = nw / float(w)
+        try:
+            with pymxs.undo(True, "STM Overscan"):
+                if self.chk_keep.isChecked():
+                    new = rt.copy(cam)
+                    new.name = str(cam.name) + "_overscan"
+                    if how == "viewport":
+                        rt.viewport.setCamera(new)
+                    cam = new
+                with pymxs.animate(self.chk_key.isChecked()):
+                    overscan_camera(cam, factor)
+                rt.renderWidth, rt.renderHeight = nw, nh
+            rt.redrawViews()
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "Overscan", f"Could not apply the overscan:\n\n{e}")
+            return
+        tb = self.parent()
+        if hasattr(tb, "_set_status"):
+            tb._set_status(f"Overscan {nw}×{nh}", "#70aa70", f"{cam.name}: {w}×{h} → {nw}×{nh} (×{factor:.3f})")
+        self._reset()
+
+
+def overscan_camera(cam, factor):
+    """Makes the camera see `factor` times wider without moving the original frame:
+    Physical / V-Ray → wider film back (focal unchanged); Free / Target → wider FOV."""
+    if hasattr(cam, "film_width_mm") and getattr(cam, "film_width_mm", None) is not None:
+        cam.film_width_mm = float(cam.film_width_mm) * factor
+    elif getattr(cam, "film_width", None) is not None and getattr(cam, "focal_length", None) is not None:
+        cam.film_width = float(cam.film_width) * factor
+    else:
+        cam.fov = math.degrees(2 * math.atan(math.tan(math.radians(float(cam.fov)) / 2.0) * factor))
+
+
+class BakeCameraDialog(StmToolDialog):
+    """Front end of STM_BakeAlembic.ms (its functions do the bake)."""
+
+    def __init__(self, parent=None):
+        super().__init__(G_BAKECAM, "Bake Camera",
+                         "Copies any camera — an Alembic from Nuke, constrained, linked, on a path, a target "
+                         "camera — into a native camera with a key per frame.", parent)
+        rt.execute("global STM_BakeCam_NoDialog = true")
+        try:
+            rt.fileIn(PATH_BAKE_CAM)
+        finally:
+            rt.execute("STM_BakeCam_NoDialog = false")   # run on its own, the script opens its dialog again
+        self._ini = str(rt.STM_BakeCam_ini)
+
+        c = self.card("Source")
+        self.src_lbl = self.label("", "value_big"); c.addWidget(self.src_lbl)
+        self.src_sub = self.label("", "hint"); c.addWidget(self.src_sub)
+
+        c = self.card("Bake to")
+        self.cb_type = QtWidgets.QComboBox()
+        self._types = [(str(x[0]), str(x[1])) for x in rt.STM_BakeCam_types()]
+        for label, _ in self._types:
+            self.cb_type.addItem(label)
+        last = str(rt.getINISetting(self._ini, "Bake", "Type"))
+        ids = [t for _, t in self._types]
+        self.cb_type.setCurrentIndex(ids.index(last) if last in ids else 0)
+        self.sp_film = QtWidgets.QDoubleSpinBox(); self.sp_film.setRange(1, 200); self.sp_film.setDecimals(2)
+        self.sp_film.setSuffix(" mm"); self.sp_film.setValue(float(rt.GetRendApertureWidth()))
+        self.sp_film.setToolTip("Physical / V-Ray: film width of the new camera. The FOV is kept; the focal length comes from it")
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(10)
+        row.addWidget(self.cb_type, 1); row.addWidget(self.label("Film width", "field_lbl")); row.addWidget(self.sp_film)
+        c.addLayout(row)
+
+        c = self.card("Frames")
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(10)
+        self.sp_s = QtWidgets.QSpinBox(); self.sp_e = QtWidgets.QSpinBox()
+        for sp in (self.sp_s, self.sp_e):
+            sp.setRange(-100000, 100000); sp.setMinimumWidth(90)
+        row.addWidget(self.label("Start", "field_lbl")); row.addWidget(self.sp_s)
+        row.addWidget(self.label("End", "field_lbl")); row.addWidget(self.sp_e)
+        row.addStretch()
+        row.addWidget(self.flat_button("Animation range", self._anim_range))
+        c.addLayout(row)
+
+        c = self.card("Options")
+        self.chk_scale = QtWidgets.QCheckBox("Remove scale from the transform"); self.chk_scale.setChecked(True)
+        self.chk_scale.setToolTip("An Alembic from Nuke can bring a scale on the camera node; the baked camera keeps position and rotation only")
+        self.chk_bkg = QtWidgets.QCheckBox("Viewport backgrounds off while reading")
+        self.chk_bkg.setToolTip("An animated background loads one image per frame and makes it slow; they come back after")
+        self.chk_bkg.setChecked(str(rt.getINISetting(self._ini, "Bake", "NoBkg")) != "false")
+        self.chk_fast = QtWidgets.QCheckBox("Fast: no viewport redraw")
+        self.chk_fast.setToolTip("Much faster. Check the FOV of a zooming camera after: if it comes out constant, bake again without Fast")
+        self.chk_fast.setChecked(str(rt.getINISetting(self._ini, "Bake", "Fast")) == "true")
+        for w in (self.chk_scale, self.chk_bkg, self.chk_fast):
+            c.addWidget(w)
+
+        self.info = self.label("", "result"); self.info.setWordWrap(True)
+        self.foot.addWidget(self.info, 1)
+        self.foot.addWidget(self.flat_button("Close", self.close))
+        self.bake_btn = self.main_button("Bake", self._bake)
+        self.foot.addWidget(self.bake_btn)
+
+        self.cb_type.currentIndexChanged.connect(self._type_changed)
+        self.chk_bkg.toggled.connect(lambda v: rt.setINISetting(self._ini, "Bake", "NoBkg", "true" if v else "false"))
+        self.chk_fast.toggled.connect(lambda v: rt.setINISetting(self._ini, "Bake", "Fast", "true" if v else "false"))
+        self._anim_range()
+        self._type_changed()
+        self._last_src = None
+        self._timer = QtCore.QTimer(self); self._timer.timeout.connect(self._refresh_source); self._timer.start(600)
+        self._refresh_source()
+        self.resize(480, self.sizeHint().height())
+
+    def _type_changed(self, *a):
+        tid = self._types[self.cb_type.currentIndex()][1]
+        self.sp_film.setEnabled(tid != "free")
+        rt.setINISetting(self._ini, "Bake", "Type", tid)
+
+    def _anim_range(self):
+        self.sp_s.setValue(int(round(float(rt.animationRange.start.frame))))
+        self.sp_e.setValue(int(round(float(rt.animationRange.end.frame))))
+
+    def _refresh_source(self):
+        try:
+            src = rt.STM_BakeCam_source()
+        except Exception:
+            src = None
+        if src is None:
+            self.src_lbl.setText("No camera selected")
+            self.src_sub.setText("Select a camera, or the Alembic object / hierarchy that holds it")
+            self.bake_btn.setEnabled(False)
+        else:
+            self.src_lbl.setText(str(src.name))
+            self.src_sub.setText(str(rt.classOf(src)))
+            self.bake_btn.setEnabled(True)
+            name = str(src.name)
+            if name != self._last_src:          # a physical source gives its film width
+                for p in ("film_width_mm", "film_width"):
+                    fw = getattr(src, p, None)
+                    try:
+                        if fw is not None and float(fw) > 0:
+                            self.sp_film.setValue(float(fw)); break
+                    except Exception:
+                        pass
+        self._last_src = None if src is None else str(src.name)
+
+    def _bake(self):
+        src = rt.STM_BakeCam_source()
+        if src is None:
+            return
+        if self.sp_e.value() < self.sp_s.value():
+            QtWidgets.QMessageBox.warning(self, "Bake Camera", "End is before Start."); return
+        import time
+        t0 = time.time()
+        tid = self._types[self.cb_type.currentIndex()][1]
+        r = rt.STM_BakeCam_bake(src, rt.Name(tid), self.sp_film.value(), self.sp_s.value(), self.sp_e.value(),
+                                self.chk_scale.isChecked(), self.chk_bkg.isChecked(), self.chk_fast.isChecked())
+        if r is None:
+            self.info.setText("Cancelled: nothing was created"); return
+        cam, fov_anim, n = r[0], bool(r[1]), int(r[2])
+        self.info.setText(f"{cam.name}: {n} frames, transform{' + FOV keys' if fov_anim else ' (FOV constant)'} — {time.time() - t0:.1f} s")
+        rt.select(cam)
+        tb = self.parent()
+        if hasattr(tb, "_set_status"):
+            tb._set_status("Camera baked", "#70aa70", f"{cam.name} from {src.name}, {n} frames")
+
+
 class STMDock(QtWidgets.QDockWidget):
     """Dock that is destroyed when closed (X) and cleans up the toolbar timer/callbacks."""
     def closeEvent(self, event):
@@ -4445,7 +5119,7 @@ def show_studio_toolbar():
     dock.setToolTip(f"Studio Toolbar for MAX  v{VERSION} — drag this handle to move / float")
     mgr = StudioToolbar(parent=main)
     dock.setWidget(mgr)
-    mgr.setFixedHeight(TOOL_SZ + 8)
+    mgr.setFixedHeight(PANEL_H + 6)
     dock.setStyleSheet(f"""
         QDockWidget {{
             color: {MX_TEXT_DIM};
@@ -4476,7 +5150,7 @@ def show_studio_toolbar():
             mgr.setMinimumHeight(0)
             mgr.setMaximumHeight(16777215)  # QWIDGETSIZE_MAX
         else:
-            mgr.setFixedHeight(TOOL_SZ + 8)
+            mgr.setFixedHeight(PANEL_H + 6)
             main.addDockWidget(QtCore.Qt.TopDockWidgetArea, dock)
 
     dock.topLevelChanged.connect(_on_top_level_changed)

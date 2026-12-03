@@ -21,7 +21,7 @@ QtWidgets.QInputDialog = Inp
 stm._save_vp_color_presets([{"name": "Mine", "hex": "#123456"}])
 D = stm.PipelineSetupDialog
 dlg = D(parent=dock.widget()); dlg.show(); app.processEvents()
-check("4 pages", dlg.nav.count() == 4 and dlg.pages.count() == 4)
+check("5 pages (with About)", dlg.nav.count() == 5 and dlg.pages.count() == 5)
 check("projects detected", "2 projects" in dlg._proj_found.text(), dlg._proj_found.text())
 dlg.ed_drive.setText("/nope/x"); app.processEvents()
 check("missing root warned", "not found" in dlg._proj_found.text())

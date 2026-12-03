@@ -1,6 +1,6 @@
 -- ============================================================
 --  STM SuperAttach
---  Version : 01
+--  Version : 02
 --  Author  : javibravovfx
 --  License : MIT
 -- ------------------------------------------------------------
@@ -17,7 +17,7 @@
 --  FEATURES
 --    - Supports Editable Poly, Editable Mesh, and Splines.
 --    - Batch processing (configurable objects per part) with
---      progress bar and Escape-to-abort support.
+--      the 3ds Max progress bar; Cancel (or Escape) aborts.
 --    - Buckets objects by unique material count so no output
 --      mesh ever exceeds 1000 MultiMaterial slots.
 --    - If total unique materials <= 1000: produces one mesh.
@@ -32,7 +32,9 @@
 --  INSTALLATION
 --    Drag-and-drop this file onto the 3ds Max viewport, or
 --    run it via MAXScript > Run Script.
---    The floating dialog opens automatically.
+--    The floating dialog opens automatically, unless the global
+--    STM_SA_NoDialog is true: the Studio Toolbar sets it and uses
+--    STM_SA_run / STM_SA_normals from its own SuperAttach window.
 --
 --  USAGE
 --    1. Select the objects you want to attach.
@@ -41,7 +43,7 @@
 --    4. Adjust "Objects in one part" if memory is limited.
 --    5. Optionally check "Create in new layer".
 --    6. Click Attach.
---    7. Press Escape at any time to abort the operation.
+--    7. Press Cancel in the progress bar (or Escape) to abort.
 --
 --  TESTED ON  3ds Max 2022 - 2026
 -- ============================================================
@@ -51,6 +53,8 @@ try destroyDialog Quick_Attach catch()
 -- Remove any previous selection callback registered by this script
 callbacks.removeScripts id:#stm_superattach
 
+global STM_SA_NoDialog
+global Quick_Attach
 STM_SA_seq = 300
 
 -- ------------------------------------------------------------------
@@ -108,45 +112,49 @@ fn STM_SA_moveToLayer obj layerName =
 
 -- ------------------------------------------------------------------
 -- Attach one bucket of objects into a single mesh.
+--   createType: 1 Editable Poly, 2 Editable Mesh, 3 Splines / Shapes
+--   incShapes:  attach renderable shapes too (poly / mesh)
+--   newLayer:   put the result in a new layer named after it
+--   done:       #(attached so far, total, cancelled) — shared by all buckets
 -- ------------------------------------------------------------------
-fn STM_SA_attachBucket arr seqVal baseName srcLayer =
+fn STM_SA_attachBucket arr seqVal baseName srcLayer createType incShapes newLayer done =
 (
 	if arr.count == 0 do return undefined
 
 	if arr.count == 1 do
 	(
 		local solo = arr[1]
-		if Quick_Attach.rdo1.state == 1 do convertTo solo Editable_Poly
-		if Quick_Attach.rdo1.state == 2 do convertTo solo Editable_Mesh
+		if createType == 1 do convertTo solo Editable_Poly
+		if createType == 2 do convertTo solo Editable_Mesh
 		solo.name = baseName
+		done[1] += 1
 		return solo
 	)
 
 	local b = undefined
-	if Quick_Attach.rdo1.state == 3 then
+	if createType == 3 then
 		b = splineShape()
 	else
 		b = Editable_Mesh()
-	if Quick_Attach.rdo1.state == 1 do convertTo b Editable_Poly
+	if createType == 1 do convertTo b Editable_Poly
 	b.name = baseName
 
 	local count = 0
-	for i = 1 to arr.count do
+	for i = 1 to arr.count while not done[3] do
 	(
 		if not IsValidNode arr[i] do continue
 
+		done[1] += 1
 		count += 1
 		if count >= seqVal do
 		(
 			count = 0
-			local pct = 1000 / (arr.count * 10 / i)
-			Quick_Attach.pb1.value = pct
 			gc()
-			if (((maxVersion())[1] / 1000) >= 13) do windows.processPostedMessages()
-			if (keyboard.EscPressed) and (queryBox "Do you want to abort Quick_Attach?") then return b
+			if not (progressUpdate (100.0 * done[1] / done[2])) do done[3] = true
+			if keyboard.EscPressed do done[3] = true
 		)
 
-		if (Quick_Attach.rdo1.state == 3) and (SuperClassOf arr[i] == Shape) do
+		if (createType == 3) and (SuperClassOf arr[i] == Shape) do
 		(
 			convertTo arr[i] SplineShape
 			addandweld b arr[i] -1
@@ -155,7 +163,7 @@ fn STM_SA_attachBucket arr seqVal baseName srcLayer =
 
 		if SuperClassOf arr[i] == GeometryClass then
 		(
-			case Quick_Attach.rdo1.state of
+			case createType of
 			(
 				1: polyop.attach b arr[i]
 				2: meshop.attach b arr[i] attachMat:#IDToMat condenseMat:true deleteSourceNode:true
@@ -163,11 +171,10 @@ fn STM_SA_attachBucket arr seqVal baseName srcLayer =
 		)
 		else
 		(
-			if (Quick_Attach.chk1.checked) and (SuperClassOf arr[i] == Shape) and
-			   (arr[i].render_renderable) do
+			if incShapes and (SuperClassOf arr[i] == Shape) and (arr[i].render_renderable) do
 			(
 				arr[i].render_displayRenderMesh = true
-				case Quick_Attach.rdo1.state of
+				case createType of
 				(
 					1: polyop.attach b arr[i]
 					2: meshop.attach b arr[i] attachMat:#IDToMat condenseMat:true deleteSourceNode:true
@@ -181,7 +188,7 @@ fn STM_SA_attachBucket arr seqVal baseName srcLayer =
 	b.pivot = [(mymax.x+mymin.x)/2, (mymax.y+mymin.y)/2, (mymax.z+mymin.z)/2]
 
 	-- Layer placement
-	if Quick_Attach.chk_newlayer.checked then
+	if newLayer then
 		STM_SA_moveToLayer b baseName
 	else if srcLayer != undefined do
 		srcLayer.addNode b
@@ -190,50 +197,37 @@ fn STM_SA_attachBucket arr seqVal baseName srcLayer =
 )
 
 -- ------------------------------------------------------------------
--- Main attach
+-- Main attach. Returns a short message for the caller to show.
+--   method: 1 all in one mesh (split by 1000 materials), 2 one per material
 -- ------------------------------------------------------------------
-fn STM_SA_attachAll =
+fn STM_SA_run createType method incShapes newLayer seqVal =
 (
-	if selection.count == 0 do ( messagebox ("Select objects first"); return false )
+	if selection.count == 0 do return "Select objects first"
 
-	local seqVal   = Quick_Attach.spn1.value
 	local allObjs  = (selection as array)
 	local baseName = allObjs[1].name
-
-	-- Capture source layer of first object before clearing selection
-	local srcLayer = undefined
-	local srcLayerName = allObjs[1].layer.name
-	srcLayer = LayerManager.getLayerFromName srcLayerName
+	local srcLayer = LayerManager.getLayerFromName allObjs[1].layer.name
+	local done = #(0, allObjs.count, false)
+	local msg = ""
 
 	clearSelection()
+	progressStart "SuperAttach"
 
-	case Quick_Attach.attach_methods.state of
+	case method of
 	(
 		1: (
 			local buckets = STM_SA_bucketByMaterial allObjs 1000
 			local results = #()
-
-			for b = 1 to buckets.count do
+			for b = 1 to buckets.count while not done[3] do
 			(
 				local name = if buckets.count == 1 then baseName \
 				             else (baseName + "_part" + b as string)
-				local res = STM_SA_attachBucket buckets[b] seqVal name srcLayer
+				local res = STM_SA_attachBucket buckets[b] seqVal name srcLayer createType incShapes newLayer done
 				if res != undefined do append results res
 			)
-
-			Quick_Attach.pb1.value = 0
-
-			if results.count == 1 then
-			(
-				select results[1]
-				messagebox ("Attach done.")
-			)
-			else
-			(
-				for r in results do selectMore r
-				messagebox ("Total unique materials exceeded 1000.\n" + \
-				            results.count as string + " meshes created, each with up to 1000 materials.")
-			)
+			for r in results where isValidNode r do selectMore r
+			msg = if results.count == 1 then ("Attached into " + results[1].name) \
+			      else (results.count as string + " meshes (over 1000 materials, up to 1000 each)")
 		)
 
 		2: (
@@ -249,24 +243,55 @@ fn STM_SA_attachAll =
 				)
 				if i > 0 do append ObjByMats[i] obj
 			)
-			for i = 1 to ObjByMats.count do
+			for i = 1 to ObjByMats.count while not done[3] do
 			(
 				local name = if mtlArr[i] != undefined then mtlArr[i].name \
 				             else (baseName + "_" + i as string)
-				STM_SA_attachBucket ObjByMats[i] seqVal name srcLayer
+				local res = STM_SA_attachBucket ObjByMats[i] seqVal name srcLayer createType incShapes newLayer done
+				if res != undefined and isValidNode res do selectMore res
 			)
-			Quick_Attach.pb1.value = 0
-			messagebox ("Attach done. Created " + ObjByMats.count as string + " objects.")
+			msg = ObjByMats.count as string + " objects, one per material"
 		)
 	)
 
+	progressEnd()
 	free allObjs
+	if done[3] then "Cancelled — " + done[1] as string + " of " + done[2] as string + " attached" else msg
 )
 
 -- ------------------------------------------------------------------
--- UI
+-- Normals of the one selected object: #specify or #reset.
+-- Converts it to Editable Poly. Returns a short message.
 -- ------------------------------------------------------------------
-rollout Quick_Attach "STM SuperAttach v1.0" width:176 height:530
+fn STM_SA_normals mode =
+(
+	if selection.count != 1 then "Select 1 object"
+	else
+	(
+		local b = selection[1]
+		if (SuperClassOf b != GeometryClass) then "The selection is not geometry"
+		else
+		(
+			undo "STM_SuperAttach" on
+			(
+				if (ClassOf b != Editable_Poly) do convertTo b Editable_Poly
+				modPanel.addModToSelection (Edit_Normals ()) ui:on
+				local normcount = b.edit_normals.EditNormalsMod.GetNumNormals()
+				b.edit_normals.EditNormalsMod.SetSelection #{1..normcount}
+				if mode == #specify then b.edit_normals.EditNormalsMod.Specify()
+				else b.edit_normals.EditNormalsMod.Reset()
+				subobjectLevel = 0
+				maxOps.CollapseNodeTo b 1 true
+			)
+			(if mode == #specify then "Normals specified" else "Normals reset") + ": " + b.name
+		)
+	)
+)
+
+-- ------------------------------------------------------------------
+-- UI (when run on its own)
+-- ------------------------------------------------------------------
+rollout Quick_Attach "STM SuperAttach v2" width:176 height:500
 (
 	label        'lbl1'            "Selected objects:"          pos:[8,8]     width:160 height:16                                                     align:#left
 	label        'lbl2'            "0"                          pos:[8,24]    width:160 height:16                                                     align:#left
@@ -278,75 +303,41 @@ rollout Quick_Attach "STM SuperAttach v1.0" width:176 height:530
 	label        'lbl11'           "Objects in one part"        pos:[72,213]  width:101 height:17                                                     align:#left
 	label        'lbl19'           "(reduce if not enough memory)" pos:[8,230] width:160 height:17                                                    align:#left
 	button       'bt_attach'       "Attach"                     pos:[39,256]  width:96  height:29 toolTip:"Combine selected objects"                  align:#left
-	label        'lbl9'            "To abort - hold Escape. Cannot undo if selected more than objects in one part" pos:[8,292] width:162 height:54    align:#left
+	label        'lbl9'            "To abort - Cancel in the progress bar or hold Escape. Cannot undo if selected more than objects in one part" pos:[8,292] width:162 height:54 align:#left
 	GroupBox     'grp1'            "Normals"                    pos:[10,354]  width:158 height:119                                                    align:#left
 	button       'bt_specify'      "Specify"                    pos:[43,376]  width:96  height:19 toolTip:"Edit normals - Specify"                    align:#left
 	button       'bt_reset'        "Reset"                      pos:[43,410]  width:96  height:19 toolTip:"Reset normals"                             align:#left
 	label        'lbl10'           "Object to be converted to Editable Poly" pos:[17,435] width:128 height:32                                         align:#left
-	progressBar  'pb1'             ""                           pos:[8,516]   width:163 height:8  color:(color 220 40 40)                             align:#left
 
 	on Quick_Attach open do
 	(
 		spn1.value = STM_SA_seq
-		-- Register selection-change callback to keep counter live
 		callbacks.addScript #selectionSetChanged \
-			"if (Quick_Attach != undefined) do Quick_Attach.lbl2.caption = (getCurrentSelection()).count as string" \
+			"if (Quick_Attach != undefined) do try (Quick_Attach.lbl2.caption = (getCurrentSelection()).count as string) catch ()" \
 			id:#stm_superattach
 		lbl2.caption = (getCurrentSelection()).count as string
 	)
 
-	on Quick_Attach close do
-	(
-		-- Clean up callback when dialog is closed
-		callbacks.removeScripts id:#stm_superattach
-	)
+	on Quick_Attach close do callbacks.removeScripts id:#stm_superattach
 
 	on bt_attach pressed do
 	(
-		undo "STM_SuperAttach" on ( STM_SA_attachAll() )
+		local msg
+		undo "STM_SuperAttach" on ( msg = STM_SA_run rdo1.state attach_methods.state chk1.checked chk_newlayer.checked spn1.value )
 		lbl2.caption = (getCurrentSelection()).count as string
+		messagebox msg title:"SuperAttach"
 	)
 
 	on bt_specify pressed do
 	(
-		if selection.count == 1 then
-		(
-			local b = selection[1]
-			if (SuperClassOf b == GeometryClass) then
-			(
-				undo "STM_SuperAttach" on
-				(
-					if (ClassOf b != Editable_Poly) do convertTo b Editable_Poly
-					modPanel.addModToSelection (Edit_Normals ()) ui:on
-					local normcount = b.edit_normals.EditNormalsMod.GetNumNormals()
-					b.edit_normals.EditNormalsMod.SetSelection #{1..normcount}
-					b.edit_normals.EditNormalsMod.Specify()
-					subobjectLevel = 0
-					maxOps.CollapseNodeTo $ 1 true
-				)
-			) else messagebox ("Selection is not geometry")
-		) else messagebox ("Please select 1 object")
+		local msg = STM_SA_normals #specify
+		if (findString msg ":") == undefined do messagebox msg title:"SuperAttach"
 	)
 
 	on bt_reset pressed do
 	(
-		if selection.count == 1 then
-		(
-			local b = selection[1]
-			if (SuperClassOf b == GeometryClass) then
-			(
-				undo "STM_SuperAttach" on
-				(
-					if (ClassOf b != Editable_Poly) do convertTo b Editable_Poly
-					modPanel.addModToSelection (Edit_Normals ()) ui:on
-					local normcount = b.edit_normals.EditNormalsMod.GetNumNormals()
-					b.edit_normals.EditNormalsMod.SetSelection #{1..normcount}
-					b.edit_normals.EditNormalsMod.Reset()
-					subobjectLevel = 0
-					maxOps.CollapseNodeTo $ 1 true
-				)
-			) else messagebox ("Selection is not geometry")
-		) else messagebox ("Please select 1 object")
+		local msg = STM_SA_normals #reset
+		if (findString msg ":") == undefined do messagebox msg title:"SuperAttach"
 	)
 
 	on rdo1 changed stat do
@@ -356,5 +347,8 @@ rollout Quick_Attach "STM SuperAttach v1.0" width:176 height:530
 	)
 )
 
-createDialog Quick_Attach
-Quick_Attach.lbl2.caption = (getCurrentSelection()).count as string
+if STM_SA_NoDialog != true do
+(
+	createDialog Quick_Attach
+	Quick_Attach.lbl2.caption = (getCurrentSelection()).count as string
+)

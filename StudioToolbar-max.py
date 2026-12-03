@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.15.2"
+VERSION = "2.16.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -1315,6 +1315,11 @@ G_SHRINK = _g('<rect x="1.5" y="1.5" width="13" height="13" rx="1" fill="none" s
               '<polyline points="7,9 7,9 " fill="none"/><polyline points="12,4 8.6,7.4" fill="none" stroke="{a}" stroke-width="1.4" stroke-linecap="round"/>'
               '<polyline points="8.5,4.6 8.5,7.5 11.4,7.5" fill="none" stroke="{a}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>')
 
+G_ATTACH = _g('<rect x="1.5" y="5" width="6" height="6" rx="1" fill="none" stroke="{b}" stroke-width="1.2"/>'
+              '<circle cx="12" cy="8" r="3" fill="none" stroke="{b}" stroke-width="1.2"/>'
+              '<path d="M7.5,8 H9" stroke="{a}" stroke-width="1.4"/>'
+              '<rect x="4" y="12.5" width="8" height="2" rx="1" fill="{a}"/>')
+
 KIND_GLYPH = {"camera": G_CAMERA, "light": G_LIGHT, "card": G_CARD, "null": G_NULL}
 
 def menu_icon(glyph, base=IC_BASE, accent=IC_ACCENT, size=16):
@@ -2359,10 +2364,14 @@ class StudioToolbar(QtWidgets.QWidget):
             if (os.path.isfile(full) and f.lower().endswith((".ms", ".mse", ".py"))
                     and not f.startswith(("_", "."))):
                 act = menu.addAction(self._tool_label(f))
-                act.setIcon(menu_icon(G_SCRIPT))
+                window = self.TOOL_WINDOWS.get(f.lower())
+                act.setIcon(menu_icon(window[1] if window else G_SCRIPT))
                 tip = self._tool_description(full)
                 act.setToolTip(f"{tip}\n\n{f}" if tip else f)
-                act.triggered.connect(lambda checked=False, p=full: self._run_smart_script(p))
+                if window:
+                    act.triggered.connect(lambda checked=False, m=window[0]: getattr(self, m)())
+                else:
+                    act.triggered.connect(lambda checked=False, p=full: self._run_smart_script(p))
                 count += 1
         return count
 
@@ -2393,6 +2402,12 @@ class StudioToolbar(QtWidgets.QWidget):
         setattr(self, attr, w)
         w.show()
         return w
+
+    # scripts of the tools folder that open a toolbar window instead of their own dialog
+    TOOL_WINDOWS = {"stm_superattach.ms": ("_open_superattach", G_ATTACH)}
+
+    def _open_superattach(self):
+        return self._open_tool_window("_superattach_win", SuperAttachDialog)
 
     def _open_overscan(self):
         return self._open_tool_window("_overscan_win", OverscanDialog)
@@ -5082,6 +5097,148 @@ class BakeCameraDialog(StmToolDialog):
         tb = self.parent()
         if hasattr(tb, "_set_status"):
             tb._set_status("Camera baked", "#70aa70", f"{cam.name} from {src.name}, {n} frames")
+
+
+
+
+class SuperAttachDialog(StmToolDialog):
+    """Front end of tools/STM_SuperAttach.ms (its STM_SA_run / STM_SA_normals do the work)."""
+    CFG = os.path.join(PIPE_DIR, "superattach.json")
+
+    def __init__(self, parent=None):
+        super().__init__(G_ATTACH, "SuperAttach",
+                         "Attaches the selected objects into one mesh — or one per material — "
+                         "split into parts of up to 1000 materials so none is lost.", parent)
+        path = os.path.join(PATH_TOOLS_DIR, "STM_SuperAttach.ms")
+        rt.execute("global STM_SA_NoDialog = true")
+        try:
+            rt.fileIn(path)
+        finally:
+            rt.execute("STM_SA_NoDialog = false")      # run on its own, the script opens its dialog again
+        cfg = {}
+        try:
+            with open(self.CFG, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception:
+            pass
+
+        c = self.card("Selection")
+        row = QtWidgets.QHBoxLayout()
+        self.sel_lbl = self.label("", "value_big"); row.addWidget(self.sel_lbl)
+        row.addStretch()
+        self.sel_sub = self.label("", "value"); row.addWidget(self.sel_sub)
+        c.addLayout(row)
+
+        c = self.card("Create")
+        self.seg_type = self._segment(c, ["Editable Poly", "Editable Mesh", "Splines / Shapes"], int(cfg.get("type", 1)))
+        c = self.card("Attach")
+        self.seg_method = self._segment(c, ["All in one mesh", "One per material"], int(cfg.get("method", 1)))
+        self.chk_shapes = QtWidgets.QCheckBox("Include renderable shapes")
+        self.chk_shapes.setToolTip("Splines with 'Enable in renderer' are attached as their render mesh")
+        self.chk_shapes.setChecked(bool(cfg.get("shapes", False)))
+        self.chk_layer = QtWidgets.QCheckBox("Put the result in a new layer (named after it)")
+        self.chk_layer.setChecked(bool(cfg.get("layer", False)))
+        c.addWidget(self.chk_shapes); c.addWidget(self.chk_layer)
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(10)
+        self.sp_seq = QtWidgets.QSpinBox(); self.sp_seq.setRange(1, 10000); self.sp_seq.setValue(int(cfg.get("seq", 300)))
+        self.sp_seq.setMinimumWidth(90)
+        row.addWidget(self.label("Objects per part", "field_lbl")); row.addWidget(self.sp_seq); row.addStretch()
+        c.addLayout(row)
+        c.addWidget(self.label("Lower it if memory runs out. Memory is freed after each part, so a selection "
+                               "bigger than one part can't be undone. Cancel in the progress bar (or Escape) stops it.", "hint"))
+        for w in c.parentWidget().findChildren(QtWidgets.QLabel):
+            if w.objectName() == "hint": w.setWordWrap(True)
+
+        c = self.card("Normals — one object")
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
+        self.btn_spec = self.flat_button("Specify", lambda: self._normals("specify"),
+                                         "Edit Normals › Specify on every normal, then collapses (Editable Poly)")
+        self.btn_reset = self.flat_button("Reset", lambda: self._normals("reset"),
+                                          "Edit Normals › Reset on every normal, then collapses (Editable Poly)")
+        row.addWidget(self.btn_spec); row.addWidget(self.btn_reset); row.addStretch()
+        c.addLayout(row)
+
+        self.info = self.label("", "result"); self.info.setWordWrap(True)
+        self.foot.addWidget(self.info, 1)
+        self.foot.addWidget(self.flat_button("Close", self.close))
+        self.btn_attach = self.main_button("Attach", self._attach)
+        self.foot.addWidget(self.btn_attach)
+
+        for b in self.seg_type.buttons(): b.toggled.connect(self._type_changed)
+        self._type_changed()
+        self._timer = QtCore.QTimer(self); self._timer.timeout.connect(self._refresh); self._timer.start(500)
+        self._refresh()
+        self.resize(470, self.sizeHint().height())
+
+    def _segment(self, layout, labels, current):
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(0)
+        grp = QtWidgets.QButtonGroup(self)
+        for i, t in enumerate(labels, 1):
+            b = QtWidgets.QPushButton(t); b.setObjectName("seg"); b.setCheckable(True); b.setAutoDefault(False)
+            grp.addButton(b, i); row.addWidget(b)
+            if i == current: b.setChecked(True)
+        if grp.checkedId() < 1: grp.button(1).setChecked(True)
+        row.addStretch()
+        layout.addLayout(row)
+        return grp
+
+    def _type_changed(self, *a):
+        shapes = self.seg_type.checkedId() == 3
+        for b in self.seg_method.buttons(): b.setEnabled(not shapes)
+        self.chk_shapes.setEnabled(not shapes)
+
+    def _refresh(self):
+        try:
+            sel = list(rt.selection)
+        except Exception:
+            sel = []
+        geo = sum(1 for o in sel if rt.superClassOf(o) == rt.GeometryClass)
+        shp = sum(1 for o in sel if rt.superClassOf(o) == rt.Shape)
+        self.sel_lbl.setText(f"{len(sel)} object{'s' if len(sel) != 1 else ''}")
+        parts = []
+        if geo: parts.append(f"{geo} geometry")
+        if shp: parts.append(f"{shp} shape{'s' if shp != 1 else ''}")
+        other = len(sel) - geo - shp
+        if other: parts.append(f"{other} other")
+        self.sel_sub.setText("  ·  ".join(parts) if parts else "Select the objects to attach")
+        self.btn_attach.setEnabled(len(sel) > 0)
+        one_geo = len(sel) == 1 and geo == 1
+        self.btn_spec.setEnabled(one_geo); self.btn_reset.setEnabled(one_geo)
+
+    def _save_cfg(self):
+        try:
+            os.makedirs(PIPE_DIR, exist_ok=True)
+            with open(self.CFG, "w", encoding="utf-8") as f:
+                json.dump({"type": self.seg_type.checkedId(), "method": self.seg_method.checkedId(),
+                           "shapes": self.chk_shapes.isChecked(), "layer": self.chk_layer.isChecked(),
+                           "seq": self.sp_seq.value()}, f, indent=2)
+        except Exception:
+            pass
+
+    def _attach(self):
+        self._save_cfg()
+        method = 1 if self.seg_type.checkedId() == 3 else self.seg_method.checkedId()
+        try:
+            with pymxs.undo(True, "STM_SuperAttach"):
+                msg = str(rt.STM_SA_run(self.seg_type.checkedId(), method, self.chk_shapes.isChecked(),
+                                        self.chk_layer.isChecked(), self.sp_seq.value()))
+        except Exception as e:
+            msg = f"Error: {e}"
+        self.info.setText(msg)
+        rt.redrawViews()
+        tb = self.parent()
+        if hasattr(tb, "_set_status"):
+            ok = not msg.startswith(("Error", "Cancelled", "Select"))
+            tb._set_status("Attached" if ok else msg[:22], "#70aa70" if ok else "#d4a017", msg)
+        self._refresh()
+
+    def _normals(self, mode):
+        try:
+            msg = str(rt.STM_SA_normals(rt.Name(mode)))
+        except Exception as e:
+            msg = f"Error: {e}"
+        self.info.setText(msg)
+        rt.redrawViews()
 
 
 class STMDock(QtWidgets.QDockWidget):

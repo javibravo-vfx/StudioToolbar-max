@@ -162,4 +162,47 @@ check("no save / delete / ×2 / ½ buttons on the bar", not any(hasattr(mgr, a) 
 check("pipeline combos: icon on every entry", all(cb.count() == 0 or not cb.itemIcon(0).isNull()
       for cb in (mgr.project_cb, mgr.sequence_cb, mgr.shot_cb, mgr.task_cb)))
 
+# 7 — SuperAttach window over tools/STM_SuperAttach.ms
+class Obj:
+    def __init__(s, n, sup): s.name, s._sup = n, sup
+rt.GeometryClass = "GEOMETRY"; rt.Shape = "SHAPE"
+rt.superClassOf = lambda o: getattr(o, "_sup", "CAMERA" if isinstance(o, Cam) else "GEOMETRY")
+rt.selection = [Obj("a", "GEOMETRY"), Obj("b", "GEOMETRY"), Obj("s", "SHAPE")]
+runs, norms = [], []
+rt.STM_SA_run = lambda *a: (runs.append(a), "Attached into a")[1]
+rt.STM_SA_normals = lambda m: (norms.append(m), "Normals specified: a")[1]
+sa = mgr._open_superattach()
+check("superattach window opens, counts the selection", isinstance(sa, stm.SuperAttachDialog) and sa.sel_lbl.text() == "3 objects"
+      and "2 geometry" in sa.sel_sub.text() and "1 shape" in sa.sel_sub.text(), sa.sel_sub.text())
+check("superattach: normals off with 3 selected", not sa.btn_spec.isEnabled())
+sa.seg_method.button(2).setChecked(True); sa.chk_layer.setChecked(True); sa.sp_seq.setValue(150)
+sa._attach()
+check("superattach: STM_SA_run(type, method, shapes, layer, seq)", runs and runs[-1] == (1, 2, False, True, 150), str(runs[-1:]))
+check("superattach: result line + status", sa.info.text() == "Attached into a" and "Attached" in mgr.status_lbl.text())
+sa.seg_type.button(3).setChecked(True)
+check("superattach: splines turn method + shapes off", not sa.seg_method.button(2).isEnabled() and not sa.chk_shapes.isEnabled())
+sa._attach()
+check("superattach: splines always method 1", runs[-1][:2] == (3, 1))
+rt.selection = [Obj("a", "GEOMETRY")]; sa._refresh()
+check("superattach: normals on with one object", sa.btn_spec.isEnabled())
+sa._normals("specify")
+check("superattach: normals call", norms == ["specify"] and "specified" in sa.info.text())
+sa.close()
+sa2 = mgr._open_superattach()
+check("superattach: settings remembered", sa2.seg_type.checkedId() == 3 and sa2.chk_layer.isChecked() and sa2.sp_seq.value() == 150)
+sa2.close()
+import tempfile
+td = tempfile.mkdtemp(); open(os.path.join(td, "STM_SuperAttach.ms"), "w").close(); open(os.path.join(td, "Other.ms"), "w").close()
+m = stm.styled_menu(mgr); mgr._fill_tools_menu(m, td)
+acts = {a.text(): a for a in m.actions()}
+opened = []
+mgr._open_superattach = lambda: opened.append("sa")
+ran = []
+mgr._run_smart_script = lambda p: ran.append(p)
+m2 = stm.styled_menu(mgr); mgr._fill_tools_menu(m2, td)
+for a in m2.actions():
+    if a.text() == "Super Attach": a.trigger()
+    if a.text() == "Other": a.trigger()
+check("TOOLS: SuperAttach opens its window, other scripts run", opened == ["sa"] and ran and ran[-1].endswith("Other.ms"), f"{opened} {ran}")
+
 print("\n%d failures" % len(fails), fails)

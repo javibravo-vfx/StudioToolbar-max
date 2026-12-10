@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.17.1"
+VERSION = "2.18.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -719,6 +719,192 @@ def cam_to_nuke(samples, name, film, aspect, m_per_unit, label=""):
     lines = ["set cut_paste_input [stack 0]", "version 15.0 v1"] + _nuke_node(item, aspect, m_per_unit, 0, label)
     return "\n".join(lines) + "\n"
 
+# ── Nuke → 3ds Max (Paste From reads Camera nodes copied with Ctrl+C in Nuke) ─
+_NK_CAMERA = re.compile(r"(?m)^[ \t]*(Camera\d*)[ \t]*\{")
+
+def _max_from_nuke(v):
+    """Nuke (Y up) → Max (Z up): the inverse of _nuke_from_max."""
+    return (v[0], -v[2], v[1])
+
+def _tcl_words(s):
+    """Top-level Tcl words of s as (word, starts_a_line): {braced} (braces kept), "quoted" or bare."""
+    words, i, n, nl = [], 0, len(s), True
+    while i < n:
+        c = s[i]
+        if c.isspace():
+            nl = nl or c == "\n"
+            i += 1
+            continue
+        j = i
+        if c == "{":
+            depth = 0
+            while j < n:
+                if s[j] == "\\":
+                    j += 2
+                    continue
+                depth += {"{": 1, "}": -1}.get(s[j], 0)
+                if depth == 0:
+                    break
+                j += 1
+            j += 1
+        elif c == '"':
+            j += 1
+            while j < n and s[j] != '"':
+                j += 2 if s[j] == "\\" else 1
+            j += 1
+        else:
+            while j < n and not s[j].isspace():
+                j += 1
+        words.append((s[i:j], nl))
+        nl, i = False, j
+    return words
+
+def _nk_unbrace(w):
+    w = w.strip()
+    return w[1:-1].strip() if len(w) > 1 and w[0] == "{" and w[-1] == "}" else w
+
+def _nk_curve(text):
+    """'curve K x1 2.5 2.6 x10 3' → [(frame, value), ...]. Flags (K L C R Z…) and slopes (s t u v…) are skipped."""
+    keys, f = [], 1.0
+    for t in text.split()[1:]:
+        if t[0] == "x":
+            try:
+                f = float(t[1:])
+                continue
+            except ValueError:
+                pass
+        try:
+            keys.append((f, float(t)))
+            f += 1.0
+        except ValueError:
+            pass
+    return keys
+
+def _nk_channel(w):
+    """One channel of a knob: a float, ("curve", keys) or ("expr", text)."""
+    u = _nk_unbrace(w)
+    while u.startswith("{") and u.endswith("}") and len(_tcl_words(u)) == 1:
+        u = _nk_unbrace(u)
+    if u.startswith("curve"):
+        keys = _nk_curve(u)
+        return ("curve", keys) if keys else 0.0
+    try:
+        return float(u)
+    except ValueError:
+        return ("expr", u)
+
+def _nk_channels(vals):
+    """Value words of a knob line → list of channels."""
+    if len(vals) == 1 and vals[0].startswith("{"):
+        inner = _nk_unbrace(vals[0])
+        if inner.startswith("curve") or len(_tcl_words(inner)) == 1:
+            return [_nk_channel(vals[0])]
+        return [_nk_channel(w) for w, _ in _tcl_words(inner)]
+    return [_nk_channel(w) for w in vals]
+
+def _nk_eval(ch, f):
+    if isinstance(ch, float):
+        return ch
+    if ch[0] != "curve":
+        return 0.0
+    k = ch[1]
+    if f <= k[0][0]:
+        return k[0][1]
+    for (f0, v0), (f1, v1) in zip(k, k[1:]):
+        if f <= f1:
+            return v0 + (v1 - v0) * (f - f0) / (f1 - f0) if f1 > f0 else v1
+    return k[-1][1]
+
+def _nk_rot(axis, deg):
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return {"X": [[1, 0, 0], [0, c, -s], [0, s, c]],
+            "Y": [[c, 0, s], [0, 1, 0], [-s, 0, c]],
+            "Z": [[c, -s, 0], [s, c, 0], [0, 0, 1]]}[axis]
+
+def _m3(A, B):
+    return [[sum(A[i][k] * B[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+def _m3v(A, v):
+    return [sum(A[i][k] * v[k] for k in range(3)) for i in range(3)]
+
+def nuke_cameras(text, unit_m=1.0):
+    """Camera nodes of a Nuke clipboard (nk text) → (items for export_max, warnings).
+    Samples are in Max axes (Z up), positions in meters (1 Nuke unit = unit_m meters)."""
+    items, warns = [], []
+    for m in _NK_CAMERA.finditer(text or ""):
+        start = m.end() - 1
+        body = next((w for w, _ in _tcl_words(text[start:])), "")[1:-1]
+        knobs, cur = {}, None
+        for w, nl in _tcl_words(body):
+            if nl:
+                cur = knobs.setdefault(w, [])
+                cur.clear()
+            elif cur is not None:
+                cur.append(w)
+        name = _nk_unbrace(" ".join(knobs.get("name", [m.group(1)]))).strip('"') or m.group(1)
+
+        def chans(k, n, default):
+            c = _nk_channels(knobs[k]) if knobs.get(k) else []
+            return (c + [default] * n)[:n]
+
+        if "matrix" in knobs and " ".join(knobs.get("useMatrix", [])) == "true":
+            warns.append(f"{name}: uses a matrix (useMatrix) — not read, skipped")
+            continue
+        tr, ro = chans("translate", 3, 0.0), chans("rotate", 3, 0.0)
+        focal, hap = chans("focal", 1, 50.0)[0], chans("haperture", 1, 24.576)[0]
+        rot_order = (knobs.get("rot_order") or ["ZXY"])[0].upper()
+        xform = (knobs.get("xform_order") or ["SRT"])[0].upper()
+        if sorted(rot_order) != ["X", "Y", "Z"]:
+            rot_order = "ZXY"
+        if sorted(xform) != ["R", "S", "T"]:
+            xform = "SRT"
+        allc = tr + ro + [focal, hap]
+        if any(isinstance(c, tuple) and c[0] == "expr" for c in allc):
+            warns.append(f"{name}: has expressions — read as 0 (bake it in Nuke first: CameraTracker › Export › Camera with Link output off)")
+        wt = chans("win_translate", 2, 0.0)
+        if any(isinstance(c, tuple) or abs(c) > 1e-6 for c in wt):
+            warns.append(f"{name}: win_translate (film offset) is not 0 — a Free Camera can't shift the lens")
+        if any(abs(c - 1.0) > 1e-6 for c in chans("scaling", 3, 1.0) + chans("uniform_scale", 1, 1.0)
+               if isinstance(c, float)):
+            warns.append(f"{name}: scale on the camera is ignored")
+        frames = sorted({k[0] for c in allc if isinstance(c, tuple) and c[0] == "curve" for k in c[1]})
+        if frames:
+            frames = list(range(int(math.floor(frames[0])), int(math.ceil(frames[-1])) + 1))
+        else:
+            frames = [0]
+        samples = []
+        for f in frames:
+            t = [_nk_eval(c, f) for c in tr]
+            r = [_nk_eval(c, f) for c in ro]
+            R, pos = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0.0, 0.0, 0.0]
+            for op in xform:                       # SRT: scale, then rotate, then translate
+                if op == "T":
+                    pos = [p + d for p, d in zip(pos, t)]
+                elif op == "R":
+                    Rr = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+                    for ax in rot_order:           # ZXY: Z first, then X, then Y  →  Ry · Rx · Rz
+                        Rr = _m3(_nk_rot(ax, r["XYZ".index(ax)]), Rr)
+                    R, pos = _m3(Rr, R), _m3v(Rr, pos)
+            fl, ha = _nk_eval(focal, f), _nk_eval(hap, f)
+            samples.append({"frame": f,
+                            "x": _max_from_nuke([R[i][0] for i in range(3)]),
+                            "y": _max_from_nuke([R[i][1] for i in range(3)]),
+                            "z": _max_from_nuke([R[i][2] for i in range(3)]),
+                            "pos": tuple(c * unit_m for c in _max_from_nuke(pos)),
+                            "hfov": math.degrees(2.0 * math.atan(ha / (2.0 * fl))) if fl > 0 else 45.0,
+                            "focal": fl})
+        items.append({"kind": "camera", "name": name, "film": _nk_eval(hap, frames[0]), "samples": samples})
+    return items, warns
+
+def nuke_summary(items):
+    """'Camera1 · 1-240 · 35 mm' for the Paste From menu."""
+    if not items:
+        return ""
+    fl = sorted({round(s["focal"], 1) for it in items for s in it["samples"]})
+    lens = f"{_num(fl[0], 1)} mm" if len(fl) == 1 else f"{_num(fl[0], 1)}-{_num(fl[-1], 1)} mm"
+    names = ", ".join(it["name"] for it in items)
+    return f"{names} · frames {_items_range(items)} · {lens} · film {_num(items[0]['film'], 2)} mm"
+
 # ── After Effects ─────────────────────────────────────────────────────────────
 def _ae_from_max(v):
     """Max (Z up) → After Effects (Y down, Z away from the viewer)."""
@@ -976,9 +1162,11 @@ def cam_to_houdini(samples, name, film, width, height, m_per_unit, par=1.0):
                           width, height, m_per_unit, par)
 
 # ── 3ds Max (read back by Paste Cam) ─────────────────────────────────────────
-def export_max(items, m_per_unit, header):
+def export_max(items, m_per_unit, header, root=None):
     """MAXScript that rebuilds the items in another Max (any units: written in meters):
-    cameras as Free Cameras (FOV keys), everything else as Point helpers with its transform."""
+    cameras as Free Cameras (FOV keys), everything else as Point helpers with its transform.
+    root: name of a Point helper at 0,0,0 the items are parented to (Paste From › Nuke) — move / rotate /
+    scale it to place the whole track without touching the camera keys."""
     def row(v):
         return "[" + ",".join(_num(c, 7) for c in v) + "]"
 
@@ -989,6 +1177,10 @@ def export_max(items, m_per_unit, header):
         return f"matrix3 {row(ax[0])} {row(ax[1])} {row(ax[2])} ({row(p)} * k)"
 
     lines = [f"-- {header}", "-- positions in meters, Z up", "(", '  local k = units.decodeValue "1m"', "  local c"]
+    if root:
+        lines += [f'  local r = Point name:(uniqueName "{_safe_name(root)}_") size:(50 * k / 100.0) '
+                  "box:false cross:false axistripod:true centermarker:true",
+                  "  r.wirecolor = color 240 120 40", "  r.transform = matrix3 1"]
     for it in items:
         smp, cam = it["samples"], it["kind"] == "camera"
         nm = _safe_name(it["name"])
@@ -997,6 +1189,8 @@ def export_max(items, m_per_unit, header):
         else:
             lines += [f'  c = Point name:(uniqueName "{nm}_") size:(10 * k / 100.0) box:true cross:true',
                       "  c.wirecolor = color 230 180 60"]
+        if root:
+            lines.append("  c.parent = r")
         vals = [list(s["x"]) + list(s["y"]) + list(s["pos"]) + list(s.get("scale", (1, 1, 1))) + [s.get("hfov", 0)] for s in smp]
         if _is_static(vals):
             s = smp[0]
@@ -1981,8 +2175,8 @@ class StudioToolbar(QtWidgets.QWidget):
         self.btn_img_plane.setToolTip("Image Plane\nA reference image in front of the selected camera, sized to its frustum\n"
                                       "(a modifier on the camera: image, distance, scale, offset, opacity)")
         self.btn_rem_back.setToolTip("Remove Background\nRemoves/hides the environment background from the scene")
-        self.btn_paste_cam.setToolTip("Paste From\nCreates what was copied in 3D Camera Pin, BackplateLab or Send To (another Max):\n"
-                                      "cameras and helpers, with their animation")
+        self.btn_paste_cam.setToolTip("Paste From\nCreates what was copied in 3D Camera Pin, BackplateLab, Send To (another Max)\n"
+                                      "or Nuke (Ctrl+C on a Camera node): cameras and helpers, with their animation")
         self.btn_copy_cam.setToolTip("Send To\nSends the selection — cameras, lights, objects (as cards / solids, from their pivot) —\n"
                                      "with its animation to Nuke, After Effects, Houdini or another 3ds Max. No files")
         self.btn_lookdev.setToolTip("Lookdev Rig\nSelect an asset — builds camera, chrome/grey balls, colour chart and HDRI dome (turntable)")
@@ -2533,12 +2727,15 @@ class StudioToolbar(QtWidgets.QWidget):
     #   -- Camera Pin · plate.exr 1920x1080 · ...      (3D Camera Pin)
     #   -- BackplateLab · plate.exr 1920x1080 · ...    (BackplateLab)
     #   -- Studio Toolbar · Send To · ...              (Send To › 3ds Max of this toolbar, Max → Max)
+    # Nuke: Camera nodes copied with Ctrl+C (nk text) are converted here (nuke_cameras → export_max).
     CAMERA_SOURCES = ("Camera Pin", "BackplateLab", "Studio Toolbar")
 
     @classmethod
     def _camera_source(cls, text):
         """The app that copied the camera, read from the first line, or "" if it isn't a camera script."""
         first = next((l.strip() for l in (text or "").splitlines() if l.strip()), "")
+        if (first.startswith("set cut_paste_input") or _NK_CAMERA.match(first)) and _NK_CAMERA.search(text):
+            return "Nuke"
         if not first.startswith("--"):
             return ""
         return next((src for src in cls.CAMERA_SOURCES if src in first), "")
@@ -2547,6 +2744,7 @@ class StudioToolbar(QtWidgets.QWidget):
         ("Camera Pin", "3D Camera Pin", G_PIN, "Copy button, target 3ds Max"),
         ("BackplateLab", "BackplateLab", G_PLATE, "Copy button, target 3ds Max"),
         ("Studio Toolbar", "Studio Toolbar", G_CUBE, "Send To › 3ds Max, in another Max"),
+        ("Nuke", "Nuke", G_NODES, "Ctrl+C on a Camera node (e.g. from CameraTracker)"),
     )
 
     def _open_paste_menu(self):
@@ -2556,7 +2754,10 @@ class StudioToolbar(QtWidgets.QWidget):
         if source:
             first = next((l.strip() for l in text.splitlines() if l.strip()), "").lstrip("-").strip()
             parts = [p.strip() for p in first.split("·")]
-            if source == "Studio Toolbar":                 # Studio Toolbar · Send To · names · range
+            if source == "Nuke":
+                items, warns = nuke_cameras(text)
+                parts = [nuke_summary(items) or "no readable camera"] + (["⚠ " + warns[0]] if warns else [])
+            elif source == "Studio Toolbar":                 # Studio Toolbar · Send To · names · range
                 parts = parts[2:]
             else:
                 parts = parts[1:]
@@ -2566,7 +2767,9 @@ class StudioToolbar(QtWidgets.QWidget):
             label = next(n for k, n, _, _ in self.PASTE_SOURCES if k == source)
             menu_banner(m, "PASTE FROM", chips=[(glyph, label)], note=note)
             m.addSeparator()
-            menu_item(m, "Paste into the scene", G_PASTE, hint="one Undo", bold=True, slot=self._paste_camera_pin)
+            menu_item(m, "Paste into the scene", G_PASTE,
+                      hint="asks the scale · one Undo" if source == "Nuke" else "one Undo",
+                      bold=True, slot=self._paste_camera_pin)
         else:
             menu_banner(m, "PASTE FROM", note="Nothing to paste in the clipboard yet.")
         m.addSeparator()
@@ -2576,14 +2779,34 @@ class StudioToolbar(QtWidgets.QWidget):
         m.exec(self.btn_paste_cam.mapToGlobal(QtCore.QPoint(0, self.btn_paste_cam.height())))
 
     def _paste_camera_pin(self):
-        """Creates the camera copied with the Copy button of 3D Camera Pin or BackplateLab (a MAXScript in the clipboard)."""
+        """Creates the camera copied with the Copy button of 3D Camera Pin or BackplateLab (a MAXScript in the clipboard),
+        Send To › 3ds Max of another Max, or Camera nodes copied in Nuke (converted to MAXScript here)."""
         text = QtWidgets.QApplication.clipboard().text() or ""
         source = self._camera_source(text)
         if not source:
             QtWidgets.QMessageBox.warning(self, "Paste From",
-                                          "There is nothing from 3D Camera Pin, BackplateLab or Send To in the clipboard.\n\n"
-                                          "Copy it with their Copy button (target 3ds Max), or Send To › 3ds Max in another Max.")
+                                          "There is nothing from 3D Camera Pin, BackplateLab, Send To or Nuke in the clipboard.\n\n"
+                                          "Copy it with their Copy button (target 3ds Max), Send To › 3ds Max in another Max,\n"
+                                          "or select a Camera node in Nuke and press Ctrl+C.")
             return
+        warns = []
+        if source == "Nuke":
+            items, warns = nuke_cameras(text)
+            if not items:
+                QtWidgets.QMessageBox.warning(self, "Paste From · Nuke",
+                                              "No camera could be read from the Nuke nodes.\n\n" + "\n".join(warns))
+                return
+            unit, ok = QtWidgets.QInputDialog.getDouble(
+                self, "Paste From · Nuke",
+                f"{nuke_summary(items)}\n\n1 Nuke unit = how many meters?\n"
+                "(1 if the solve was scaled to meters in Nuke)",
+                getattr(self, "_nuke_unit_m", 1.0), 0.000001, 1000000.0, 6)
+            if not ok:
+                return
+            self._nuke_unit_m = unit
+            items, warns = nuke_cameras(text, unit)
+            text = export_max(items, 1.0, f"Studio Toolbar · Nuke · {', '.join(it['name'] for it in items)} · "
+                                          f"{_items_range(items)}", root=f"{items[0]['name']}_trackRoot")
         try:
             with pymxs.undo(True, f"Paste {source} camera"):
                 result = rt.execute(text)
@@ -2604,6 +2827,9 @@ class StudioToolbar(QtWidgets.QWidget):
             self._set_status(f"Camera pasted: {short}", "#70aa70", f"Camera pasted: {name}")
         else:
             self._set_status("Camera pasted", "#70aa70")
+        if warns:
+            QtWidgets.QMessageBox.information(self, f"Paste From · {source}",
+                                              "Camera pasted, with notes:\n\n" + "\n".join("• " + w for w in warns))
 
     # ── Copy (selection → Nuke / After Effects / Houdini / 3ds Max) ──────────
     COPY_CAM_TARGETS = (

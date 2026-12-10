@@ -1,5 +1,14 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.18.0
+- **Paste From › Nuke**: select a Camera node in Nuke (Camera / Camera2 / Camera3, e.g. the one CameraTracker creates), Ctrl+C, then Paste From in Max — no Alembic, no script on the Nuke side
+  - Reads translate / rotate (any rot_order and xform_order), focal and haperture, animated or static; curves with flags and slopes; several cameras at once
+  - Asks how many meters a Nuke unit is (remembered for the session; 1 if the solve was scaled to meters in Nuke)
+  - Builds a Free Camera (horizontal FOV keyed per frame, same frame numbers as Nuke), Nuke Y up → Max Z up, in one Undo
+  - The camera comes parented to a **`<camera>_trackRoot` Point helper at 0,0,0**: move / rotate / uniformly scale it to place the track in the scene; a new solve pasted later gets its own root, so you line it up the same way
+  - The menu shows the camera names, frame range, lens and film; notes for expressions (bake them first: CameraTracker Export with Link output off), win_translate (film offset) and scale on the camera
+- `dev/test_nuke_paste.py`: Send To › Nuke → Paste From round trip, CameraTracker-style text, rot orders, warnings (19)
+
 ## v2.17.3
 - **Studio Library MAX v2.2.1**: Folders and Poses panels on the darker field background; pose names below the thumbnail (up to two lines, then "…") instead of covering it; the selected folder no longer paints a block in the indent
 
@@ -92,7 +101,7 @@
   | Object (geometry, shape) | Card2, the size of its local bounding box × its scale | 3D solid, the size of its bounding box (1 cm = 1 px), animated Scale | null, scale = card size | Point helper |
   | Helper / empty object | Axis2 | 3D null | null | Point helper |
   - Lights carry colour, multiplier (AE: Intensity %) and, for spots, cone (falloff) and softness (hotspot → Nuke penumbra / AE Cone Feather / Houdini cone delta). Spot = classes with "Spot"; Directional = "Direct" / "Sun"; the rest are point lights. Photometric / V-Ray intensities are not converted (multiplier only)
-  - Targets of target cameras / lights are skipped (the camera or light already carries the aim). Alembic cameras are skipped with a note in the status (bake them first); the rest is still copied
+  - Targets of target cameras / lights are skipped (the camera or light already carries the aim). Alembic cameras are skipped with a note in the status (bake them first: CameraTracker Export with Link output off); the rest is still copied
   - Several items at once: Nuke nodes side by side, AE layers in one Undo (in the order selected, all selected after), Houdini nodes in /obj
   - Nothing selected → the camera of the active viewport, as before
 - The menu header says what will be copied ("1 camera, 2 lights, 1 card")

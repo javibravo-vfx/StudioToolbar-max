@@ -1,0 +1,6 @@
+.github export-ignore
+dev export-ignore
+docs export-ignore
+assets export-ignore
+.gitignore export-ignore
+.gitattributes export-ignore

@@ -1,173 +1,47 @@
-# Studio Toolbar for 3ds Max
+<div align="center">
+  <img src="assets/icon256.png" width="96" alt="Studio Toolbar logo">
+  <h1>Studio Toolbar for 3ds Max</h1>
+  <p><strong>A pipeline toolbar for 3ds Max: projects, shots, versions, cameras and renders in one dock.</strong></p>
+</div>
 
-[![3ds Max](https://img.shields.io/badge/3ds%20Max-2024%2B-0696D7)](https://www.autodesk.com/products/3ds-max/) ![Version](https://img.shields.io/badge/version-2.6.3-informational) ![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white) ![Qt](https://img.shields.io/badge/PySide-6-41CD52?logo=qt&logoColor=white) ![Platform](https://img.shields.io/badge/platform-Windows-555) [![Houdini](https://img.shields.io/badge/also%20for-Houdini-FF4713)](https://github.com/javibravo-vfx/StudioToolbar-houdini) [![Maya](https://img.shields.io/badge/also%20for-Maya-37A5CC)](https://github.com/javibravo-vfx/StudioToolbar-maya) [![Blender](https://img.shields.io/badge/also%20for-Blender-E87D0D?logo=blender&logoColor=white)](https://github.com/javibravo-vfx/StudioToolbar-blender)
+## Download
 
-A dockable pipeline toolbar for **3ds Max** built with Python / PySide6.  
-Designed for VFX studios — manages resolution, film size, FPS, pipeline navigation, and shot actions from a single persistent dock.
+| 3ds Max | Download |
+| :--- | :--- |
+| 3ds Max 2024 or newer (Windows) | **[Download Studio Toolbar for 3ds Max — ZIP](https://github.com/javibravo-vfx/StudioToolbar-max/releases/latest)** |
 
-![Studio Toolbar](docs/screenshot.png)
+1. Unzip it and copy its `StudioToolbar-max` folder's contents to the studio drive, e.g. `T:\.studio-toolbar\max\` (so `StudioToolbar-max.py` and the `pipeline` folder are right inside it).
+2. Copy `startup\StudioToolbar-max_Start.ms` to Max's startup folder: `%LOCALAPPDATA%\Autodesk\3dsMax\<version> - 64bit\ENU\scripts\startup\`.
+   (If the toolbar isn't in `T:\.studio-toolbar\max\`, edit `TOOLBAR_PATH` inside that file.)
+3. Restart Max. The toolbar docks at the top.
 
----
+Nothing else to install. Set your root, project prefix and folder layout in **⚙ Pipeline Setup**.
+
+**Part of Studio Toolbar** — also for [Maya](https://github.com/javibravo-vfx/StudioToolbar-maya), [Houdini](https://github.com/javibravo-vfx/StudioToolbar-houdini), [Blender](https://github.com/javibravo-vfx/StudioToolbar-blender) and [Nuke](https://github.com/javibravo-vfx/StudioToolbar-nuke), with the same pipeline settings.
 
 ## Features
 
-| Section | What it does |
-|---|---|
-| **Tools** | Quick-launch buttons: **Image Plane** (menu: create on the selected camera, controls, delete), Remove Background, **Paste From** (creates what was copied in 3D Camera Pin, BackplateLab, Send To, or a Camera node copied in Nuke with Ctrl+C — matchmoves without Alembic), **Send To** (the selection — cameras, lights, objects as cards / solids from their pivot — with its animation, for Nuke, After Effects, Houdini or another Max; no files), **Lookdev Rig** (camera, chrome/grey balls, colour chart, shadow catcher and HDRI dome turntable around the selection; uses a selected camera's framing; clay toggle; live HDRI swap / rotation / exposure; library thumbnails — drag one onto any Bitmap / VRayBitmap slot, or double-click / right-click › Apply on selected light for any dome in the scene), Studio Library — plus a **TOOLS ▾** menu with Overscan, Show Textures, Bake Camera (any camera, Alembic too, baked to a Standard, Physical or V-Ray camera) and every script in `tools/` (subfolders become submenus). Right-click the toolbar background for Overscan / Show Textures / Bake Camera / Pipeline Setup |
-| **Resolution** | W×H spinners, live aspect ratio, aspect lock, ×2 / ½. Preset list (arrow inside the label field) with your saved presets and standard formats (HD, UHD, DCI 2K/4K, Scope, square, vertical…) |
-| **Film gate** | Reads/writes aperture for Standard, V-Ray and Physical cameras. Preset list includes common cinema sensor widths (ARRI Alexa 35 / Mini / Mini LF, RED V-Raptor / Komodo, Sony Venice 2, Blackmagic, Super 35…) |
-| **FPS / Units** | Live sync; click FPS to switch frame rate |
-| **Pipeline** | Project → Sequence → Shot → Task dropdowns from the filesystem, **+** to create task folders, folder button to open shot / task / subfolders in Explorer |
-| **Viewport Snapshot** | Saves a `.jpg` of the active viewport — configurable filename parts and destination. Right-click opens the snapshots folder |
-| **Actions** | **OPEN ▾** (browse, or pick a recent version of the task) · **SAVE ▾** (dialog, or save next version in one click) · **GET** (reads shot/task from the open file — glows amber when the dropdowns don't match the open file) · **PATHS** (project paths, stored in the .max and restored on open) · **SET RENDER** (publish output incl. render elements / V-Ray / Arnold; asks before overwriting) · **RESET** |
-| **Status** | Coloured result of the last action; click for a history with full paths (click an entry to copy) |
-| **Setup** | Pipeline Setup shared by every Studio Toolbar — Project (folder filters) · Departments · Tasks · Output · About — with presets |
+- **Pipeline navigation** — Project › Sequence › Shot › Task dropdowns, read from disk; **+** creates task folders.
+- **Versioned scenes** — open recent versions, save the next one in one click; GET reads the shot from the open file.
+- **Camera tools** — resolution and film gate presets, Overscan, Bake Camera, Image Plane.
+- **Paste From / Send To** — cameras from 3D Camera Pin, BackplateLab or a Nuke Camera node, and cameras, lights and cards to Nuke, After Effects, Houdini or another Max — no files.
+- **Lookdev Rig** — chrome / grey balls, colour chart and HDRI dome turntable around the selection.
+- **Set Render** — publish output with render elements (V-Ray, Arnold), versioned with the scene.
+- **Snapshots** — the viewport, saved and versioned in the task's review folder.
+- **One Pipeline Setup** — folder filters, departments, tasks and outputs for any studio layout, shared by every Studio Toolbar.
+
+## Screenshots
+
+**Toolbar**
+
+![Studio Toolbar for 3ds Max — Toolbar](docs/screenshot.png)
+
+**Pipeline Setup**
+
+![Studio Toolbar for 3ds Max — Pipeline Setup](docs/pipeline-setup.png)
 
 ---
 
-## Requirements
+[User guide](docs/USER-GUIDE.md) · [Release notes](https://github.com/javibravo-vfx/StudioToolbar-max/releases)
 
-- **3ds Max 2024+** (PySide6)
-- **pymxs** + **qtmax** (bundled with Max)
-- Python 3.x (bundled with Max)
-
----
-
-## Installation
-
-1. **Copy the repo to your studio drive**, e.g.:
-   ```
-   T:\.studio-toolbar\max\
-   ```
-   (`dev/` and `docs/` are not needed there.)
-
-2. **Make it start with 3ds Max** — copy `startup/StudioToolbar-max_Start.ms` into a Max startup folder:
-
-   | Scope | Folder |
-   |---|---|
-   | Per user (no admin) | `%LOCALAPPDATA%\Autodesk\3dsMax\<version> - 64bit\ENU\scripts\startup\` |
-   | All users (admin) | `C:\Program Files\Autodesk\3ds Max <version>\scripts\Startup\` |
-
-   Restart Max — the toolbar docks at the top. If the toolbar lives somewhere other than
-   `T:\.studio-toolbar\max\`, edit `TOOLBAR_PATH` inside the startup file.
-
-3. **Configure your pipeline** with the ⚙ Setup button (root drive, project prefix, folder filters,
-   departments, tasks, snapshots) — the same Pipeline Setup as the Nuke, Maya, Houdini and Blender toolbars. Settings are saved per user in `%USERPROFILE%\.studio-toolbar\`.
-   The **USER CONFIG** block at the top of `StudioToolbar-max.py` only holds the defaults used
-   the first time, and the paths to the helper scripts if you move them:
-   ```python
-   PATH_OVERSCAN  = r"T:\.studio-toolbar\max\maintools\STM_Overscan.ms"
-   PATH_TOOLS_DIR = r"T:\.studio-toolbar\max\tools"
-   ```
-
-To launch it manually instead (e.g. to test a new version):
-```maxscript
-python.ExecuteFile @"T:\.studio-toolbar\max\StudioToolbar-max.py"
-```
-
----
-
-## Folder Structure
-
-```
-StudioToolbar-max.py     ← main script (run this)
-maintools/               ← MAXScript helpers called by toolbar buttons
-  STM_Overscan.ms
-  STM_ImagePlane.ms
-  STM_RemoveBack.ms
-  STM_ShowTextures.ms
-  STM_BakeAlembic.ms
-  STM_StudioLibraryMAX.py
-  STM_LookdevRig.py      ← Lookdev Rig launcher
-  studio_lookdev_max/    ← Lookdev Rig: builder, dialog, render-engine adapters (vray, arnold, stubs)
-pipeline/                ← shared core + Pipeline Setup (same files as the other toolbars) — needed
-  stm_pipeline.py
-  stm_qt.py
-tools/                   ← optional extra tools
-  STM_CarRig.ms
-  STM_SuperAttach.ms
-startup/                 ← copy into a Max scripts\startup folder (see Installation)
-  StudioToolbar-max_Start.ms
-docs/                    ← screenshots and documentation (not needed on the studio drive)
-dev/                     ← offline test harness (not needed on the studio drive)
-```
-
-### Lookdev Rig shared data
-
-The Lookdev Rig reads data shared by every DCC toolbar, outside this repo:
-
-```
-T:\.studio-toolbar\shared\
-  lookdev\hdri\        ← drop HDRIs here (.exr/.hdr) + optional name.json sidecar + name.jpg thumbnail
-  lookdev\hdri\_cache\ ← generated by Refresh library: name.thumb.jpg, name.bg.exr (blurred background)
-  lookdev\_library_cache\ ← same for other HDRI folders opened in the Lookdev Rig (safe to delete)
-  lookdev\presets\     ← turntable_default.json (counter-clockwise), turntable_cw.json — framing, refs, turntable length / start / direction
-  lookdev\reference\   ← colorchecker24.json
-  python\studio_lookdev\core.py   ← DCC-agnostic framing / layout / colour math
-  python\studio_lookdev\library.py ← library maintenance (thumbnails, blurred backgrounds, .tx)
-```
-
-If the shared folder is missing, the Lookdev button says so. Use `STUDIO_TOOLBAR_ROOT` to point elsewhere.
-
-The shared folder is versioned in [StudioToolbar-shared](https://github.com/javibravo-vfx/StudioToolbar-shared) (code, presets and charts; HDRIs and caches stay only on the studio drive).
-
-**Light textures:** the **HDRI | Lights** switch at the top of the Lookdev Rig opens a second library of light textures (softboxes, strips… `.exr` / `.hdr`), by default `T:\.studio-toolbar\shared\lookdev\lights\` (made the first time), or any folder. Select area lights — V-Ray Plane / Disc / Sphere / Mesh, Arnold Quad / Disk / Cylinder / Mesh, or another engine's light with a texture slot — and double-click a texture (or right-click › Apply on selected lights). Browsing light textures never touches the rig.
-
-**Project HDRIs:** when the open .max has an `hdri` folder next to it (e.g. `…\8_lighting\1_projects\hdri`, made with the task folders), the Lookdev Rig lists it first as **Project · hdri** and opens on it. From any other library, right-click a thumbnail › **Copy to project hdri** (or **Copy to project and use on the rig**) to keep the HDRI with the shot.
-
----
-
-## Pipeline Config
-
-On first run the toolbar creates `~/.studio-toolbar/` with three files:
-
-| File | Purpose |
-|---|---|
-| `pipeline_state.ini` | Saves last used resolution/film presets and pipeline state |
-| `pipeline_config.ini` | Active pipeline config (written by the Setup ⚙ dialog) |
-| `pipeline_presets.json` | Named pipeline presets you save from the Setup dialog |
-
-The **Setup dialog** (⚙ button at the right of the toolbar) lets you configure everything without editing the script — and save/load named presets for different projects or studios.
-
----
-
-## Expected Folder Structure on Disk
-
-```
-T:/
-  VFX-MOR/
-    101/
-      010/
-        3D/
-          8_lighting/
-            1_projects/
-            2_review/
-            3_publish/
-```
-
----
-
-## Viewport Snapshot
-
-The camera icon button captures the active viewport and saves a `.jpg` to the configured task subfolder.
-
-Filename format is configurable via the Setup dialog — you can toggle which parts are included:
-- ☑ Max filename
-- ☐ Shot name  
-- ☐ Task
-- ☑ Camera / view name
-
-Example: `MOR_010_0010_lighting_v003_A_cam_001_v001.jpg`
-
----
-
-## Version
-
-Current: **v2.6.3**  
-See [CHANGELOG.md](CHANGELOG.md) for history.
-
----
-
-## Author
-
-**Javi Bravo** — VFX / 3D Artist  
+Created by **Javi Bravo**.

@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.18.0"
+VERSION = "2.19.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -87,19 +87,29 @@ CFG_TASK_SUBFOLDERS = [
 # Value = list of subfolder names to create inside  task/1_projects/
 # Tasks not listed here get  ["textures"]  by default
 CFG_TASK_PROJECTS_SUBS = {
-    "1_matchmove":       ["footage", "textures"],
-    "2_model":      ["textures"],
-    "3_retopo":     ["textures"],
-    "4_rigging":     ["textures"],
+    "1_matchmove": ["textures", "import", "footage"],
+    "2_model":     ["textures"],
+    "3_retopo":    ["textures"],
+    "4_rigging":   ["textures"],
     "5_shaders":   ["textures"],
-    "6_animation":   ["textures"],
-    "7_fx":          ["textures", "cache"],
-    "8_lighting":    ["textures", "cache", "import"],
+    "6_animation": ["cache"],
+    "7_fx":        ["cache"],
+    "8_lighting":  ["textures", "hdri", "import", "refes", "cache"],
 }
 
 # Subfolder where viewport snapshots are saved (must match one of CFG_TASK_SUBFOLDERS)
 # Default: second subfolder (review folder)
 CFG_THUMB_SUBFOLDER = "2_review"
+
+# Folder inside it for the snapshots ("" = straight into the review folder)
+CFG_THUMB_SUBDIR = "snapshots"
+
+# Folder filters, like VFX Explorer (comma-separated, wildcards * ? [0-9], {project} = project code)
+CFG_SEQ_SHOW  = "[0-9]*"            # sequence / episode folders shown
+CFG_SHOT_SHOW = "{project}_*"       # shot folders shown
+
+# Plates folder inside each shot (one subfolder per take)
+CFG_PLATES_FOLDER = "_input"
 
 # Separator between render filename and frame number
 #   "_"  →  shot_task_v001_0001.exr  (default)
@@ -129,13 +139,34 @@ PIPELINE_DEFAULTS = {
     "extra_subs":         ",".join(CFG_TASK_SUBFOLDERS[3:]) if len(CFG_TASK_SUBFOLDERS) > 3 else "",
     "task_projects_subs": json.dumps(CFG_TASK_PROJECTS_SUBS),
     "thumb_subfolder":    CFG_THUMB_SUBFOLDER,
-    "thumb_subdir":       "",
+    "thumb_subdir":       CFG_THUMB_SUBDIR,
+    "seq_show":           CFG_SEQ_SHOW,
+    "shot_show":          CFG_SHOT_SHOW,
+    "shot_hide":          "",
+    "plates_folder":      CFG_PLATES_FOLDER,
     "snap_inc_maxfile":   True,
     "snap_inc_shot":      False,
     "snap_inc_task":      False,
     "snap_inc_camera":    True,
     "render_sep":         CFG_RENDER_SEP,
 }
+
+# ── Shared pipeline core + Pipeline Setup (pipeline/ next to this file) ───────
+# The same stm_pipeline / stm_qt as the Nuke, Maya and Houdini toolbars: one Pipeline Setup
+# (Project · Departments · Tasks · Output) for every app, writing the same pipeline_config.ini.
+import sys
+STM_DIR = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else r"T:\.studio-toolbar\max"
+try:
+    _pp = os.path.join(STM_DIR, "pipeline")
+    if _pp not in sys.path: sys.path.insert(0, _pp)
+    for _m in ("stm_qt", "stm_pipeline"): sys.modules.pop(_m, None)    # re-running the script reloads them
+    import stm_pipeline as P
+    import stm_qt as Q
+    P.PIPELINE_DEFAULTS.update(PIPELINE_DEFAULTS)       # this file's USER CONFIG wins
+    for _k, _v in P.PIPELINE_DEFAULTS.items(): PIPELINE_DEFAULTS.setdefault(_k, _v)
+except Exception as _e:
+    P = Q = None
+    print(f"[STM] pipeline/ folder not found next to the toolbar ({_e}) — Pipeline Setup is off")
 
 _CFG_CACHE = {"mtime": None, "data": None}
 
@@ -3633,11 +3664,12 @@ class StudioToolbar(QtWidgets.QWidget):
         if not project:
             self.sequence_cb.blockSignals(False); self._populate_shots(); return
         proj_path = os.path.join(get_pipeline_base(), f"{cfg['project_prefix']}{project}")
-        exclude   = get_seq_exclude()
-        for d in safe_listdir(proj_path):
-            if d.upper() in exclude: continue
-            if d and d[0].isdigit() and os.path.isdir(os.path.join(proj_path, d)):
-                self.sequence_cb.addItem(d)
+        if P is not None:                               # Setup ▸ Project ▸ folder filters
+            self.sequence_cb.addItems(P.list_sequences(project, base=get_pipeline_base()))
+        else:
+            exclude = get_seq_exclude()
+            for d in safe_listdir(proj_path):
+                if d.upper() not in exclude and d[:1].isdigit(): self.sequence_cb.addItem(d)
         if "sequence" in self.state: self.sequence_cb.setCurrentText(self.state["sequence"])
         self.sequence_cb.blockSignals(False)
         self._populate_shots()
@@ -3651,9 +3683,10 @@ class StudioToolbar(QtWidgets.QWidget):
         if not all([project, seq]):
             self.shot_cb.blockSignals(False); self._refresh_tasks(); return
         seq_path = os.path.join(get_pipeline_base(), f"{cfg['project_prefix']}{project}", seq)
-        for d in safe_listdir(seq_path):
-            if os.path.isdir(os.path.join(seq_path, d)) and d.startswith(f"{project}_"):
-                self.shot_cb.addItem(d, d)
+        shots = P.list_shots(project, seq, base=get_pipeline_base()) if P is not None else \
+                [d for d in safe_listdir(seq_path) if d.startswith(f"{project}_")]
+        for d in shots:
+            self.shot_cb.addItem(d, d)
         if "shot" in self.state:
             for i in range(self.shot_cb.count()):
                 if self.state["shot"] == self.shot_cb.itemData(i):
@@ -4105,7 +4138,13 @@ class StudioToolbar(QtWidgets.QWidget):
         except: pass
 
     def _open_setup(self):
-        dlg = PipelineSetupDialog(parent=self)
+        if Q is None:
+            QtWidgets.QMessageBox.warning(self, "Pipeline Setup",
+                f"The pipeline folder is missing next to the toolbar:\n{os.path.join(STM_DIR, 'pipeline')}\n\n"
+                "Copy the whole StudioToolbar-max folder (not only the .py).")
+            return
+        dlg = Q.PipelineSetupDialog(self, host="Max", version=VERSION, scene_label="Max filename",
+                                    host_page=MaxAboutPage(), snap_example=("maxfile", "Camera001"))
         if dlg.exec() == QtWidgets.QDialog.Accepted:
             self._populate_projects()
             self._set_status("Config saved", "#70aa70")
@@ -4219,16 +4258,7 @@ class StudioToolbar(QtWidgets.QWidget):
 
 
 # ── Pipeline Setup Dialog ─────────────────────────────────────────────────────
-class PipelineSetupDialog(QtWidgets.QDialog):
-    """
-    Pipeline setup dialog.
-    - Saves active config to  ~/.studio-toolbar/pipeline_config.ini
-    - Saves presets to        ~/.studio-toolbar/pipeline_presets.json
-    """
-
-    PRESETS_PATH = os.path.join(PIPE_DIR, "pipeline_presets.json")
-
-    DIALOG_STYLE = f"""
+SETUP_QSS = f"""
         QDialog {{ background-color: #2b2b2b; color: {MX_TEXT}; font-family: "Segoe UI", "Tahoma", sans-serif; font-size: 9pt; }}
         QWidget#page, QWidget#footer {{ background: transparent; }}
         QLabel {{ color: #9a9a9a; font-size: 8.5pt; background: transparent; }}
@@ -4295,456 +4325,17 @@ class PipelineSetupDialog(QtWidgets.QDialog):
         QLabel#link        {{ color: #9a9a9a; font-size: 9pt; }}
     """
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(f"Pipeline Setup  —  Studio Toolbar for MAX  v{VERSION}")
-        self.setMinimumWidth(560)
-        self.setStyleSheet(self.DIALOG_STYLE)
-        self.cfg = load_pipeline_cfg()
-        self._build()
-        # Install an event filter on every QLineEdit in the dialog
-        # so Enter doesn't close or reset the dialog
-        for child in self.findChildren(QtWidgets.QLineEdit):
-            child.installEventFilter(self)
 
-    def eventFilter(self, obj, event):
-        """Swallow Enter/Return in QLineEdit — don't propagate to the dialog."""
-        if isinstance(obj, QtWidgets.QLineEdit):
-            if event.type() == QtCore.QEvent.KeyPress:
-                if event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
-                    obj.clearFocus()
-                    return True
-        return super().eventFilter(obj, event)
+class MaxAboutPage:
+    """Pipeline Setup ▸ About — the Max page of the shared dialog (stm_qt.PipelineSetupDialog)."""
+    title = "About"
 
-    # ── helpers ───────────────────────────────────────────────────────────────
-    def _load_presets(self):
-        if os.path.exists(self.PRESETS_PATH):
-            try:
-                with open(self.PRESETS_PATH, "r") as f:
-                    return json.load(f)
-            except: pass
-        return {}
+    def extra_pages(self): return []
+    def data(self): return {}
+    def apply(self): pass
 
-    def _save_presets(self, presets):
-        try:
-            os.makedirs(PIPE_DIR, exist_ok=True)
-            with open(self.PRESETS_PATH, "w") as f:
-                json.dump(presets, f, indent=2)
-        except: pass
-
-    # Sentinel to tell "never configured" from "configured as empty"
-    _PSUB_UNCONFIGURED = object()
-
-    def _on_psub_task_changed(self, task_name):
-        """Store the current list in the mapping, load the selected task's list."""
-        # Save the previous task's state before switching
-        if hasattr(self, '_psub_last_task') and self._psub_last_task:
-            items = [self.psub_list.item(i).text().strip()
-                     for i in range(self.psub_list.count()) if self.psub_list.item(i).text().strip()]
-            # Always save, even an empty list — so we remember everything was deleted
-            self._psub_mapping[self._psub_last_task] = items
-
-        self._psub_last_task = task_name
-        self.psub_list.clear()
-
-        if task_name in self._psub_mapping:
-            # Task already configured — load what it has (may be an empty list)
-            for s in self._psub_mapping[task_name]:
-                self.psub_list.addItem(s)
-        else:
-            # Task never touched — load the default and store it in the mapping now
-            default = ["textures"]
-            self._psub_mapping[task_name] = default
-            for s in default:
-                self.psub_list.addItem(s)
-
-    def _sync_psub_task_combo(self):
-        """Update the tasks combo in the psub section when the task list changes."""
-        current = self.psub_task_cb.currentText()
-        tasks = [self.task_list.item(i).text().strip()
-                 for i in range(self.task_list.count()) if self.task_list.item(i).text().strip()]
-        self.psub_task_cb.blockSignals(True)
-        self.psub_task_cb.clear()
-        for t in tasks: self.psub_task_cb.addItem(t)
-        if current in tasks: self.psub_task_cb.setCurrentText(current)
-        self.psub_task_cb.blockSignals(False)
-
-    def _current_form_data(self):
-        """Collect the current form values as a dict."""
-        # Flush current psub task before collecting
-        if hasattr(self, '_psub_last_task') and self._psub_last_task:
-            items = [self.psub_list.item(i).text().strip()
-                     for i in range(self.psub_list.count()) if self.psub_list.item(i).text().strip()]
-            # Always save, including an empty list
-            self._psub_mapping[self._psub_last_task] = items
-
-        tasks = [self.task_list.item(i).text().strip()
-                 for i in range(self.task_list.count()) if self.task_list.item(i).text().strip()]
-        subs  = [self.sub_list.item(i).text().strip()
-                 for i in range(self.sub_list.count()) if self.sub_list.item(i).text().strip()]
-        return {
-            "root_drive":          self.ed_drive.text().strip().rstrip("\\"),
-            "project_prefix":      self.ed_prefix.text().strip(),
-            "seq_exclude":         self.ed_exclude.text().strip(),
-            "tasks":               ",".join(tasks),
-            "sub_projects":        subs[0] if len(subs) > 0 else "1_projects",
-            "sub_review":          subs[1] if len(subs) > 1 else "2_review",
-            "sub_publish":         subs[2] if len(subs) > 2 else "3_publish",
-            "extra_subs":          ",".join(subs[3:]) if len(subs) > 3 else "",
-            "task_projects_subs":  json.dumps(self._psub_mapping) if self._psub_mapping else "",
-            "thumb_subfolder":     self.thumb_sub_cb.currentText(),
-            "thumb_subdir":        self.ed_thumb_subdir.text().strip(),
-            "snap_inc_maxfile":    self.chk_snap_maxfile.isChecked(),
-            "snap_inc_shot":       self.chk_snap_shot.isChecked(),
-            "snap_inc_task":       self.chk_snap_task.isChecked(),
-            "snap_inc_camera":     self.chk_snap_camera.isChecked(),
-            "render_sep":          "_" if self.render_sep_cb.currentIndex() == 0 else ".",
-        }
-
-    def _apply_cfg_to_form(self, cfg):
-        """Load a config dict into all the form widgets."""
-        self.ed_drive.setText(cfg.get("root_drive", "T:"))
-        self.ed_prefix.setText(cfg.get("project_prefix", "VFX-"))
-        self.ed_exclude.setText(cfg.get("seq_exclude", "3D,SOURCE,FOOTAGE"))
-
-        self.task_list.clear()
-        tasks = [t.strip() for t in cfg.get("tasks", "").split(",") if t.strip()]
-        for t in tasks: self.task_list.addItem(t)
-        self._sync_psub_task_combo()
-
-        self.sub_list.clear()
-        subs = []
-        for key in ["sub_projects", "sub_review", "sub_publish"]:
-            v = cfg.get(key, "").strip()
-            if v: subs.append(v)
-        for v in [v.strip() for v in cfg.get("extra_subs", "").split(",") if v.strip()]:
-            subs.append(v)
-        for s in subs: self.sub_list.addItem(s)
-
-        # Reload psub mapping
-        self._psub_mapping = {}
-        raw = cfg.get("task_projects_subs", "")
-        if raw:
-            try: self._psub_mapping = json.loads(raw)
-            except: pass
-        self._psub_last_task = None
-        if self.psub_task_cb.count() > 0:
-            self._on_psub_task_changed(self.psub_task_cb.currentText())
-
-        # Restore thumb subfolder selection
-        self._refresh_thumb_sub_combo()
-        thumb = cfg.get("thumb_subfolder", "")
-        if thumb:
-            idx = self.thumb_sub_cb.findText(thumb)
-            if idx >= 0: self.thumb_sub_cb.setCurrentIndex(idx)
-        self.ed_thumb_subdir.setText(cfg.get("thumb_subdir", ""))
-        self.chk_snap_maxfile.setChecked( cfg.get("snap_inc_maxfile", True)  if isinstance(cfg.get("snap_inc_maxfile", True),  bool) else str(cfg.get("snap_inc_maxfile", "true")).lower()  != "false")
-        self.chk_snap_shot.setChecked(    cfg.get("snap_inc_shot",    False) if isinstance(cfg.get("snap_inc_shot",    False), bool) else str(cfg.get("snap_inc_shot",    "false")).lower() == "true")
-        self.chk_snap_task.setChecked(    cfg.get("snap_inc_task",    False) if isinstance(cfg.get("snap_inc_task",    False), bool) else str(cfg.get("snap_inc_task",    "false")).lower() == "true")
-        self.chk_snap_camera.setChecked(  cfg.get("snap_inc_camera",  True)  if isinstance(cfg.get("snap_inc_camera",  True),  bool) else str(cfg.get("snap_inc_camera",  "true")).lower()  != "false")
-        self._update_snap_preview()
-
-    # ── build ─────────────────────────────────────────────────────────────────
-    # Layout: section sidebar + stacked pages + footer with presets and buttons.
-    # Widget names (ed_drive, task_list, sub_list, psub_*, thumb_*, chk_snap_*,
-    # render_sep_cb, preset_cb, ed_preset_name) are kept: the save logic is unchanged.
-
-    def _page(self, title, subtitle):
-        w = QtWidgets.QWidget(); w.setObjectName("page")
-        v = QtWidgets.QVBoxLayout(w); v.setContentsMargins(26, 22, 26, 18); v.setSpacing(12)
-        t = QtWidgets.QLabel(title); t.setObjectName("page_title")
-        st = QtWidgets.QLabel(subtitle); st.setObjectName("page_sub"); st.setWordWrap(True)
-        v.addWidget(t); v.addWidget(st); v.addSpacing(6)
-        return w, v
-
-    @staticmethod
-    def _card(title=None):
-        f = QtWidgets.QFrame(); f.setObjectName("card")
-        v = QtWidgets.QVBoxLayout(f); v.setContentsMargins(14, 12, 14, 12); v.setSpacing(8)
-        if title:
-            t = QtWidgets.QLabel(title); t.setObjectName("card_title"); v.addWidget(t)
-        return f, v
-
-    @staticmethod
-    def _field(text):
-        l = QtWidgets.QLabel(text); l.setObjectName("field_lbl"); return l
-
-    @staticmethod
-    def _hint(text):
-        l = QtWidgets.QLabel(text); l.setObjectName("hint"); l.setWordWrap(True); return l
-
-    def _list_editor(self, listw, line_edit, placeholder, label):
-        """List + [new name][+][delete] row with icons."""
-        box = QtWidgets.QVBoxLayout(); box.setSpacing(6)
-        listw.setDragDropMode(QtWidgets.QAbstractItemView.InternalMove)
-        listw.itemDoubleClicked.connect(self._rename_item)
-        box.addWidget(listw, 1)
-        row = QtWidgets.QHBoxLayout(); row.setSpacing(4)
-        line_edit.setPlaceholderText(placeholder)
-        line_edit.setMinimumWidth(130)
-        add = _mini_btn("plus", f"Add {label}"); add.setFixedSize(30, 28)
-        dele = _mini_btn("trash", f"Delete selected {label}", obj="mini_del"); dele.setFixedSize(30, 28)
-        add.clicked.connect(lambda: self._add_item(listw, line_edit))
-        line_edit.returnPressed.connect(lambda: self._add_item(listw, line_edit))
-        dele.clicked.connect(lambda: self._del_item(listw, label))
-        row.addWidget(line_edit, 1); row.addWidget(add); row.addWidget(dele)
-        box.addLayout(row)
-        return box
-
-    def _build(self):
-        outer = QtWidgets.QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(0)
-        body = QtWidgets.QHBoxLayout(); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(0)
-        outer.addLayout(body, 1)
-
-        # left column: brand · sections · credit
-        side = QtWidgets.QWidget(); side.setObjectName("side")
-        side.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-        sv = QtWidgets.QVBoxLayout(side); sv.setContentsMargins(0, 0, 0, 0); sv.setSpacing(0)
-        brand = QtWidgets.QWidget(); bl = QtWidgets.QHBoxLayout(brand); bl.setContentsMargins(16, 16, 12, 10); bl.setSpacing(10)
-        logo = QtWidgets.QLabel(); logo.setPixmap(_svg_pixmap_hidpi(_svg_copycam("#d8d8d8", IC_ACCENT), 28))
-        bl.addWidget(logo, 0, QtCore.Qt.AlignTop)
-        btv = QtWidgets.QVBoxLayout(); btv.setSpacing(0)
-        bt = QtWidgets.QLabel("Studio Toolbar"); bt.setObjectName("brand_title")
-        bs = QtWidgets.QLabel(f"for 3ds Max  ·  v{VERSION}"); bs.setObjectName("brand_sub")
-        btv.addWidget(bt); btv.addWidget(bs); bl.addLayout(btv, 1)
-        sv.addWidget(brand)
-        self.nav = QtWidgets.QListWidget(); self.nav.setObjectName("nav")
-        self.nav.setIconSize(QtCore.QSize(16, 16))
-        sv.addWidget(self.nav, 1)
-        credit = QtWidgets.QLabel("Created by Javi Bravo<br>"
-                                  "<a href='https://github.com/javibravo-vfx' style='color:#4ec9c9; text-decoration:none'>"
-                                  "github.com/javibravo-vfx</a>")
-        credit.setObjectName("credit"); credit.setOpenExternalLinks(True)
-        credit.setContentsMargins(16, 8, 12, 14)
-        sv.addWidget(credit)
-        # as wide as the brand needs with Max's real font (never cropped), at least 190
-        for w in (bt, bs, credit): w.ensurePolished()
-        brand.ensurePolished()
-        side.setFixedWidth(max(190, brand.sizeHint().width() + 6, credit.sizeHint().width() + 6))
-        self.pages = QtWidgets.QStackedWidget()
-        body.addWidget(side); body.addWidget(self.pages, 1)
-        self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
-
-        subs = []
-        for key in ["sub_projects", "sub_review", "sub_publish"]:
-            v = self.cfg.get(key, "").strip()
-            if v: subs.append(v)
-        subs += [v.strip() for v in self.cfg.get("extra_subs", "").split(",") if v.strip()]
-        tasks = [t.strip() for t in self.cfg.get("tasks", "").split(",") if t.strip()]
-
-        # ── PAGE 1: PROJECT ──────────────────────────────────────────────────
-        pg, v = self._page("Project", "Where your projects live and how the toolbar recognises them.")
-        card, c = self._card()
-        form = QtWidgets.QGridLayout(); form.setHorizontalSpacing(12); form.setVerticalSpacing(10)
-        self.ed_drive  = QtWidgets.QLineEdit(self.cfg.get("root_drive", "T:"))
-        self.ed_drive.setToolTip("Root drive or path where projects live  (e.g.  T:  or  //server/projects)")
-        browse = QtWidgets.QPushButton("Browse…"); browse.setObjectName("flat_btn")
-        browse.clicked.connect(self._browse_root)
-        self.ed_prefix = QtWidgets.QLineEdit(self.cfg.get("project_prefix", "VFX-"))
-        self.ed_prefix.setToolTip("Prefix that identifies project folders  (e.g.  VFX-  → folders named  VFX-MOR…)")
-        self.ed_prefix.setMaximumWidth(160)
-        self.ed_exclude = QtWidgets.QLineEdit(self.cfg.get("seq_exclude", "3D,SOURCE,FOOTAGE"))
-        self.ed_exclude.setToolTip("e.g.  3D,SOURCE,FOOTAGE,AUDIO,RENDER")
-        form.addWidget(self._field("Root path"), 0, 0); form.addWidget(self.ed_drive, 0, 1); form.addWidget(browse, 0, 2)
-        form.addWidget(self._field("Project prefix"), 1, 0); form.addWidget(self.ed_prefix, 1, 1, 1, 2, QtCore.Qt.AlignLeft)
-        form.addWidget(self._field("Not sequences"), 2, 0); form.addWidget(self.ed_exclude, 2, 1, 1, 2)
-        form.addWidget(self._hint("Folders inside a project that should not be listed as sequences — comma-separated, case-insensitive."),
-                       3, 1, 1, 2)
-        form.setColumnStretch(1, 1)
-        c.addLayout(form)
-        v.addWidget(card)
-        self._proj_preview = QtWidgets.QLabel(); self._proj_preview.setObjectName("preview")
-        self._proj_found = QtWidgets.QLabel(); self._proj_found.setWordWrap(True)
-        v.addWidget(self._hint("Project folders look like:")); v.addWidget(self._proj_preview)
-        v.addSpacing(4); v.addWidget(self._proj_found)
-        v.addStretch()
-        self._add_page("Project", pg)
-
-        # ── PAGE 2: TASKS ────────────────────────────────────────────────────
-        pg, v = self._page("Tasks",
-            "Department folders created with the  +  button. Select a task to choose the subfolders "
-            "created inside its scenes folder.")
-        row = QtWidgets.QHBoxLayout(); row.setSpacing(14)
-        card, c = self._card("Task folders")
-        self.task_list = QtWidgets.QListWidget()
-        for t in tasks: self.task_list.addItem(t)
-        self.ed_new_task = QtWidgets.QLineEdit()
-        c.addLayout(self._list_editor(self.task_list, self.ed_new_task, "new task…", "task"), 1)
-        c.addWidget(self._hint("Drag to reorder · double-click to rename"))
-        row.addWidget(card, 1)
-
-        card, c = self._card()
-        self._psub_title = QtWidgets.QLabel(); self._psub_title.setObjectName("card_title")
-        c.addWidget(self._psub_title)
-        # hidden combo: driven by the task list selection (used by the psub logic)
-        self.psub_task_cb = QtWidgets.QComboBox(); self.psub_task_cb.setVisible(False)
-        for t in tasks: self.psub_task_cb.addItem(t)
-        self.psub_list = QtWidgets.QListWidget()
-        self.psub_list.setToolTip("Subfolders to create inside this task's scenes folder")
-        self.ed_new_psub = QtWidgets.QLineEdit()
-        c.addLayout(self._list_editor(self.psub_list, self.ed_new_psub, "new subfolder…", "subfolder"), 1)
-        c.addWidget(self._hint("Tasks you never touch get  textures/  by default."))
-        row.addWidget(card, 1)
-        v.addLayout(row, 1)
-        self._add_page("Tasks", pg)
-
-        self.task_list.model().rowsInserted.connect(self._sync_psub_task_combo)
-        self.task_list.model().rowsRemoved.connect(self._sync_psub_task_combo)
-        self.task_list.currentTextChanged.connect(self._on_task_selected)
-
-        self._psub_mapping = {}
-        raw = self.cfg.get("task_projects_subs", "")
-        if raw:
-            try: self._psub_mapping = json.loads(raw)
-            except: pass
-        self.psub_task_cb.currentTextChanged.connect(self._on_psub_task_changed)
-        if self.psub_task_cb.count() > 0:
-            self._on_psub_task_changed(self.psub_task_cb.currentText())
-
-        # ── PAGE 3: FOLDERS ──────────────────────────────────────────────────
-        pg, v = self._page("Folders",
-            "Subfolders created inside every task. The first three have fixed roles; extras are optional.")
-        row = QtWidgets.QHBoxLayout(); row.setSpacing(14)
-        card, c = self._card("Task subfolders")
-        self.sub_list = QtWidgets.QListWidget()
-        for s_ in subs: self.sub_list.addItem(s_)
-        self.ed_new_sub = QtWidgets.QLineEdit()
-        c.addLayout(self._list_editor(self.sub_list, self.ed_new_sub, "new subfolder…", "subfolder"), 1)
-        c.addWidget(self._hint("1st = scenes · 2nd = review · 3rd = publish (renders)"))
-        card.setMinimumWidth(240)
-        row.addWidget(card, 1)
-        card, c = self._card("Resulting structure")
-        self._tree_lbl = QtWidgets.QLabel(); self._tree_lbl.setObjectName("tree")
-        self._tree_lbl.setAlignment(QtCore.Qt.AlignTop | QtCore.Qt.AlignLeft)
-        self._tree_lbl.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-        c.addWidget(self._tree_lbl, 1)
-        row.addWidget(card, 1)
-        v.addLayout(row, 1)
-        self._add_page("Folders", pg)
-        self.sub_list.model().rowsInserted.connect(self._refresh_thumb_sub_combo)
-        self.sub_list.model().rowsRemoved.connect(self._refresh_thumb_sub_combo)
-
-        # ── PAGE 4: OUTPUT (snapshots + render) ──────────────────────────────
-        pg, v = self._page("Output", "Where viewport snapshots go, how they are named, and how render frames are numbered.")
-        card, c = self._card("Viewport snapshots")
-        grid = QtWidgets.QGridLayout(); grid.setHorizontalSpacing(12); grid.setVerticalSpacing(10)
-        self.thumb_sub_cb = QtWidgets.QComboBox(); self.thumb_sub_cb.setMinimumWidth(180)
-        self.thumb_sub_cb.setToolTip("Which task subfolder receives the snapshots")
-        for s_ in subs: self.thumb_sub_cb.addItem(s_)
-        saved_thumb = self.cfg.get("thumb_subfolder", subs[1] if len(subs) > 1 else "")
-        if saved_thumb:
-            i = self.thumb_sub_cb.findText(saved_thumb)
-            if i >= 0: self.thumb_sub_cb.setCurrentIndex(i)
-        self.ed_thumb_subdir = QtWidgets.QLineEdit(self.cfg.get("thumb_subdir", ""))
-        self.ed_thumb_subdir.setPlaceholderText("optional — e.g.  captures")
-        self.ed_thumb_subdir.setToolTip("If set, snapshots go into  task / subfolder / <this>  —  created automatically")
-        grid.addWidget(self._field("Save into"), 0, 0); grid.addWidget(self.thumb_sub_cb, 0, 1, QtCore.Qt.AlignLeft)
-        grid.addWidget(self._field("Inside folder"), 1, 0); grid.addWidget(self.ed_thumb_subdir, 1, 1)
-        chk_row = QtWidgets.QHBoxLayout(); chk_row.setSpacing(16)
-        self.chk_snap_maxfile = QtWidgets.QCheckBox("Max filename")
-        self.chk_snap_shot    = QtWidgets.QCheckBox("Shot")
-        self.chk_snap_task    = QtWidgets.QCheckBox("Task")
-        self.chk_snap_camera  = QtWidgets.QCheckBox("Camera / view")
-        def _b(key, default):
-            val = self.cfg.get(key, default)
-            return val if isinstance(val, bool) else (str(val).lower() != "false" if default else str(val).lower() == "true")
-        self.chk_snap_maxfile.setChecked(_b("snap_inc_maxfile", True))
-        self.chk_snap_shot.setChecked(_b("snap_inc_shot", False))
-        self.chk_snap_task.setChecked(_b("snap_inc_task", False))
-        self.chk_snap_camera.setChecked(_b("snap_inc_camera", True))
-        for chk in [self.chk_snap_maxfile, self.chk_snap_shot, self.chk_snap_task, self.chk_snap_camera]:
-            chk_row.addWidget(chk); chk.toggled.connect(self._update_snap_preview)
-        chk_row.addStretch()
-        grid.addWidget(self._field("Name parts"), 2, 0); grid.addLayout(chk_row, 2, 1)
-        self._snap_preview_lbl = QtWidgets.QLabel(); self._snap_preview_lbl.setObjectName("preview")
-        grid.addWidget(self._field("Example"), 3, 0); grid.addWidget(self._snap_preview_lbl, 3, 1)
-        grid.setColumnStretch(1, 1)
-        c.addLayout(grid)
-        v.addWidget(card)
-
-        card, c = self._card("Render frames")
-        rr = QtWidgets.QHBoxLayout(); rr.setSpacing(12)
-        self.render_sep_cb = QtWidgets.QComboBox()
-        self.render_sep_cb.addItems(["Underscore   shot_v001_0001.exr", "Dot   shot_v001.0001.exr"])
-        self.render_sep_cb.setCurrentIndex(0 if self.cfg.get("render_sep", "_") == "_" else 1)
-        rr.addWidget(self._field("Frame separator")); rr.addWidget(self.render_sep_cb); rr.addStretch()
-        c.addLayout(rr)
-        v.addWidget(card)
-        v.addStretch()
-        self._add_page("Output", pg)
-        self._update_snap_preview()
-        self._add_page("About", self._about_page())
-
-        # ── FOOTER: presets + buttons ────────────────────────────────────────
-        footer = QtWidgets.QWidget(); footer.setObjectName("footer")
-        fl = QtWidgets.QHBoxLayout(footer); fl.setContentsMargins(16, 12, 16, 12); fl.setSpacing(6)
-        fl.addWidget(self._field("Preset"))
-        self.preset_cb = QtWidgets.QComboBox(); self.preset_cb.setMinimumWidth(180)
-        self.preset_cb.setToolTip("Saved pipeline configurations")
-        self._refresh_preset_combo()
-        self.ed_preset_name = QtWidgets.QLineEdit(); self.ed_preset_name.setVisible(False)
-        btn_load = QtWidgets.QPushButton("Load"); btn_load.setObjectName("flat_btn")
-        btn_load.setToolTip("Load the selected preset into this dialog (applied when you press Save & Apply)")
-        btn_save = QtWidgets.QPushButton("Save as…"); btn_save.setObjectName("flat_btn")
-        btn_save.setToolTip("Save the current settings as a named preset")
-        btn_del = _mini_btn("trash", "Delete the selected preset", obj="mini_del"); btn_del.setFixedSize(28, 26)
-        btn_load.clicked.connect(self._load_preset)
-        btn_save.clicked.connect(self._save_preset_as)
-        btn_del.clicked.connect(self._delete_preset)
-        for w in (self.preset_cb, btn_load, btn_save, btn_del): fl.addWidget(w)
-        fl.addStretch()
-        cfg_link = QtWidgets.QPushButton("Config folder"); cfg_link.setObjectName("flat_btn")
-        cfg_link.setToolTip(f"{PIPELINE_CFG}\n{self.PRESETS_PATH}")
-        cfg_link.clicked.connect(lambda: StudioToolbar._open_in_explorer(PIPE_DIR))
-        fl.addWidget(cfg_link); fl.addSpacing(10)
-        btn_cancel = QtWidgets.QPushButton("Cancel")
-        btn_ok     = QtWidgets.QPushButton("Save && Apply"); btn_ok.setObjectName("ok_btn")
-        for btn in (btn_cancel, btn_ok, btn_load, btn_save, cfg_link):
-            btn.setAutoDefault(False); btn.setDefault(False)
-        btn_cancel.clicked.connect(self.reject)
-        btn_ok.clicked.connect(self._save_and_accept)
-        fl.addWidget(btn_cancel); fl.addWidget(btn_ok)
-        outer.addWidget(footer)
-
-        # live previews
-        for ed in (self.ed_drive, self.ed_prefix):
-            ed.textChanged.connect(self._update_previews)
-        for lw in (self.sub_list, self.psub_list, self.task_list):
-            m = lw.model()
-            for sig in (m.rowsInserted, m.rowsRemoved, m.rowsMoved, m.dataChanged):
-                sig.connect(self._update_previews)
-        self.ed_thumb_subdir.textChanged.connect(self._update_previews)
-        self.thumb_sub_cb.currentTextChanged.connect(self._update_previews)
-        self.render_sep_cb.currentIndexChanged.connect(self._update_previews)
-
-        if self.task_list.count(): self.task_list.setCurrentRow(len(tasks) - 1)
-        self.nav.setCurrentRow(0)
-        self._update_previews()
-
-        # Never squash text: each button/label keeps at least the width of its text
-        # (with Max's real font), and the dialog never shrinks below its content.
-        for w in [x for cls in (QtWidgets.QPushButton, QtWidgets.QLabel, QtWidgets.QCheckBox)
-                  for x in self.findChildren(cls)]:
-            if isinstance(w, QtWidgets.QLabel) and (w.wordWrap() or w.objectName() in ("tree", "preview")):
-                continue
-            w.ensurePolished()
-            w.setMinimumWidth(w.sizeHint().width())
-        self.preset_cb.setMinimumWidth(max(150, self.preset_cb.minimumWidth()))
-        self.preset_cb.setMaximumWidth(260)
-        outer.setSizeConstraint(QtWidgets.QLayout.SetMinimumSize)
-        self.setMinimumSize(0, 0)
-        self.resize(max(860, self.minimumSizeHint().width()), max(600, self.minimumSizeHint().height()))
-
-    NAV_GLYPH = {"Project": G_FOLDER, "Tasks": G_TASKS, "Folders": G_TREE, "Output": G_OUTPUT, "About": G_INFO}
-
-    def _add_page(self, name, widget):
-        it = QtWidgets.QListWidgetItem(name)
-        g = self.NAV_GLYPH.get(name)
-        if g: it.setIcon(menu_icon(g))
-        self.nav.addItem(it); self.pages.addWidget(widget)
-
-    def _about_page(self):
-        pg, v = self._page("About", "")
+    def build(self, dlg):
+        pg, v = dlg._page("About", "")
         head = QtWidgets.QHBoxLayout(); head.setSpacing(16)
         logo = QtWidgets.QLabel(); logo.setPixmap(_svg_pixmap_hidpi(_svg_copycam("#e0e0e0", IC_ACCENT), 56))
         head.addWidget(logo, 0, QtCore.Qt.AlignTop)
@@ -4756,7 +4347,7 @@ class PipelineSetupDialog(QtWidgets.QDialog):
         head.addLayout(tv, 1)
         v.addLayout(head)
         v.addSpacing(6)
-        card, c = self._card("Links")
+        card, c = dlg._card("Links")
         def link(url, text, sub=""):
             l = QtWidgets.QLabel(f"<a href='{url}' style='color:#4ec9c9; text-decoration:none'>{text}</a>"
                                  + (f"&nbsp;&nbsp;<span style='color:#6f6f6f'>{sub}</span>" if sub else ""))
@@ -4766,195 +4357,20 @@ class PipelineSetupDialog(QtWidgets.QDialog):
         c.addWidget(link("https://github.com/javibravo-vfx/StudioToolbar-max", "StudioToolbar-max", "this toolbar"))
         c.addWidget(link("https://github.com/javibravo-vfx/StudioToolbar-max/blob/main/CHANGELOG.md", "Changelog", "what changed in each version"))
         v.addWidget(card)
-        card, c = self._card("Also for")
+        card, c = dlg._card("Also for")
         row = QtWidgets.QHBoxLayout(); row.setSpacing(18)
         for app, repo in (("Houdini", "StudioToolbar-houdini"), ("Blender", "StudioToolbar-blender"), ("Maya", "StudioToolbar-maya")):
             row.addWidget(link(f"https://github.com/javibravo-vfx/{repo}", app))
         row.addStretch()
         c.addLayout(row)
-        c.addWidget(self._hint("The DCC toolbars share the same pipeline, Lookdev library and HDRIs (shared folder)."))
+        c.addWidget(dlg._hint("The DCC toolbars share the same pipeline, Lookdev library and HDRIs (shared folder)."))
         v.addWidget(card)
-        card, c = self._card("This machine")
-        c.addWidget(self._hint(f"Settings and presets:  {PIPE_DIR}"))
-        c.addWidget(self._hint(f"Toolbar script:  {os.path.abspath(__file__) if '__file__' in globals() else 'StudioToolbar-max.py'}"))
+        card, c = dlg._card("This machine")
+        c.addWidget(dlg._hint(f"Settings and presets:  {PIPE_DIR}"))
+        c.addWidget(dlg._hint(f"Toolbar script:  {os.path.abspath(__file__) if '__file__' in globals() else 'StudioToolbar-max.py'}"))
         v.addWidget(card)
         v.addStretch()
         return pg
-
-    def _browse_root(self):
-        d = QtWidgets.QFileDialog.getExistingDirectory(self, "Projects root", self.ed_drive.text() or "")
-        if d: self.ed_drive.setText(os.path.normpath(d))
-
-    def _on_task_selected(self, task):
-        """The task list selection controls which subfolders are edited on the right."""
-        if task and self.psub_task_cb.findText(task) >= 0:
-            self.psub_task_cb.setCurrentText(task)
-        self._psub_title.setText(f"Inside  {task or '—'} / {self._list_items(self.sub_list)[0] if self.sub_list.count() else 'scenes'}" if hasattr(self, "sub_list")
-                                 else f"Inside  {task or '—'}")
-        self._update_previews()
-
-    @staticmethod
-    def _list_items(listw):
-        return [listw.item(i).text().strip() for i in range(listw.count()) if listw.item(i).text().strip()]
-
-    def _update_previews(self, *a):
-        if not hasattr(self, "_tree_lbl"): return
-        prefix = self.ed_prefix.text().strip() or "VFX-"
-        root   = (self.ed_drive.text().strip().rstrip("\\/") or "T:")
-        self._proj_preview.setText(f"{root}\\{prefix}MYPROJECT\\")
-        scan_root = root + os.sep if root.endswith(":") else root
-        if not os.path.isdir(scan_root):
-            self._proj_found.setText("⚠  Root path not found on this machine")
-            self._proj_found.setStyleSheet("color: #e07a6a;")
-        else:
-            found = sorted(d[len(prefix):] for d in safe_listdir(scan_root) if d.startswith(prefix))
-            if found:
-                more = f"  +{len(found) - 10} more" if len(found) > 10 else ""
-                self._proj_found.setText(f"✓  {len(found)} project{'s' if len(found) != 1 else ''} found:  "
-                                         + ",  ".join(found[:10]) + more)
-                self._proj_found.setStyleSheet("color: #78b878;")
-            else:
-                self._proj_found.setText(f"No folders starting with  “{prefix}”  in this root")
-                self._proj_found.setStyleSheet("color: #d4a017;")
-        subs  = self._list_items(self.sub_list) or ["1_projects"]
-        task  = self.task_list.currentItem().text() if self.task_list.currentItem() else (self._list_items(self.task_list) or ["task"])[0]
-        psubs = self._list_items(self.psub_list) if self.psub_task_cb.currentText() == task else \
-                self._psub_mapping.get(task, ["textures"])
-        roles = {0: "scenes", 1: "review", 2: "renders"}
-        snap_sub = self.thumb_sub_cb.currentText()
-        lines = [f"{root}\\{prefix}PROJ\\", "  101\\  PROJ_101_010\\  3D\\", f"    {task}\\"]
-        for i, sb in enumerate(subs):
-            tag = roles.get(i, "")
-            if sb == snap_sub: tag = (tag + " · snapshots").strip(" ·")
-            lines.append(f"      {sb}\\".ljust(30) + (f"← {tag}" if tag else ""))
-            if i == 0:
-                for ps in psubs: lines.append(f"        {ps}\\")
-            if sb == snap_sub and self.ed_thumb_subdir.text().strip():
-                lines.append(f"        {self.ed_thumb_subdir.text().strip()}\\")
-        self._tree_lbl.setText("\n".join(lines))
-        if hasattr(self, "_psub_title") and task:
-            self._psub_title.setText(f"Inside  {task} \u203a {subs[0]}")
-
-    def _save_preset_as(self):
-        cur = self.preset_cb.currentText()
-        name, ok = QtWidgets.QInputDialog.getText(self, "Save preset", "Preset name:",
-                                                  text="" if cur == "(no presets saved)" else cur)
-        if ok and name.strip():
-            self.ed_preset_name.setText(name.strip())
-            self._save_preset()
-
-    # ── list helpers ──────────────────────────────────────────────────────────
-    def _add_item(self, listw, line_edit):
-        txt = line_edit.text().strip()
-        if txt:
-            listw.addItem(txt)
-            line_edit.clear()
-
-    def _del_item(self, listw, label):
-        row = listw.currentRow()
-        if row >= 0:
-            item = listw.item(row)
-            if QtWidgets.QMessageBox.question(self, f"Delete {label}",
-                    f"Remove  '{item.text()}'?",
-                    QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) == QtWidgets.QMessageBox.Ok:
-                listw.takeItem(row)
-
-    def _rename_item(self, item):
-        new_name, ok = QtWidgets.QInputDialog.getText(
-            self, "Rename", "New name:", text=item.text())
-        if ok and new_name.strip():
-            item.setText(new_name.strip())
-
-    # ── preset helpers ────────────────────────────────────────────────────────
-    def _refresh_thumb_sub_combo(self):
-        """Repopulate the snapshot destination combo with the current subfolders."""
-        if not hasattr(self, 'thumb_sub_cb'): return
-        current = self.thumb_sub_cb.currentText()
-        self.thumb_sub_cb.clear()
-        subs = [self.sub_list.item(i).text().strip()
-                for i in range(self.sub_list.count()) if self.sub_list.item(i).text().strip()]
-        for s in subs:
-            self.thumb_sub_cb.addItem(s)
-        saved = self.cfg.get("thumb_subfolder", "")
-        target = current or saved
-        if target:
-            idx = self.thumb_sub_cb.findText(target)
-            if idx >= 0: self.thumb_sub_cb.setCurrentIndex(idx)
-
-    def _refresh_preset_combo(self):
-        self.preset_cb.clear()
-        presets = self._load_presets()
-        if presets:
-            for name in sorted(presets.keys()):
-                self.preset_cb.addItem(name)
-        else:
-            self.preset_cb.addItem("(no presets saved)")
-
-    def _update_snap_preview(self):
-        """Update the snapshot name preview label."""
-        parts = []
-        if self.chk_snap_maxfile.isChecked():  parts.append("maxfile")
-        if self.chk_snap_shot.isChecked():     parts.append("shot")
-        if self.chk_snap_task.isChecked():     parts.append("task")
-        if self.chk_snap_camera.isChecked():   parts.append("Camera001")
-        if not parts: parts.append("snapshot")
-        self._snap_preview_lbl.setText(f"{'_'.join(parts)}_v001.jpg")
-
-    def _load_preset(self):
-        name = self.preset_cb.currentText()
-        if not name or name == "(no presets saved)": return
-        presets = self._load_presets()
-        if name in presets:
-            self._apply_cfg_to_form(presets[name])
-
-    def _save_preset(self):
-        name = self.ed_preset_name.text().strip()
-        if not name:
-            QtWidgets.QMessageBox.warning(self, "Preset Name", "Enter a name for the preset.")
-            return
-        presets = self._load_presets()
-        if name in presets:
-            if QtWidgets.QMessageBox.question(self, "Overwrite Preset",
-                    f"Preset  '{name}'  already exists. Overwrite?",
-                    QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
-                return
-        presets[name] = self._current_form_data()
-        self._save_presets(presets)
-        self.ed_preset_name.clear()
-        self._refresh_preset_combo()
-        # Select the newly saved preset
-        idx = self.preset_cb.findText(name)
-        if idx >= 0: self.preset_cb.setCurrentIndex(idx)
-
-    def _delete_preset(self):
-        name = self.preset_cb.currentText()
-        if not name or name == "(no presets saved)": return
-        if QtWidgets.QMessageBox.question(self, "Delete Preset",
-                f"Delete preset  '{name}'?",
-                QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) == QtWidgets.QMessageBox.Ok:
-            presets = self._load_presets()
-            presets.pop(name, None)
-            self._save_presets(presets)
-            self._refresh_preset_combo()
-
-    # ── save ──────────────────────────────────────────────────────────────────
-    def _save_and_accept(self):
-        tasks = [self.task_list.item(i).text().strip()
-                 for i in range(self.task_list.count()) if self.task_list.item(i).text().strip()]
-        if not tasks:
-            QtWidgets.QMessageBox.warning(self, "Validation", "At least one task is required.")
-            return
-        subs = [self.sub_list.item(i).text().strip()
-                for i in range(self.sub_list.count()) if self.sub_list.item(i).text().strip()]
-        if not subs:
-            QtWidgets.QMessageBox.warning(self, "Validation", "At least one subfolder is required.")
-            return
-        # Merge with the existing config: the dialog doesn't know every key
-        # (e.g. the BG button's vp_color_presets) and used to wipe them on save.
-        data = load_pipeline_cfg()
-        data.update(self._current_form_data())
-        save_pipeline_cfg(data)
-        self.accept()
 
 
 # ── Dock ─────────────────────────────────────────────────────────────────────
@@ -4990,7 +4406,7 @@ class StmToolDialog(QtWidgets.QDialog):
     def __init__(self, glyph, title, subtitle, parent=None, accent=IC_ACCENT):
         super().__init__(parent)
         self.setWindowTitle(f"{title}  —  Studio Toolbar")
-        self.setStyleSheet(PipelineSetupDialog.DIALOG_STYLE + self.EXTRA_QSS)
+        self.setStyleSheet(SETUP_QSS + self.EXTRA_QSS)
         self.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, False)
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
         outer = QtWidgets.QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(0)

@@ -37,6 +37,7 @@ QtWidgets.QMenu = FakeMenu
 def items(): return [t for t, en, ch, sep in captured.get("items", []) if t and not sep]
 
 # 1 — GET attention: file in 0000/8_lighting, dropdowns elsewhere
+mgr.shot_cb.setCurrentIndex(mgr.shot_cb.findData("ERSO_5027_0010_WAN")); app.processEvents()
 mgr._master_sync(); app.processEvents()
 check("GET highlighted when dropdowns != file", bool(mgr.get_btn.property("attention")),
       str(mgr._sel()))

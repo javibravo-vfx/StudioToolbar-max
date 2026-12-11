@@ -1,5 +1,23 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.19.0
+- **Pipeline Setup unified** with Nuke, Maya, Houdini and Blender — same pages, same file:
+  - **Project**: root, prefix and **folder filters** like VFX Explorer — Sequence Show `[0-9]*` / Hide
+    (3D, SOURCE…), Shot Show `{project}_*` / Hide. Wildcards `* ? [0-9]`, `{project}`; clear Show to list
+    every folder, so any studio layout works. The dropdowns follow them.
+  - **Departments** (new, between Project and Tasks): the folders next to 3D (Comp, DMP…), each with
+    tasks or straight to its folders, a ticked master folder and folders inside it; plates folder (`_input`).
+  - **Tasks**: pick the department; its tasks, the folders inside every task (tick the master folder)
+    and what goes inside the master per task — the old Folders page lives here now.
+  - **Output**: snapshots and frame separator, with a 1001 example.
+  - About stays as the last page.
+- The dialog comes from `pipeline/` (`stm_pipeline.py`, `stm_qt.py`, the same files as the other
+  toolbars). **Copy the `pipeline` folder next to `StudioToolbar-max.py`** on the studio drive; without
+  it the toolbar still works and ⚙ says what's missing.
+- Wanka defaults in the USER CONFIG: task subfolders (lighting: textures, hdri, import, refes, cache…),
+  snapshots into `2_review/snapshots`, filters, plates in `_input`.
+- Shots are listed sorted.
+
 ## v2.18.0
 - **Paste From › Nuke**: select a Camera node in Nuke (Camera / Camera2 / Camera3, e.g. the one CameraTracker creates), Ctrl+C, then Paste From in Max — no Alembic, no script on the Nuke side
   - Reads translate / rotate (any rot_order and xform_order), focal and haperture, animated or static; curves with flags and slopes; several cameras at once

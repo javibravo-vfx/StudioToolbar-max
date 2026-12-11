@@ -21,7 +21,7 @@ Designed for VFX studios — manages resolution, film size, FPS, pipeline naviga
 | **Viewport Snapshot** | Saves a `.jpg` of the active viewport — configurable filename parts and destination. Right-click opens the snapshots folder |
 | **Actions** | **OPEN ▾** (browse, or pick a recent version of the task) · **SAVE ▾** (dialog, or save next version in one click) · **GET** (reads shot/task from the open file — glows amber when the dropdowns don't match the open file) · **PATHS** (project paths, stored in the .max and restored on open) · **SET RENDER** (publish output incl. render elements / V-Ray / Arnold; asks before overwriting) · **RESET** |
 | **Status** | Coloured result of the last action; click for a history with full paths (click an entry to copy) |
-| **Setup** | Full pipeline config dialog with preset save/load |
+| **Setup** | Pipeline Setup shared by every Studio Toolbar — Project (folder filters) · Departments · Tasks · Output · About — with presets |
 
 ---
 
@@ -51,8 +51,8 @@ Designed for VFX studios — manages resolution, film size, FPS, pipeline naviga
    Restart Max — the toolbar docks at the top. If the toolbar lives somewhere other than
    `T:\.studio-toolbar\max\`, edit `TOOLBAR_PATH` inside the startup file.
 
-3. **Configure your pipeline** with the ⚙ Setup button (root drive, project prefix, tasks, folders,
-   snapshots). Settings are saved per user in `%USERPROFILE%\.studio-toolbar\`.
+3. **Configure your pipeline** with the ⚙ Setup button (root drive, project prefix, folder filters,
+   departments, tasks, snapshots) — the same Pipeline Setup as the Nuke, Maya, Houdini and Blender toolbars. Settings are saved per user in `%USERPROFILE%\.studio-toolbar\`.
    The **USER CONFIG** block at the top of `StudioToolbar-max.py` only holds the defaults used
    the first time, and the paths to the helper scripts if you move them:
    ```python
@@ -80,6 +80,9 @@ maintools/               ← MAXScript helpers called by toolbar buttons
   STM_StudioLibraryMAX.py
   STM_LookdevRig.py      ← Lookdev Rig launcher
   studio_lookdev_max/    ← Lookdev Rig: builder, dialog, render-engine adapters (vray, arnold, stubs)
+pipeline/                ← shared core + Pipeline Setup (same files as the other toolbars) — needed
+  stm_pipeline.py
+  stm_qt.py
 tools/                   ← optional extra tools
   STM_CarRig.ms
   STM_SuperAttach.ms

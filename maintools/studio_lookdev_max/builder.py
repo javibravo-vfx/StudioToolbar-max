@@ -796,17 +796,31 @@ def set_clay(on, albedo=None):
 # References (balls + chart)
 # ---------------------------------------------------------------------------
 
+# Size of the balls and chart on screen: a factor on the preset's ball_size_screen
+# (the chart is as tall as a ball times chart_height_factor, so it follows).
+REF_SIZES = (("small", 1.0), ("medium", 1.5), ("large", 2.0))
+
+
+def _ref_size(name):
+    return name if name in dict(REF_SIZES) else "small"
+
+
 def _refs_settings(preset):
     r = preset["refs"]
     return {"items": [i for i in r.get("items", []) if i in core.REF_ITEMS],
             "corner": r.get("corner", "bottom_right"),
-            "chart": r.get("chart", core.DEFAULT_CHART)}
+            "chart": r.get("chart", core.DEFAULT_CHART),
+            "size": _ref_size(r.get("size", "small"))}
 
 
 def _build_refs(adapter, frame, preset, cam, keep):
     """Creates the enabled references in the chosen corner, packed from the corner inwards."""
     ws = preset["working_space"]
     r = preset["refs"]
+    k = dict(REF_SIZES)[_ref_size(r.get("size", "small"))]
+    if k != 1.0:
+        preset = core.merge(preset, {"refs": {"ball_size_screen": float(r["ball_size_screen"]) * k}})
+        r = preset["refs"]
     cast_shadows = bool(r.get("cast_shadows", False))
     chart = None
     if "colorchecker" in r.get("items", []):
@@ -873,10 +887,11 @@ def refs_state():
         return None
 
 
-def update_refs(items=None, corner=None, chart=None):
+def update_refs(items=None, corner=None, chart=None, size=None):
     """
     Rebuilds only the balls / chart on the existing rig (no full rebuild): toggle each
-    reference, move them to another corner or swap the chart. Missing items are packed
+    reference, move them to another corner, swap the chart or change their size
+    (small / medium / large). Missing items are packed
     towards the corner automatically.
     """
     st, _dome = _require_rig()
@@ -892,6 +907,9 @@ def update_refs(items=None, corner=None, chart=None):
         cur["corner"] = corner
     if chart is not None:
         cur["chart"] = chart
+    if size is not None:
+        cur["size"] = _ref_size(size)
+    cur.setdefault("size", "small")                 # rigs built before 0.10
     preset = core.merge(preset, {"refs": cur})
 
     # frame from the camera as it is now (refs are placed in camera space, so the current

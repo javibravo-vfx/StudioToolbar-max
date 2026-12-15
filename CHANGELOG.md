@@ -1,5 +1,12 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.22.0
+- **Lookdev Rig 0.10.0 · reference size**: References › Size — Small (the classic size), Medium (×1.5)
+  and Large (×2) for the chrome / grey balls and the chart together; live on the rig, used by the
+  next Build, remembered, saved with the rig (rigs built before keep Small). Reset puts it back to the
+  preset's (`refs.size` in a preset sets it, default small)
+- `dev/test_lookdev.py`: sizes on the rig and from the window (175)
+
 ## v2.21.0
 - **Lookdev Rig 0.9.0 · From view** (Camera · live): frame it by hand in a Perspective or camera
   viewport and click — orbit, height, distance and zoom come from that view (the rig camera always

@@ -368,7 +368,8 @@ cx, cy = _cam_local(rt.getNodeByName("LKD_chrome"))
 check("refs: top-left corner", cx < 0 and cy > 0, (cx, cy))
 check("refs: state remembered", builder.refs_state() == {"items": ["chrome", "colorchecker"],
                                                          "corner": "top_left",
-                                                         "chart": "colorchecker24"})
+                                                         "chart": "colorchecker24", "size": "small"},
+      builder.refs_state())
 shutil.copy(os.path.join(os.environ["STUDIO_LOOKDEV_DIR"], "reference", "_TEMPLATE_chart.json"),
             os.path.join(os.environ["STUDIO_LOOKDEV_DIR"], "reference", "test_chart6.json"))
 check("charts: listed from reference/", "test_chart6" in core.list_charts()
@@ -378,6 +379,17 @@ patches = [n for n in SCENE if n.name.startswith("LKD_chart_") and n.name != "LK
 board = rt.getNodeByName("LKD_chart_board")
 check("charts: swap to a 3x2 chart (6 patches, 1.5:1 board)", len(patches) == 6
       and abs(board.width / board.length - 1.5) < 1e-6, (len(patches), board.width / board.length))
+r_small = rt.getNodeByName("LKD_chrome").radius
+h_small = rt.getNodeByName("LKD_chart_board").length
+builder.update_refs(size="large")
+check("refs size: large = 2x balls and chart", abs(rt.getNodeByName("LKD_chrome").radius - 2 * r_small) < 1e-6
+      and abs(rt.getNodeByName("LKD_chart_board").length - 2 * h_small) < 1e-6
+      and builder.refs_state()["size"] == "large")
+builder.update_refs(size="medium")
+check("refs size: medium = 1.5x, chart swap kept", abs(rt.getNodeByName("LKD_chrome").radius - 1.5 * r_small) < 1e-6
+      and builder.refs_state()["chart"] == "test_chart6")
+builder.update_refs(size="small")
+check("refs size: back to small", abs(rt.getNodeByName("LKD_chrome").radius - r_small) < 1e-6)
 builder.update_refs(items=[], corner="bottom_right", chart="colorchecker24")
 check("refs: all off", not any(n.name in ("LKD_chrome", "LKD_grey18", "LKD_chart_board") for n in SCENE))
 builder.update_refs(items=["chrome", "grey18", "colorchecker"])
@@ -1079,15 +1091,17 @@ if _QtW is not None:
     builder.remove_rig()
     dlg3._sync_live()
     dlg3.chk_grey.setChecked(False)
+    dlg3.cmb_ref_size.setCurrentIndex(dlg3.cmb_ref_size.findData("large"))
     dlg3.on_build()
+    check("dialog refs size: build uses it", builder.refs_state()["size"] == "large")
     dlg3.on_reset()
     cs, st = builder.camera_state(), builder.hdri_state()
     check("dialog reset: sliders back to the preset", dlg3.row_orbit.value() == 0
           and dlg3.row_focal.value() == 50 and dlg3.row_dist.value() == 100 and dlg3.row_ev.value() == 0
-          and dlg3.chk_grey.isChecked() and dlg3.sp_obj.value() == 120 and dlg3.cmb_spin.currentData() == "ccw")
+          and dlg3.chk_grey.isChecked() and dlg3.cmb_ref_size.currentData() == "small" and dlg3.sp_obj.value() == 120 and dlg3.cmb_spin.currentData() == "ccw")
     check("dialog reset: the rig follows", cs["orbit"] == 0 and cs["focal"] == 50 and cs["distance"] == 100
           and st["exposure"] == 0 and st["rotation"] == st["rotation_default"]
-          and "grey18" in builder.refs_state()["items"], (cs, st))
+          and "grey18" in builder.refs_state()["items"] and builder.refs_state()["size"] == "small", (cs, st))
     builder.remove_rig()
     dlg3.on_reset()
     check("dialog reset: works with no rig", dlg3.row_orbit.value() == 0 and "next Build" in dlg3._history[-1][1])

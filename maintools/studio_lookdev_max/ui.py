@@ -914,14 +914,22 @@ class LookdevRigDialog(QtWidgets.QDialog):
         for key, text in CORNER_LABELS:
             self.cmb_corner.addItem(text, key)
         self.cmb_corner.currentIndexChanged.connect(lambda *_: self.on_refs_changed())
+        self.cmb_ref_size = QtWidgets.QComboBox()
+        for key, text in (("small", "Small"), ("medium", "Medium"), ("large", "Large")):
+            self.cmb_ref_size.addItem(text, key)
+        self.cmb_ref_size.setToolTip("Size of the balls and chart on screen — Small is the classic one,\n"
+                                     "Medium ×1.5, Large ×2. Live on the rig")
+        self.cmb_ref_size.currentIndexChanged.connect(lambda *_: self.on_refs_changed())
         g.addWidget(self._form_label("Corner"), 1, 0)
         g.addWidget(self.cmb_corner, 1, 1)
+        g.addWidget(self._form_label("Size"), 2, 0)
+        g.addWidget(self.cmb_ref_size, 2, 1)
         self.cmb_chart = QtWidgets.QComboBox()
         self.cmb_chart.setToolTip("Chart definitions in shared\\lookdev\\reference\\ "
                                   "(see _TEMPLATE_chart.json to add one)")
         self.cmb_chart.currentIndexChanged.connect(lambda *_: self.on_refs_changed())
-        g.addWidget(self._form_label("Chart"), 2, 0)
-        g.addWidget(self.cmb_chart, 2, 1)
+        g.addWidget(self._form_label("Chart"), 3, 0)
+        g.addWidget(self.cmb_chart, 3, 1)
         v.addLayout(g)
 
         # ── DOME · LIVE ──
@@ -1100,6 +1108,9 @@ class LookdevRigDialog(QtWidgets.QDialog):
         self.cmb_corner.blockSignals(True)
         self.cmb_corner.setCurrentIndex(max(0, idx))
         self.cmb_corner.blockSignals(False)
+        self.cmb_ref_size.blockSignals(True)
+        self.cmb_ref_size.setCurrentIndex(max(0, self.cmb_ref_size.findData(s.get("ref_size", "small"))))
+        self.cmb_ref_size.blockSignals(False)
         try:
             self._bg_color = tuple(float(x) for x in s["bg_color"].split(","))[:3]
         except (KeyError, ValueError):
@@ -1223,6 +1234,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
                       grey=int(self.chk_grey.isChecked()),
                       chart_on=int(self.chk_chart.isChecked()),
                       corner=self.cmb_corner.currentData(),
+                      ref_size=self.cmb_ref_size.currentData() or "small",
                       chart=self.cmb_chart.currentData() or "",
                       bg_color=",".join("%.6f" % c for c in self._bg_color))
         self._save_live_values()
@@ -1511,7 +1523,8 @@ class LookdevRigDialog(QtWidgets.QDialog):
                     chk.setChecked(key in refs["items"])
                     chk.blockSignals(False)
                 for cmb, val in ((self.cmb_corner, refs.get("corner")),
-                                 (self.cmb_chart, refs.get("chart"))):
+                                 (self.cmb_chart, refs.get("chart")),
+                                 (self.cmb_ref_size, refs.get("size", "small"))):
                     i = cmb.findData(val)
                     if i >= 0:
                         cmb.blockSignals(True)
@@ -1786,7 +1799,8 @@ class LookdevRigDialog(QtWidgets.QDialog):
         items = [k for chk, k in ((self.chk_chrome, "chrome"), (self.chk_grey, "grey18"),
                                   (self.chk_chart, "colorchecker")) if chk.isChecked()]
         return {"items": items, "corner": self.cmb_corner.currentData() or "bottom_right",
-                "chart": self.cmb_chart.currentData() or core.DEFAULT_CHART}
+                "chart": self.cmb_chart.currentData() or core.DEFAULT_CHART,
+                "size": self.cmb_ref_size.currentData() or "small"}
 
     def on_refs_changed(self):
         if self._loading:
@@ -1797,16 +1811,17 @@ class LookdevRigDialog(QtWidgets.QDialog):
             return
         v = self._refs_values()
         try:
-            res = builder.update_refs(items=v["items"], corner=v["corner"], chart=v["chart"])
+            res = builder.update_refs(items=v["items"], corner=v["corner"], chart=v["chart"],
+                                      size=v["size"])
         except Exception as exc:  # noqa: BLE001
             self._status("References: %s" % exc, C_ERR)
             return
         for line in res["log"]:
             self._status(line.strip(), C_WARN)
         names = {"chrome": "chrome", "grey18": "grey", "colorchecker": "chart"}
-        self._status("References: %s  ·  %s" % (
+        self._status("References: %s  ·  %s  ·  %s" % (
             ", ".join(names[i] for i in v["items"]) or "none",
-            self.cmb_corner.currentText().lower()), C_OK)
+            self.cmb_corner.currentText().lower(), self.cmb_ref_size.currentText().lower()), C_OK)
 
     def _paint_bg_button(self):
         qc = _qcolor_from_linear(self._bg_color)
@@ -2310,6 +2325,8 @@ class LookdevRigDialog(QtWidgets.QDialog):
                 preset["refs"].get("corner", "bottom_right"))))
             self.cmb_chart.setCurrentIndex(max(0, self.cmb_chart.findData(
                 preset["refs"].get("chart") or core.DEFAULT_CHART)))
+            self.cmb_ref_size.setCurrentIndex(max(0, self.cmb_ref_size.findData(
+                preset["refs"].get("size", "small"))))
         finally:
             self._loading = False
         self._save_options()
@@ -2326,7 +2343,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
             if st["bg_mode"] != self.cmb_bg.currentData():
                 builder.set_background_mode(self.cmb_bg.currentData(), color=self._bg_color)
             v = self._refs_values()
-            builder.update_refs(items=v["items"], corner=v["corner"], chart=v["chart"])
+            builder.update_refs(items=v["items"], corner=v["corner"], chart=v["chart"], size=v["size"])
         except Exception as exc:  # noqa: BLE001
             self._status("Reset: %s" % exc, C_ERR)
             self._sync_live()

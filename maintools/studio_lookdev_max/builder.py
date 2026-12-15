@@ -68,6 +68,9 @@ REF_NAMES = (P + "chrome", P + "grey18", P + "chart_board")
 UP_BG_MODE = "lookdev_bg_mode"         # hdri / blur / color
 UP_HDRI_PATH = "lookdev_hdri_path"
 UP_HDRI_ROOT = "lookdev_hdri_root"
+UP_ROT_DEF = "lookdev_rotation_default"   # the HDRI's own rotation offset (rotation - this = user turn)
+UP_CAM = "lookdev_camera"              # JSON: orbit / elevation / distance / focal of LKD_cam
+UP_CAM_SRC = "lookdev_camera_source"   # name of the user camera copied, "" = rig camera
 BG_DOME_NAME = P + "dome_bg"
 BG_MODES = ("hdri", "blur", "color")
 
@@ -279,6 +282,122 @@ def _frame_from_camera(cam, bmin, bmax, aspect):
         _v3(tm.row4), _v3(tm.row1), _v3(tm.row2), _v3(tm.row3), hfov, aspect, bmin, bmax)
 
 
+# ---------------------------------------------------------------------------
+# Rig camera: orbit / height / distance / zoom
+# ---------------------------------------------------------------------------
+
+CAM_KEYS = ("orbit", "elevation", "distance", "focal")
+
+
+def camera_defaults(preset):
+    """Camera options of a preset: orbit 0°, its elevation, 100 % of the auto distance, its lens."""
+    c = preset["camera"]
+    return {"orbit": 0.0, "elevation": float(c.get("elevation_deg", 0.0)),
+            "distance": 100.0, "focal": float(c["focal_mm"])}
+
+
+def _cam_options(preset, cam_opts):
+    out = camera_defaults(preset)
+    for k in CAM_KEYS:
+        if cam_opts and cam_opts.get(k) is not None:
+            out[k] = float(cam_opts[k])
+    out["distance"] = max(5.0, out["distance"])
+    out["focal"] = max(1.0, out["focal"])
+    return out
+
+
+def _vsub(a, b): return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+def _vadd(a, b): return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+def _vcross(a, b): return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _vnorm(a):
+    m = math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) or 1.0
+    return (a[0] / m, a[1] / m, a[2] / m)
+
+
+def camera_frame_custom(bmin, bmax, preset, aspect, cam_opts=None):
+    """
+    Rig camera framing with the user's options on top of the automatic one:
+      orbit      degrees around the asset (Z up), 0 = front, positive = counter-clockwise
+                 seen from above — where the turntable starts
+      elevation  degrees above the asset centre
+      distance   % of the automatic framing distance (dolly in / out)
+      focal      lens in mm with the preset film width (zoom: the camera does not move)
+    Returns (core.CameraFrame, options used).
+    """
+    o = _cam_options(preset, cam_opts)
+    base = core.camera_frame(bmin, bmax, core.merge(preset, {"camera": {"elevation_deg": o["elevation"]}}),
+                             aspect, up_axis=UP_AXIS)
+    dist = base.distance * o["distance"] / 100.0
+    hfov, vfov = core.fovs(o["focal"], float(preset["camera"]["film_width_mm"]), aspect)
+    e, a = math.radians(o["elevation"]), math.radians(o["orbit"])
+    h = dist * math.cos(e)
+    center = tuple(base.target)
+    pos = _vadd(center, (h * math.sin(a), -h * math.cos(a), dist * math.sin(e)))
+    z_axis = _vnorm(_vsub(pos, center))
+    x_axis = _vnorm(_vcross((0.0, 0.0, 1.0), z_axis))
+    y_axis = _vcross(z_axis, x_axis)
+    return core.CameraFrame(pos, x_axis, y_axis, z_axis, center, dist, hfov, vfov,
+                            base.radius), o
+
+
+def camera_state():
+    """Camera options of the built rig ({orbit, elevation, distance, focal, source}) or None."""
+    st = _store()
+    if st is None:
+        return None
+    raw = rt.getUserProp(st, UP_CAM)
+    try:
+        cur = json.loads(str(raw)) if not is_undefined(raw) and str(raw) else {}
+    except ValueError:
+        cur = {}
+    src = rt.getUserProp(st, UP_CAM_SRC)
+    out = _cam_options(_rig_preset(st), cur)
+    out["source"] = None if is_undefined(src) or not str(src) else str(src)
+    return out
+
+
+def _rig_preset(st):
+    pname = rt.getUserProp(st, core.USER_PROP_PRESET)
+    return core.load_preset("turntable_default" if is_undefined(pname) else str(pname))
+
+
+def set_camera(refs=True, **opts):
+    """
+    Live: moves / zooms LKD_cam with the camera options (any of orbit, elevation, distance,
+    focal) — no rebuild. The camera is placed at the first turntable frame, so the spin
+    starts from there. refs=False skips re-laying the balls / chart (call update_refs()
+    once the slider is released: they keep their size on screen for the new lens / distance).
+    A rig built from a copy of the user's camera switches to the orbit camera.
+    """
+    st, _dome = _require_rig()
+    cam, root = _node(P + "cam"), _node(P + "root")
+    if cam is None or root is None:
+        raise RuntimeError("Rig camera missing — rebuild the rig.")
+    cur = camera_state()
+    cur.update({k: float(v) for k, v in opts.items() if k in CAM_KEYS and v is not None})
+    assets = [a for a in (st.assets if hasattr(st, "assets") else []) if rt.isValidNode(a)]
+    if not assets:
+        raise RuntimeError("The rig lost its asset — rebuild the rig.")
+    preset = _rig_preset(st)
+    bmin, bmax = _bounds(assets)
+    frame, used = camera_frame_custom(bmin, bmax, preset, _render_aspect(), cur)
+    start = rt.animationRange.start
+    with pymxs.undo(False), pymxs.animate(False), pymxs.attime(start):
+        # the asset bounds are world space at the first frame: root has no turn there
+        cam.transform = _cam_matrix(frame)
+        set_prop(cam, "fovType", 1)
+        cam.fov = math.degrees(frame.hfov)
+    rt.setUserProp(st, UP_CAM, json.dumps({k: used[k] for k in CAM_KEYS}))
+    rt.setUserProp(st, UP_CAM_SRC, "")
+    rt.setUserProp(st, UP_DIST, frame.distance)
+    if refs:
+        update_refs()
+    rt.redrawViews()
+    return used
+
+
 def _animate_turntable(root_name, spin_name, timing):
     """
     Object pass: the root (camera + refs + dome + ground) orbits 360° -> the asset turns
@@ -347,6 +466,7 @@ def hdri_state():
     return {
         "hdri": None if is_undefined(h) else str(h),
         "rotation": _prop_float(st, UP_ROT, 0.0),
+        "rotation_default": _prop_float(st, UP_ROT_DEF, 0.0),
         "exposure": _prop_float(st, UP_EV, 0.0),
         "base_intensity": _prop_float(st, UP_BASE, 1.0),
         "bg_visible": _bg_mode(st) == "hdri",
@@ -457,6 +577,7 @@ def set_hdri(hdri, keep_adjustments=False):
     base = hdri.intensity * float(preset["light"].get("intensity", 1.0))
     rt.setUserProp(st, UP_BASE, base)
     _tag_hdri(st, hdri)
+    rt.setUserProp(st, UP_ROT_DEF, hdri.rotation_offset)
     if keep_adjustments:
         set_exposure(_prop_float(st, UP_EV, 0.0))
     else:
@@ -488,6 +609,7 @@ def save_hdri_defaults():
     preset = core.load_preset("turntable_default" if is_undefined(pname) else str(pname))
     rt.setUserProp(st, UP_BASE, intensity * float(preset["light"].get("intensity", 1.0)))
     rt.setUserProp(st, UP_EV, 0.0)
+    rt.setUserProp(st, UP_ROT_DEF, state["rotation"])
     return {"rotation_offset_deg": state["rotation"], "intensity": intensity}
 
 
@@ -720,7 +842,7 @@ def set_background_color(rgb):
 
 
 def build(hdri, preset_name="turntable_default", nodes=None, set_viewport=True,
-          overrides=None):
+          overrides=None, camera=None, live=None):
     """
     Builds (or rebuilds) the lookdev rig around `nodes` (default: selection).
 
@@ -730,6 +852,10 @@ def build(hdri, preset_name="turntable_default", nodes=None, set_viewport=True,
     hdri: library name, path to an .exr/.hdr, or core.HDRI.
     overrides: dict merged over the preset for this build only,
                e.g. {"turntable": {"enabled": False}, "ground": {"shadow_catcher": False}}.
+    camera: rig camera options {orbit, elevation, distance, focal} (see camera_frame_custom);
+            missing keys = preset. Ignored when a camera is selected with the asset.
+    live: dome settings to start from, so a rebuild keeps them:
+          {"rotation_delta": degrees over the HDRI's default rotation, "exposure": EV}.
     Returns a dict with the created nodes and the log of properties that could not be set.
     """
     src = list(nodes) if nodes is not None else list(rt.selection)
@@ -744,10 +870,11 @@ def build(hdri, preset_name="turntable_default", nodes=None, set_viewport=True,
     aspect = _render_aspect()
 
     bmin, bmax = _bounds(geo)
+    cam_used = None
     if user_cam is not None:
         frame = _frame_from_camera(user_cam, bmin, bmax, aspect)
     else:
-        frame = core.camera_frame(bmin, bmax, preset, aspect, up_axis=UP_AXIS)
+        frame, cam_used = camera_frame_custom(bmin, bmax, preset, aspect, camera)
     cast_shadows = bool(preset["refs"].get("cast_shadows", False))
 
     rig = {"adapter": adapter.name, "hdri": hdri.name, "preset": preset["_name"],
@@ -821,15 +948,24 @@ def build(hdri, preset_name="turntable_default", nodes=None, set_viewport=True,
         # References (balls + chart), parented to the camera
         rt.setUserProp(store, UP_DIST, frame.distance)
         rt.setUserProp(store, UP_RADIUS, frame.radius)
+        rt.setUserProp(store, UP_CAM, json.dumps(cam_used) if cam_used else "")
+        rt.setUserProp(store, UP_CAM_SRC, str(user_cam.name) if user_cam is not None else "")
         rig["refs"] = _build_refs(adapter, frame, preset, cam, keep)
         rt.setUserProp(store, UP_REFS, json.dumps(_refs_settings(preset)))
 
         # HDRI rotation + turntable
-        _set_z_rotation(dome.name, hdri.rotation_offset)
+        live = live or {}
+        rot = hdri.rotation_offset + float(live.get("rotation_delta") or 0.0)
+        rot = (rot + 180.0) % 360.0 - 180.0
+        ev = float(live.get("exposure") or 0.0)
+        _set_z_rotation(dome.name, rot)
         _tag_hdri(store, hdri)
-        rt.setUserProp(store, UP_ROT, hdri.rotation_offset)
-        rt.setUserProp(store, UP_EV, 0.0)
+        rt.setUserProp(store, UP_ROT, rot)
+        rt.setUserProp(store, UP_ROT_DEF, hdri.rotation_offset)
+        rt.setUserProp(store, UP_EV, ev)
         rt.setUserProp(store, UP_BASE, intensity)
+        if ev:
+            adapter.set_dome_intensity(dome, intensity * (2.0 ** ev))
         rt.setUserProp(store, UP_BG, 1)
         if preset["turntable"].get("enabled", True):
             timing = core.turntable_timing(preset)

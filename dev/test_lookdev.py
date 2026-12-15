@@ -243,6 +243,9 @@ class _Undo:
 pymxs = types.ModuleType("pymxs")
 pymxs.runtime = rt
 pymxs.undo = _Undo
+pymxs.animate = _Undo          # with pymxs.animate(False) / pymxs.attime(t): no keys in the fake
+pymxs.attime = _Undo
+rt.animationRange = types.SimpleNamespace(start=1001, end=1240)
 sys.modules["pymxs"] = pymxs
 
 sys.path.insert(0, os.path.join(REPO, "maintools"))
@@ -477,6 +480,64 @@ rig = builder.build("studio_a", overrides={"ground": {"shadow_catcher": False},
                                            "clay": {"enabled": True}})
 check("no shadow catcher when disabled", rt.getNodeByName("LKD_shadow_catcher") is UNDEF)
 check("clay from preset on build", builder.clay_is_on() and asset.material.name == "LKD_mtl_clay")
+builder.remove_rig()
+
+# 5b. camera options: orbit / height / distance / zoom, on build and live
+rt.selection = [asset]
+rig = builder.build("studio_a")
+cam = rt.getNodeByName("LKD_cam")
+auto = rig["frame"]
+check("camera: default = preset framing (front, -Y)", abs(auto.position[0] - auto.target[0]) < 1e-6
+      and auto.position[1] < auto.target[1] and builder.camera_state()["orbit"] == 0.0
+      and builder.camera_state()["distance"] == 100.0, builder.camera_state())
+d0, fov0 = auto.distance, cam.fov
+builder.remove_rig()
+rig = builder.build("studio_a", camera={"orbit": 90, "elevation": 30, "distance": 50, "focal": 100})
+f = rig["frame"]
+c = f.target
+check("camera build: orbit 90 starts on +X", f.position[0] - c[0] > 0 and abs(f.position[1] - c[1]) < 1e-6,
+      (f.position, c))
+horiz = math.hypot(f.position[0] - c[0], f.position[1] - c[1])
+check("camera build: height 30°", abs(math.degrees(math.atan2(f.position[2] - c[2], horiz)) - 30) < 1e-6)
+d_auto30 = builder.camera_frame_custom(*builder._bounds([asset]), core.load_preset("turntable_default"),
+                                       builder._render_aspect(), {"elevation": 30})[0].distance
+check("camera build: distance 50 % of the automatic one", abs(f.distance - d_auto30 * 0.5) < 1e-6)
+cam = rt.getNodeByName("LKD_cam")
+check("camera build: 100 mm lens", abs(cam.fov - math.degrees(2 * math.atan(18.0 / 100))) < 1e-6, cam.fov)
+check("camera build: options stored on the rig", builder.camera_state() == {
+      "orbit": 90.0, "elevation": 30.0, "distance": 50.0, "focal": 100.0, "source": None},
+      builder.camera_state())
+EXECUTED.clear()
+before = len(SCENE)
+builder.set_camera(focal=35)
+check("camera live: zoom changes only the FOV (camera stays)",
+      abs(cam.fov - math.degrees(2 * math.atan(18.0 / 35))) < 1e-6
+      and abs(cam.transform.row4.x - f.position[0]) < 1e-6 and rt.getNodeByName("LKD_cam") is cam)
+check("camera live: refs re-laid, rig kept", len(SCENE) == before
+      and rt.getNodeByName("LKD_chrome").parent is cam)
+builder.set_camera(refs=False, orbit=0, distance=100)
+check("camera live: back to the front, full distance",
+      abs(cam.transform.row4.x - c[0]) < 1e-6 and cam.transform.row4.y < c[1]
+      and abs(builder._prop_float(builder._store(), builder.UP_DIST, 0) - d_auto30) < 1e-6)
+check("camera live: dist used by the refs follows", builder.camera_state()["distance"] == 100.0)
+
+# 5c. dome values carried into a rebuild (Delete rig + Build keeps them)
+builder.set_rotation(45 + 20)                     # studio_a default is 45
+builder.set_exposure(1.5)
+st = builder.hdri_state()
+check("rotation default stored", st["rotation_default"] == 45 and st["rotation"] == 65)
+builder.remove_rig()
+rig = builder.build("studio_a", live={"rotation_delta": 20, "exposure": 1.5})
+st = builder.hdri_state()
+dome = rt.getNodeByName("LKD_dome")
+check("rebuild: rotation and EV kept", st["rotation"] == 65 and st["exposure"] == 1.5
+      and abs(dome.multiplier - 2.0 * 2 ** 1.5) < 1e-9, (st, dome.multiplier))
+builder.remove_rig()
+rig = builder.build("exterior_b", live={"rotation_delta": 20, "exposure": 0})
+off_b = core.find_hdri("exterior_b", core.HDRI_DIR).rotation_offset   # 12.5 after "save default" above
+check("rebuild on another HDRI: same turn over its own default",
+      builder.hdri_state()["rotation"] == off_b + 20 and builder.hdri_state()["rotation_default"] == off_b,
+      builder.hdri_state())
 builder.remove_rig()
 
 # 6. Arnold
@@ -809,6 +870,57 @@ if _QtW is not None:
           ui._same_path(dlg2._root, os.path.join(shot3, "hdri")) and dlg2.cmb_library.itemText(0) == "Project · hdri")
     dlg2.close()
     builder.remove_rig()
+
+# 13. dialog: camera sliders, settings kept through Delete + Build, Reset
+if _QtW is not None:
+    rt.maxFilePath = ""
+    rt.renderers.current = _renderer("V_Ray_7")
+    rt.selection = [asset]
+    dlg = ui.LookdevRigDialog()
+    dlg.set_mode(ui.MODE_HDRI)
+    check("dialog cam: sliders on with no rig", dlg.row_orbit.isEnabled() and dlg.row_rot.isEnabled()
+          and dlg.row_focal.value() == 50.0 and dlg.row_dist.value() == 100.0)
+    dlg.row_orbit.spin.setValue(-60)
+    dlg.row_focal.spin.setValue(85)
+    h = dlg._current_hdri()
+    dlg.row_rot.spin.setValue(h.rotation_offset + 30)
+    dlg.row_ev.spin.setValue(-1.0)
+    dlg.on_build()
+    cs, st = builder.camera_state(), builder.hdri_state()
+    check("dialog cam: build uses the sliders", cs["orbit"] == -60 and cs["focal"] == 85
+          and abs(st["rotation"] - (h.rotation_offset + 30)) < 1e-6 and st["exposure"] == -1.0, (cs, st))
+    dlg.row_dist.spin.setValue(70)                       # live on the rig
+    check("dialog cam: live distance", builder.camera_state()["distance"] == 70)
+    dlg._refs_after_camera()
+    dlg.on_remove()
+    check("dialog cam: after Delete the sliders keep their values",
+          dlg.row_orbit.value() == -60 and dlg.row_dist.value() == 70 and dlg.row_ev.value() == -1.0
+          and abs(dlg.row_rot.value() - (h.rotation_offset + 30)) < 1e-6)
+    dlg.on_build()
+    cs, st = builder.camera_state(), builder.hdri_state()
+    check("dialog cam: Delete + Build gives the same rig", cs["orbit"] == -60 and cs["distance"] == 70
+          and cs["focal"] == 85 and abs(st["rotation"] - (h.rotation_offset + 30)) < 1e-6
+          and st["exposure"] == -1.0, (cs, st))
+    dlg.close()
+    dlg3 = ui.LookdevRigDialog()
+    builder.remove_rig()
+    dlg3._sync_live()
+    check("dialog cam: remembered after closing the window",
+          dlg3.row_orbit.value() == -60 and dlg3.row_focal.value() == 85 and dlg3.row_ev.value() == -1.0)
+    dlg3.chk_grey.setChecked(False)
+    dlg3.on_build()
+    dlg3.on_reset()
+    cs, st = builder.camera_state(), builder.hdri_state()
+    check("dialog reset: sliders back to the preset", dlg3.row_orbit.value() == 0
+          and dlg3.row_focal.value() == 50 and dlg3.row_dist.value() == 100 and dlg3.row_ev.value() == 0
+          and dlg3.chk_grey.isChecked())
+    check("dialog reset: the rig follows", cs["orbit"] == 0 and cs["focal"] == 50 and cs["distance"] == 100
+          and st["exposure"] == 0 and st["rotation"] == st["rotation_default"]
+          and "grey18" in builder.refs_state()["items"], (cs, st))
+    builder.remove_rig()
+    dlg3.on_reset()
+    check("dialog reset: works with no rig", dlg3.row_orbit.value() == 0 and "next Build" in dlg3._history[-1][1])
+    dlg3.close()
 
 if not os.environ.get("LOOKDEV_TEST_KEEP"):
     shutil.rmtree(tmp, ignore_errors=True)

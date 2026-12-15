@@ -1,5 +1,20 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.20.0
+- **Lookdev Rig 0.8.0 · Camera · live**: Orbit (where the turntable starts, 0 = front), Height (degrees
+  above the asset centre), Distance (dolly, % of the automatic framing) and Zoom (lens in mm, the camera
+  doesn't move). They set the next Build and, with a rig built, move LKD_cam live at the first
+  turntable frame; balls and chart are re-laid once the slider rests, same size on screen. With a
+  camera selected with the asset the rig still copies it; moving a slider switches to the orbit camera
+- **Settings kept through Delete rig + Build**: camera sliders, dome rotation (as a turn over the
+  HDRI's own default, so it carries to another HDRI), exposure and background stay in the window and
+  in `lookdev_rig.ini`; the sliders work with no rig too
+- **Reset** next to Delete rig: camera, references, dome, turntable / shadow catcher back to the
+  preset's defaults, on the rig too if it is built (clay is left as it is)
+- Scrollbars of the HDRI grid and the panel: cyan handle, bright while you drag it
+- `dev/test_lookdev.py`: camera options on build and live, dome values carried into a rebuild,
+  dialog Delete + Build / Reset (148)
+
 ## v2.19.0
 - **Pipeline Setup unified** with Nuke, Maya, Houdini and Blender — same pages, same file:
   - **Project**: root, prefix and **folder filters** like VFX Explorer — Sequence Show `[0-9]*` / Hide

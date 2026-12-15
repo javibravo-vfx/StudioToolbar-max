@@ -8,11 +8,13 @@ Layout in the spirit of Studio Library:
     top bar      search · renderer · refresh library · open folder
     sidebar      All / Missing preview / tags from the sidecars
     grid         HDRI thumbnails — size from the slider or Ctrl + mouse wheel
-    right panel  preview (scales with the panel), RIG options, DOME · LIVE controls
+    right panel  preview (scales with the panel), RIG options, CAMERA · LIVE (orbit, height,
+                 distance, zoom), REFERENCES, DOME · LIVE controls
     status bar   last message (click for history) · thumbnail size
 
 Window position / size, panel sizes, thumbnail size, filter, preset, last HDRI and the rig
-options are remembered per user in ~/.studio-toolbar/lookdev_rig.ini.
+options — camera and dome sliders included, so Delete rig + Build gives the same rig — are
+remembered per user in ~/.studio-toolbar/lookdev_rig.ini. Reset puts them back to the defaults.
 """
 
 import configparser
@@ -114,9 +116,15 @@ QCheckBox::indicator {{ width: 12px; height: 12px; border: 1px solid {borderhi};
 QCheckBox::indicator:checked {{ background: {accentbg}; border-color: {accent}; }}
 QSplitter::handle {{ background-color: {border}; }}
 QSplitter::handle:horizontal {{ width: 2px; }}
-QScrollBar:vertical {{ background: {bg}; width: 10px; margin: 0; }}
-QScrollBar::handle:vertical {{ background: #3a3a3a; min-height: 24px; border-radius: 4px; margin: 2px; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+QScrollBar:vertical {{ background: {bg}; width: 12px; margin: 0; border-left: 1px solid {border}; }}
+QScrollBar::handle:vertical {{ background: {accentbg}; min-height: 28px; border-radius: 4px; margin: 2px; }}
+QScrollBar::handle:vertical:hover, QScrollBar::handle:vertical:pressed {{ background: {accent}; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+QScrollBar:horizontal {{ background: {bg}; height: 12px; margin: 0; border-top: 1px solid {border}; }}
+QScrollBar::handle:horizontal {{ background: {accentbg}; min-width: 28px; border-radius: 4px; margin: 2px; }}
+QScrollBar::handle:horizontal:hover, QScrollBar::handle:horizontal:pressed {{ background: {accent}; }}
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QMenu {{ background-color: {panel}; color: {text}; border: 1px solid {border}; }}
 QMenu::item {{ padding: 5px 20px 5px 10px; }}
 QMenu::item:selected {{ background-color: {selbg}; color: {seltext}; }}
@@ -475,6 +483,8 @@ class LookdevRigDialog(QtWidgets.QDialog):
         self._history = []
         self._thumb = THUMB_DEFAULT
         self._settings = load_settings()
+        self._rot_delta = self._float_setting("rot_delta", 0.0)   # dome turn over the HDRI default
+        self._refs_timer = None
         self._mode = self._settings.get("mode", MODE_HDRI)
         if self._mode not in (MODE_HDRI, MODE_LIGHTS):
             self._mode = MODE_HDRI
@@ -806,9 +816,38 @@ class LookdevRigDialog(QtWidgets.QDialog):
         b_remove = QtWidgets.QPushButton("Delete rig")
         b_remove.setToolTip("Deletes the rig and its layer; restores materials and scene background")
         b_remove.clicked.connect(self.on_remove)
+        b_reset = QtWidgets.QPushButton("Reset")
+        b_reset.setToolTip("Camera, references, dome and options back to the defaults\n"
+                           "(preset values; on the rig too, if it is built). Clay is left as it is")
+        b_reset.clicked.connect(self.on_reset)
         brow.addWidget(self.b_build, 1)
         brow.addWidget(b_remove)
+        brow.addWidget(b_reset)
         v.addLayout(brow)
+
+        # ── CAMERA · LIVE ──
+        v.addWidget(_section("Camera · live"))
+        g = self._grid()
+        self.row_orbit = _SliderRow(-180.0, 180.0, 1.0, 1, "°")
+        self.row_orbit.setToolTip("Angle around the asset where the turntable starts (0 = front)")
+        self.row_elev = _SliderRow(-30.0, 80.0, 1.0, 1, "°")
+        self.row_elev.setToolTip("Camera height: degrees above the asset centre")
+        self.row_dist = _SliderRow(20.0, 300.0, 1.0, 0, " %")
+        self.row_dist.setToolTip("Dolly: % of the automatic framing distance (less = closer)")
+        self.row_focal = _SliderRow(12.0, 300.0, 1.0, 0, " mm")
+        self.row_focal.setToolTip("Zoom: lens in mm — the camera stays where it is")
+        self._cam_rows = (("orbit", self.row_orbit, "Orbit"), ("elevation", self.row_elev, "Height"),
+                          ("distance", self.row_dist, "Distance"), ("focal", self.row_focal, "Zoom"))
+        w = max(r.spin.maximumWidth() for _k, r, _t in self._cam_rows)
+        for i, (key, row, text) in enumerate(self._cam_rows):
+            row.spin.setFixedWidth(w)
+            row.valueChanged.connect(lambda val, k=key: self.on_camera(k, val))
+            g.addWidget(self._form_label(text), i, 0)
+            g.addWidget(row, i, 1)
+        v.addLayout(g)
+        self.lbl_cam_live = _ElidedLabel()
+        self.lbl_cam_live.setObjectName("dim")
+        v.addWidget(self.lbl_cam_live)
 
         # ── REFERENCES ──
         v.addWidget(_section("References"))
@@ -851,8 +890,9 @@ class LookdevRigDialog(QtWidgets.QDialog):
         self.row_ev.valueChanged.connect(self.on_exposure)
         g.addWidget(self._form_label("Rotation"), 0, 0)
         g.addWidget(self.row_rot, 0, 1)
-        w = max(self.row_rot.spin.maximumWidth(), self.row_ev.spin.maximumWidth())
-        for r in (self.row_rot, self.row_ev):
+        w = max([self.row_rot.spin.maximumWidth(), self.row_ev.spin.maximumWidth()]
+                + [r.spin.maximumWidth() for _k, r, _t in self._cam_rows])
+        for r in (self.row_rot, self.row_ev) + tuple(r for _k, r, _t in self._cam_rows):
             r.spin.setFixedWidth(w)                 # value boxes line up
         g.addWidget(self._form_label("Exposure"), 1, 0)
         g.addWidget(self.row_ev, 1, 1)
@@ -961,6 +1001,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         except (KeyError, ValueError):
             pass
         self._paint_bg_button()
+        self._restore_live_values()
         for chk, key, default in ((self.chk_turntable, "turntable", "1"),
                                   (self.chk_ground, "ground", "1"),
                                   (self.chk_chrome, "chrome", "1"),
@@ -969,6 +1010,31 @@ class LookdevRigDialog(QtWidgets.QDialog):
             chk.blockSignals(True)
             chk.setChecked(s.get(key, default) == "1")
             chk.blockSignals(False)
+
+    def _float_setting(self, key, default):
+        try:
+            return float(self._settings.get(key, default))
+        except (TypeError, ValueError):
+            return default
+
+    def _cam_defaults(self):
+        return builder.camera_defaults(core.load_preset(self._settings.get("preset") or "turntable_default")
+                                       if not self.cmb_preset.count() else core.load_preset(self._preset_id()))
+
+    def _restore_live_values(self):
+        """Camera and dome sliders as they were last time (Delete rig + Build keeps them)."""
+        d = self._cam_defaults()
+        for key, row, _t in self._cam_rows:
+            row._default = d[key]
+            row.set_value(self._float_setting("cam_" + key, d[key]))
+        self.row_ev.set_value(self._float_setting("ev", 0.0))
+        mode = self._settings.get("bg_mode", "hdri")
+        self.cmb_bg.blockSignals(True)
+        self.cmb_bg.setCurrentIndex(max(0, self.cmb_bg.findData(mode)))
+        self.cmb_bg.blockSignals(False)
+
+    def _camera_values(self):
+        return {key: row.value() for key, row, _t in self._cam_rows}
 
     def _ensure_on_screen(self):
         """Saved position off every screen (monitor unplugged…) → centre the window."""
@@ -1002,6 +1068,16 @@ class LookdevRigDialog(QtWidgets.QDialog):
                       corner=self.cmb_corner.currentData(),
                       chart=self.cmb_chart.currentData() or "",
                       bg_color=",".join("%.6f" % c for c in self._bg_color))
+        self._save_live_values()
+
+    def _save_live_values(self):
+        if self._loading:
+            return
+        vals = {"cam_" + k: "%.4f" % v for k, v in self._camera_values().items()}
+        vals.update(rot_delta="%.4f" % self._rot_delta, ev="%.4f" % self.row_ev.value(),
+                    bg_mode=self.cmb_bg.currentData() or "hdri")
+        self._settings.update(vals)
+        save_settings(**vals)
 
     def _save_selection(self):
         if self._loading:
@@ -1243,11 +1319,20 @@ class LookdevRigDialog(QtWidgets.QDialog):
         """Live controls follow the built rig; disabled when there is none."""
         state = builder.hdri_state()
         on = state is not None
-        for w in (self.row_rot, self.row_ev, self.cmb_bg, self.b_save_default):
-            w.setEnabled(on)
+        self.b_save_default.setEnabled(on)     # sliders stay on: without a rig they set the next build
         if on:
+            self.row_rot._default = state["rotation_default"]
             self.row_rot.set_value(state["rotation"])
+            self._rot_delta = state["rotation"] - state["rotation_default"]
             self.row_ev.set_value(state["exposure"])
+            cam = builder.camera_state()
+            if cam is not None and not cam["source"]:
+                for key, row, _t in self._cam_rows:
+                    row.set_value(cam[key])
+                self.lbl_cam_live.setText("Acting on the rig camera  ·  turntable starts here")
+            elif cam is not None:
+                self.lbl_cam_live.setText("Copy of %s  ·  a slider switches to the orbit camera"
+                                          % cam["source"])
             self.cmb_bg.blockSignals(True)
             self.cmb_bg.setCurrentIndex(max(0, self.cmb_bg.findData(state["bg_mode"])))
             self.cmb_bg.blockSignals(False)
@@ -1269,7 +1354,12 @@ class LookdevRigDialog(QtWidgets.QDialog):
                         cmb.setCurrentIndex(i)
                         cmb.blockSignals(False)
         else:
-            self.lbl_live.setText("Build the rig to adjust the dome live")
+            h = self._current_hdri()
+            off = h.rotation_offset if (h and not self._lights()) else 0.0
+            self.row_rot._default = off
+            self.row_rot.set_value((off + self._rot_delta + 180.0) % 360.0 - 180.0)
+            self.lbl_live.setText("No rig  ·  these values are used by the next Build")
+            self.lbl_cam_live.setText("No rig  ·  used by the next Build (not with a selected camera)")
         self.b_bg_color.setEnabled(self.cmb_bg.currentData() == "color" or not on)
         h = self._current_hdri()
         blur_item = self.cmb_bg.model().item(1)
@@ -1510,7 +1600,10 @@ class LookdevRigDialog(QtWidgets.QDialog):
         if self._lights():                     # browsing light textures never touches the rig
             return
         state = builder.hdri_state()
-        if state is None or (state["hdri"] == h.name and not force):
+        if state is None:
+            self._sync_live()                   # rotation shown = this HDRI's default + your turn
+            return
+        if state["hdri"] == h.name and not force:
             return
         try:
             builder.set_hdri(h)
@@ -1570,6 +1663,14 @@ class LookdevRigDialog(QtWidgets.QDialog):
                 self._status("Background colour: %s" % exc, C_ERR)
 
     def on_rotation(self, value):
+        state = builder.hdri_state()
+        if state is None:
+            h = self._current_hdri()
+            self._rot_delta = value - (h.rotation_offset if (h and not self._lights()) else 0.0)
+            self._save_live_values()
+            return
+        self._rot_delta = value - state["rotation_default"]
+        self._save_live_values()
         try:
             builder.set_rotation(value)
             rt.redrawViews()
@@ -1577,14 +1678,47 @@ class LookdevRigDialog(QtWidgets.QDialog):
             self._status("Rotation: %s" % exc, C_ERR)
 
     def on_exposure(self, value):
+        self._save_live_values()
+        if builder.hdri_state() is None:
+            return
         try:
             builder.set_exposure(value)
         except Exception as exc:  # noqa: BLE001
             self._status("Exposure: %s" % exc, C_ERR)
 
+    def on_camera(self, key, value):
+        self._save_live_values()
+        if self._loading or builder.hdri_state() is None:
+            return
+        try:
+            builder.set_camera(refs=False, **{key: value})
+        except Exception as exc:  # noqa: BLE001
+            self._status("Camera: %s" % exc, C_ERR)
+            return
+        self.lbl_cam_live.setText("Acting on the rig camera  ·  turntable starts here")
+        if self._refs_timer is None:               # balls / chart re-laid once the slider rests
+            self._refs_timer = QtCore.QTimer(self)
+            self._refs_timer.setSingleShot(True)
+            self._refs_timer.setInterval(350)
+            self._refs_timer.timeout.connect(self._refs_after_camera)
+        self._refs_timer.start()
+
+    def _refs_after_camera(self):
+        if builder.hdri_state() is None:
+            return
+        try:
+            builder.update_refs()
+        except Exception as exc:  # noqa: BLE001
+            self._status("References: %s" % exc, C_ERR)
+            return
+        v = self._camera_values()
+        self._status("Camera  ·  orbit %.0f°  ·  height %.0f°  ·  distance %.0f %%  ·  %.0f mm"
+                     % (v["orbit"], v["elevation"], v["distance"], v["focal"]), C_OK)
+
     def on_background_mode(self):
         mode = self.cmb_bg.currentData()
         self.b_bg_color.setEnabled(mode == "color")
+        self._save_live_values()
         if self._loading or builder.hdri_state() is None:
             return
         try:
@@ -1774,7 +1908,10 @@ class LookdevRigDialog(QtWidgets.QDialog):
         }
         self._update_camera_label()
         try:
-            rig = builder.build(hdri, preset_name, overrides=overrides)
+            rig = builder.build(hdri, preset_name, overrides=overrides,
+                                camera=self._camera_values(),
+                                live={"rotation_delta": self._rot_delta,
+                                      "exposure": self.row_ev.value()})
         except Exception as exc:  # noqa: BLE001
             self._status(str(exc), C_ERR)
             return
@@ -1806,7 +1943,56 @@ class LookdevRigDialog(QtWidgets.QDialog):
         rt.redrawViews()
         self._sync_clay()
         self._sync_live()
-        self._status("Rig deleted  ·  asset materials restored", C_OK)
+        self._status("Rig deleted  ·  asset materials restored  ·  settings kept for the next Build", C_OK)
+
+    def on_reset(self):
+        """Sliders and options back to the defaults (the preset's), on the rig too if it is built."""
+        preset = core.load_preset(self._preset_id())
+        cam = builder.camera_defaults(preset)
+        rig = builder.hdri_state() is not None
+        self._loading = True
+        try:
+            for key, row, _t in self._cam_rows:
+                row._default = cam[key]
+                row.set_value(cam[key])
+            self._rot_delta = 0.0
+            self.row_ev.set_value(0.0)
+            self.cmb_bg.setCurrentIndex(max(0, self.cmb_bg.findData(
+                (preset.get("background") or {}).get("mode", "hdri"))))
+            self.chk_turntable.setChecked(bool(preset["turntable"].get("enabled", True)))
+            self.chk_ground.setChecked(bool(preset["ground"].get("shadow_catcher", True)))
+            items = preset["refs"].get("items", list(core.REF_ITEMS))
+            for chk, key in ((self.chk_chrome, "chrome"), (self.chk_grey, "grey18"),
+                             (self.chk_chart, "colorchecker")):
+                chk.setChecked(key in items)
+            self.cmb_corner.setCurrentIndex(max(0, self.cmb_corner.findData(
+                preset["refs"].get("corner", "bottom_right"))))
+            self.cmb_chart.setCurrentIndex(max(0, self.cmb_chart.findData(
+                preset["refs"].get("chart") or core.DEFAULT_CHART)))
+        finally:
+            self._loading = False
+        self._save_options()
+        if not rig:
+            self._sync_live()
+            self._status("Reset  ·  defaults of %s for the next Build" % self.cmb_preset.currentText(), C_OK)
+            return
+        try:
+            builder.set_camera(refs=False, **cam)
+            st = builder.hdri_state()
+            builder.set_rotation(st["rotation_default"])
+            builder.set_exposure(0.0)
+            if st["bg_mode"] != self.cmb_bg.currentData():
+                builder.set_background_mode(self.cmb_bg.currentData(), color=self._bg_color)
+            v = self._refs_values()
+            builder.update_refs(items=v["items"], corner=v["corner"], chart=v["chart"])
+        except Exception as exc:  # noqa: BLE001
+            self._status("Reset: %s" % exc, C_ERR)
+            self._sync_live()
+            return
+        rt.redrawViews()
+        self._sync_live()
+        self._status("Reset  ·  rig back to the defaults of %s (turntable / shadow catcher apply on the next Build)"
+                     % self.cmb_preset.currentText(), C_OK)
 
 
 def show():

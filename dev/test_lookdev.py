@@ -540,6 +540,147 @@ check("rebuild on another HDRI: same turn over its own default",
       builder.hdri_state())
 builder.remove_rig()
 
+# 5d. turntable from the window: start, frames, direction — on build and live
+rt.selection = [asset]
+EXECUTED.clear()
+rig = builder.build("studio_a", turntable={"start_frame": 1, "object_frames": 48, "hdri_frames": 0,
+                                           "object_spin": "cw"})
+ms = "\n".join(EXECUTED)
+check("turntable build: object turn 1-49 clockwise, no HDRI turn",
+      "at time 1  root.rotation.controller.Z_Rotation = 0.0" in ms
+      and "at time 49 root.rotation.controller.Z_Rotation = 360.0" in ms
+      and "spin.rotation.controller.Z_Rotation = 360" not in ms and "interval 1 48" in ms, ms[-600:])
+check("turntable build: range and state", rig["render_range"] == (1, 48)
+      and builder.turntable_state()["object_spin"] == "cw", builder.turntable_state())
+EXECUTED.clear()
+tt = builder.set_turntable(start_frame=1001, object_frames=0, hdri_frames=96, object_spin="ccw")
+ms = "\n".join(EXECUTED)
+check("turntable live: old keys removed, HDRI turn only",
+      "deleteKeys n.rotation.controller[3].controller #allKeys" in ms
+      and "root.rotation.controller.Z_Rotation = -360" not in ms
+      and "at time 1097 spin.rotation.controller.Z_Rotation = -360.0" in ms
+      and tt["render_range"] == (1001, 1096), (tt, ms[-500:]))
+EXECUTED.clear()
+tt = builder.set_turntable(enabled=False)
+check("turntable live: off removes the keys", not tt["enabled"]
+      and any("deleteKeys" in c and "with animate" not in c for c in EXECUTED))
+tt = builder.set_turntable(enabled=True, object_frames=0, hdri_frames=0)
+check("turntable: 0 + 0 frames keeps a 1-frame object turn", tt["object_frames"] == 1)
+builder.remove_rig()
+
+# 5e. From view: the active viewport becomes orbit / height / distance / zoom
+def _view_at(eye, target, hfov_deg):
+    z = builder._vnorm(builder._vsub(eye, target))
+    x = builder._vnorm(builder._vcross((0, 0, 1), z))
+    y = builder._vcross(z, x)
+    m = Matrix3(Point3(*x), Point3(*y), Point3(*z), Point3(*eye))     # camera tm (view -> world)
+    rt.viewport.getTM = lambda: ("INV", m)
+    VIEW["cam"] = types.SimpleNamespace(fov=hfov_deg)
+
+
+rt.inverse = lambda v: v[1] if isinstance(v, tuple) and v[0] == "INV" else ("INV", v)
+rt.viewport.IsPerspView = lambda: True
+rt.selection = [asset]
+pre = core.load_preset("turntable_default")
+auto = core.camera_frame(*builder._bounds([asset]), pre, builder._render_aspect(), up_axis="Z")
+c = auto.target
+d = auto.distance * 0.8
+e, a = math.radians(20), math.radians(-45)
+eye = (c[0] + d * math.cos(e) * math.sin(a), c[1] - d * math.cos(e) * math.cos(a), c[2] + d * math.sin(e))
+_view_at(eye, c, math.degrees(2 * math.atan(18.0 / 85)))
+o = builder.camera_options_from_view(pre)
+check("from view: orbit, height, distance %, lens", abs(o["orbit"] + 45) < 1e-6 and abs(o["elevation"] - 20) < 1e-6
+      and abs(o["distance"] - 80) < 1e-6 and abs(o["focal"] - 85) < 1e-6, o)
+rig = builder.build("studio_a", camera=o)
+check("from view: the rig camera lands on the view", all(abs(rig["frame"].position[i] - eye[i]) < 1e-6
+                                                         for i in range(3)), (rig["frame"].position, eye))
+rt.viewport.IsPerspView = lambda: False
+try:
+    builder.camera_options_from_view(pre)
+    check("from view: refuses an ortho view", False)
+except ValueError:
+    check("from view: refuses an ortho view", True)
+rt.viewport.IsPerspView = lambda: True
+builder.remove_rig()
+
+# 5f. render queue: HDRIs x beauty / clay, each to its own sequence, rig put back after
+rt.rendOutputFilename = os.path.join(tmp, "publish", "SHOT_lighting_v003", "SHOT_lighting_v003_.exr")
+rt.maxFilePath, rt.maxFileName = os.path.join(tmp, "scenes") + os.sep, "SHOT_lighting_v003.max"
+check("render output: from Set Render", builder.render_output_default() == (
+      os.path.join(tmp, "publish", "SHOT_lighting_v003"), "SHOT_lighting_v003", "_", ".exr"),
+      builder.render_output_default())
+rt.selection = [asset]
+builder.build("studio_a", turntable={"start_frame": 1001, "object_frames": 120, "hdri_frames": 120})
+builder.set_rotation(45 + 10)
+builder.set_exposure(0.5)
+RENDERS = []
+_exec = rt.execute
+
+
+def _exec_spy(code):
+    if code.lstrip("(\n ").startswith("local c = false") or "render camera:" in code:
+        RENDERS.append((code, builder.hdri_state()["hdri"], builder.hdri_state()["rotation"],
+                        builder.hdri_state()["exposure"], builder.clay_is_on()))
+        return False
+    return _exec(code)
+
+
+class _ElMgr:
+    def __init__(self):
+        self.els = [types.SimpleNamespace(enabled=True, elementName="VRayReflection"),
+                    types.SimpleNamespace(enabled=False, elementName="VRayZDepth")]
+        self.files = ["T:/old/refl_.exr", "T:/old/z_.exr"]
+    def NumRenderElements(self): return len(self.els)
+    def GetRenderElement(self, i): return self.els[i]
+    def GetRenderElementFilename(self, i): return self.files[i]
+    def SetRenderElementFilename(self, i, f): self.files[i] = f
+
+
+ELMGR = _ElMgr()
+rt.maxOps = types.SimpleNamespace(GetCurRenderElementMgr=lambda: ELMGR)
+EL_AT_RENDER = []
+_exec_spy0 = _exec_spy
+
+
+def _exec_spy(code):  # noqa: F811
+    if "render camera:" in code:
+        EL_AT_RENDER.append(list(ELMGR.files))
+    return _exec_spy0(code)
+
+
+rt.execute = _exec_spy
+steps = []
+res = builder.render_queue(["studio_a", "exterior_b"], ("beauty", "clay"), range_mode="object",
+                           progress=lambda i, n, t: steps.append((i, n, t)))
+rt.execute = _exec
+check("queue: 2 HDRIs x 2 passes = 4 sequences", len(RENDERS) == 4 and len(res["done"]) == 4, len(RENDERS))
+check("queue: object turn frames", all("fromframe:1001 toframe:1120" in r[0] for r in RENDERS)
+      and res["frames"] == (1001, 1120))
+check("queue: clay only on the clay pass", [r[4] for r in RENDERS] == [False, True, False, True])
+off_b = core.find_hdri("exterior_b", core.HDRI_DIR).rotation_offset
+check("queue: same turn and EV on each HDRI", [r[1] for r in RENDERS] == ["studio_a"] * 2 + ["exterior_b"] * 2
+      and abs(RENDERS[0][2] - 55) < 1e-6 and abs(RENDERS[2][2] - (off_b + 10)) < 1e-6
+      and all(r[3] == 0.5 for r in RENDERS), [(r[1], r[2], r[3]) for r in RENDERS])
+exp = os.path.join(tmp, "publish", "SHOT_lighting_v003", "SHOT_lighting_v003_exterior_b_clay",
+                   "SHOT_lighting_v003_exterior_b_clay_.exr")
+check("queue: one folder per HDRI and pass, Set Render naming", res["done"][3] == exp
+      and os.path.isdir(os.path.dirname(exp)), res["done"][3])
+st = builder.hdri_state()
+check("queue: rig put back (HDRI, rotation, EV, clay)", st["hdri"] == "studio_a" and abs(st["rotation"] - 55) < 1e-6
+      and st["exposure"] == 0.5 and not builder.clay_is_on(), st)
+check("queue: render elements that are on go to each folder, then back",
+      EL_AT_RENDER[1][0].endswith(os.path.join("SHOT_lighting_v003_studio_a_clay",
+                                               "SHOT_lighting_v003_studio_a_clay_VRayReflection_.exr"))
+      and EL_AT_RENDER[1][1] == "T:/old/z_.exr" and ELMGR.files == ["T:/old/refl_.exr", "T:/old/z_.exr"],
+      (EL_AT_RENDER[1], ELMGR.files))
+check("queue: progress reported", len(steps) == 5 and steps[-1][2] == "done", steps)
+rt.execute = lambda code: True if "render camera:" in code else _exec(code)
+res = builder.render_queue(["studio_a", "exterior_b"], ("beauty",), range_mode="still")
+rt.execute = _exec
+check("queue: a cancelled render stops the queue", res["cancelled"] and len(res["done"]) == 1
+      and res["frames"] == (1001, 1001))
+builder.remove_rig()
+
 # 6. Arnold
 rt.renderers.current = _renderer("Arnold")
 rig = builder.build("studio_a")
@@ -907,13 +1048,43 @@ if _QtW is not None:
     dlg3._sync_live()
     check("dialog cam: remembered after closing the window",
           dlg3.row_orbit.value() == -60 and dlg3.row_focal.value() == 85 and dlg3.row_ev.value() == -1.0)
+    # turntable / queue widgets
+    builder.build(dlg3._current_hdri())
+    dlg3._sync_live()
+    dlg3.sp_obj.setValue(60)
+    dlg3.on_turntable()
+    check("dialog tt: live frames", builder.turntable_state()["object_frames"] == 60
+          and "60 f" in dlg3.lbl_tt.text(), dlg3.lbl_tt.text())
+    dlg3.cmb_spin.setCurrentIndex(dlg3.cmb_spin.findData("cw"))
+    check("dialog tt: live direction", builder.turntable_state()["object_spin"] == "cw")
+    dlg3.grid.clearSelection()
+    for i in range(min(2, dlg3.grid.count())):
+        dlg3.grid.item(i).setSelected(True)
+    dlg3.chk_clay_pass.setChecked(True)
+    check("dialog queue: selected HDRIs x passes", len(dlg3._queue_hdris()) == 2
+          and "4 sequences" in dlg3.b_render.text() and dlg3.b_render.isEnabled(), dlg3.b_render.text())
+    _q = ui.QtWidgets.QMessageBox.question
+    ui.QtWidgets.QMessageBox.question = staticmethod(lambda *a, **k: ui.QtWidgets.QMessageBox.Yes)
+    RENDERS.clear()
+    rt.execute = _exec_spy
+    dlg3.on_render_queue()
+    rt.execute = _exec
+    ui.QtWidgets.QMessageBox.question = _q
+    check("dialog queue: renders and reports", len(RENDERS) == 4 and "done" in dlg3._history[-1][1],
+          dlg3._history[-1][1])
+    dlg3.close()
+    dlg3 = ui.LookdevRigDialog()
+    check("dialog tt/queue: remembered", dlg3.sp_obj.value() == 60 and dlg3.cmb_spin.currentData() == "cw"
+          and dlg3.chk_clay_pass.isChecked())
+    builder.remove_rig()
+    dlg3._sync_live()
     dlg3.chk_grey.setChecked(False)
     dlg3.on_build()
     dlg3.on_reset()
     cs, st = builder.camera_state(), builder.hdri_state()
     check("dialog reset: sliders back to the preset", dlg3.row_orbit.value() == 0
           and dlg3.row_focal.value() == 50 and dlg3.row_dist.value() == 100 and dlg3.row_ev.value() == 0
-          and dlg3.chk_grey.isChecked())
+          and dlg3.chk_grey.isChecked() and dlg3.sp_obj.value() == 120 and dlg3.cmb_spin.currentData() == "ccw")
     check("dialog reset: the rig follows", cs["orbit"] == 0 and cs["focal"] == 50 and cs["distance"] == 100
           and st["exposure"] == 0 and st["rotation"] == st["rotation_default"]
           and "grey18" in builder.refs_state()["items"], (cs, st))

@@ -9,7 +9,9 @@ Layout in the spirit of Studio Library:
     sidebar      All / Missing preview / tags from the sidecars
     grid         HDRI thumbnails — size from the slider or Ctrl + mouse wheel
     right panel  preview (scales with the panel), RIG options, CAMERA · LIVE (orbit, height,
-                 distance, zoom), REFERENCES, DOME · LIVE controls
+                 distance, zoom, From view), TURNTABLE · LIVE (start, frames, direction),
+                 REFERENCES, DOME · LIVE controls, RENDER QUEUE (HDRIs selected in the grid ×
+                 beauty / clay passes)
     status bar   last message (click for history) · thumbnail size
 
 Window position / size, panel sizes, thumbnail size, filter, preset, last HDRI and the rig
@@ -98,11 +100,11 @@ QToolButton#mode {{ padding: 3px 12px; }}
 QToolButton#mode:checked {{ background-color: {accentbg}; border-color: {accent}; color: {seltext}; }}
 QComboBox QAbstractItemView {{ background-color: {panel}; color: {text};
             selection-background-color: {selbg}; border: 1px solid {border}; }}
-QDoubleSpinBox {{ padding-right: 4px; background-color: {bg}; color: {text};
+QDoubleSpinBox, QSpinBox {{ padding-right: 4px; background-color: {bg}; color: {text};
             border: 1px solid {border}; border-radius: 2px; min-height: 18px; }}
-QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button, QSpinBox::up-button, QSpinBox::down-button {{
             subcontrol-origin: border; width: 0px; height: 0px; border: none; }}
-QDoubleSpinBox:disabled {{ color: #4a4a4a; }}
+QDoubleSpinBox:disabled, QSpinBox:disabled {{ color: #4a4a4a; }}
 QSlider::groove:horizontal {{ height: 3px; background: {border}; border-radius: 1px; }}
 QSlider::sub-page:horizontal {{ background: #3d6d75; border-radius: 1px; }}
 QSlider::handle:horizontal {{ background: #a0a0a0; width: 10px; margin: -5px 0; border-radius: 5px; }}
@@ -731,7 +733,9 @@ class LookdevRigDialog(QtWidgets.QDialog):
         self.grid.setWordWrap(True)
         self.grid.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
         self.grid.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.grid.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)   # Ctrl / Shift: render queue
         self.grid.currentItemChanged.connect(self.on_hdri_changed)
+        self.grid.itemSelectionChanged.connect(self._update_queue_label)
         self.grid.itemDoubleClicked.connect(self._on_double_click)
         self.grid.viewport().installEventFilter(self)
         self.grid.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
@@ -785,7 +789,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         g.addWidget(self._form_label("Preset"), 0, 0)
         g.addWidget(self.cmb_preset, 0, 1)
         self.chk_turntable = QtWidgets.QCheckBox("Turntable")
-        self.chk_turntable.setToolTip("Object turn, then HDRI turn — frames and direction from the preset.\n"
+        self.chk_turntable.setToolTip("Object turn, then HDRI turn — start, frames and direction in Turntable · live.\n"
                                       "The asset itself never moves")
         self.chk_ground = QtWidgets.QCheckBox("Shadow catcher")
         self.chk_ground.setToolTip("Ground plane under the asset that only shows shadows")
@@ -845,9 +849,50 @@ class LookdevRigDialog(QtWidgets.QDialog):
             g.addWidget(self._form_label(text), i, 0)
             g.addWidget(row, i, 1)
         v.addLayout(g)
+        crow = QtWidgets.QHBoxLayout()
+        crow.setSpacing(8)
+        self.b_from_view = QtWidgets.QPushButton("From view")
+        self.b_from_view.setToolTip("Frame it by hand in a Perspective / camera viewport, then click: orbit,\n"
+                                    "height, distance and zoom are taken from that view (the rig camera\n"
+                                    "always aims at the asset centre). Needs the asset selected or the rig built")
+        self.b_from_view.clicked.connect(self.on_from_view)
         self.lbl_cam_live = _ElidedLabel()
         self.lbl_cam_live.setObjectName("dim")
-        v.addWidget(self.lbl_cam_live)
+        crow.addWidget(self.b_from_view)
+        crow.addWidget(self.lbl_cam_live, 1)
+        v.addLayout(crow)
+
+        # ── TURNTABLE · LIVE ──
+        v.addWidget(_section("Turntable · live"))
+        g = self._grid()
+        self.sp_start = self._int_spin(-100000, 100000, "Start frame of the turntable")
+        self.sp_obj = self._int_spin(0, 100000, "Frames of the object turn (0 = no object turn)", " f")
+        self.sp_hdri = self._int_spin(0, 100000, "Frames of the HDRI turn after it (0 = no HDRI turn)", " f")
+        self.cmb_spin = QtWidgets.QComboBox()
+        self.cmb_spin.addItem("Counter-clockwise", "ccw")
+        self.cmb_spin.addItem("Clockwise", "cw")
+        self.cmb_spin.setToolTip("Direction the asset turns, seen from above (the HDRI turn follows it)")
+        trow = QtWidgets.QHBoxLayout()
+        trow.setSpacing(6)
+        for lbl, w in (("Object", self.sp_obj), ("HDRI", self.sp_hdri)):
+            t = QtWidgets.QLabel(lbl)
+            t.setObjectName("formlabel")
+            trow.addWidget(t)
+            trow.addWidget(w, 1)
+        g.addWidget(self._form_label("Start"), 0, 0)
+        g.addWidget(self.sp_start, 0, 1)
+        g.addWidget(self._form_label("Frames"), 1, 0)
+        g.addLayout(trow, 1, 1)
+        g.addWidget(self._form_label("Direction"), 2, 0)
+        g.addWidget(self.cmb_spin, 2, 1)
+        v.addLayout(g)
+        self.lbl_tt = _ElidedLabel()
+        self.lbl_tt.setObjectName("dim")
+        v.addWidget(self.lbl_tt)
+        for w in (self.sp_start, self.sp_obj, self.sp_hdri):
+            w.editingFinished.connect(self.on_turntable)
+        self.cmb_spin.currentIndexChanged.connect(lambda *_: self.on_turntable())
+        self.chk_turntable.toggled.connect(lambda *_: self.on_turntable())
 
         # ── REFERENCES ──
         v.addWidget(_section("References"))
@@ -927,9 +972,68 @@ class LookdevRigDialog(QtWidgets.QDialog):
         self.lbl_live.setObjectName("dim")
         v.addWidget(self.lbl_live)
         self._paint_bg_button()
+
+        # ── RENDER QUEUE ──
+        v.addWidget(_section("Render queue"))
+        g = self._grid()
+        self.lbl_queue = _ElidedLabel()
+        g.addWidget(self._form_label("HDRIs"), 0, 0)
+        g.addWidget(self.lbl_queue, 0, 1)
+        prow = QtWidgets.QHBoxLayout()
+        prow.setSpacing(12)
+        self.chk_beauty = QtWidgets.QCheckBox("Beauty")
+        self.chk_clay_pass = QtWidgets.QCheckBox("Clay")
+        self.chk_beauty.setToolTip("The asset with its materials")
+        self.chk_clay_pass.setToolTip("Same frames with the grey clay override (references untouched)")
+        for c in (self.chk_beauty, self.chk_clay_pass):
+            prow.addWidget(c)
+            c.toggled.connect(lambda *_: (self._save_render_options(), self._update_queue_label()))
+        prow.addStretch(1)
+        g.addWidget(self._form_label("Passes"), 1, 0)
+        g.addLayout(prow, 1, 1)
+        self.cmb_range = QtWidgets.QComboBox()
+        for key, text in (("full", "Full turntable"), ("object", "Object turn only"), ("still", "Still (first frame)")):
+            self.cmb_range.addItem(text, key)
+        self.cmb_range.currentIndexChanged.connect(lambda *_: (self._save_render_options(), self._update_queue_label()))
+        g.addWidget(self._form_label("Frames"), 2, 0)
+        g.addWidget(self.cmb_range, 2, 1)
+        orow = QtWidgets.QHBoxLayout()
+        orow.setSpacing(6)
+        self.lbl_out = _ElidedLabel()
+        self.lbl_out.setObjectName("dim")
+        b_out = QtWidgets.QToolButton()
+        b_out.setText("…")
+        b_out.setToolTip("Pick the output folder (right-click: back to the scene's render output)")
+        b_out.clicked.connect(self.on_pick_output)
+        b_out.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        b_out.customContextMenuRequested.connect(lambda *_: self._set_output(""))
+        orow.addWidget(self.lbl_out, 1)
+        orow.addWidget(b_out)
+        g.addWidget(self._form_label("Output"), 3, 0)
+        g.addLayout(orow, 3, 1)
+        v.addLayout(g)
+        v.addSpacing(6)
+        self.b_render = QtWidgets.QPushButton("Render queue")
+        self.b_render.setObjectName("primary")
+        self.b_render.setToolTip("Renders the rig camera once per HDRI selected in the grid (Ctrl / Shift + click)\n"
+                                 "and per pass, each to its own sequence, with the same turn over each\n"
+                                 "HDRI's default rotation and the same EV. Render elements go with each one.\n"
+                                 "The rig is put back as it was afterwards")
+        self.b_render.clicked.connect(self.on_render_queue)
+        v.addWidget(self.b_render)
         v.addStretch(1)
         scroll.setWidget(panel)
         return scroll
+
+    def _int_spin(self, lo, hi, tip, suffix=""):
+        sp = QtWidgets.QSpinBox()
+        sp.setRange(lo, hi)
+        sp.setSuffix(suffix)
+        sp.setToolTip(tip)
+        sp.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
+        sp.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        sp.setKeyboardTracking(False)
+        return sp
 
     def _grid(self):
         g = QtWidgets.QGridLayout()
@@ -1028,10 +1132,63 @@ class LookdevRigDialog(QtWidgets.QDialog):
             row._default = d[key]
             row.set_value(self._float_setting("cam_" + key, d[key]))
         self.row_ev.set_value(self._float_setting("ev", 0.0))
+        self._set_tt_widgets(self._tt_from_settings())
+        for chk, key, default in ((self.chk_beauty, "rq_beauty", "1"), (self.chk_clay_pass, "rq_clay", "0")):
+            chk.blockSignals(True)
+            chk.setChecked(self._settings.get(key, default) == "1")
+            chk.blockSignals(False)
+        self.cmb_range.blockSignals(True)
+        self.cmb_range.setCurrentIndex(max(0, self.cmb_range.findData(self._settings.get("rq_range", "full"))))
+        self.cmb_range.blockSignals(False)
+        self._out_dir = self._settings.get("rq_out", "")
         mode = self._settings.get("bg_mode", "hdri")
         self.cmb_bg.blockSignals(True)
         self.cmb_bg.setCurrentIndex(max(0, self.cmb_bg.findData(mode)))
         self.cmb_bg.blockSignals(False)
+
+    def _preset_now(self):
+        return core.load_preset(self._preset_id() if self.cmb_preset.count()
+                                else self._settings.get("preset") or "turntable_default")
+
+    def _tt_from_settings(self):
+        d = builder.turntable_defaults(self._preset_now())
+        out = dict(d)
+        for key, cast in (("start_frame", int), ("object_frames", int), ("hdri_frames", int), ("object_spin", str)):
+            raw = self._settings.get("tt_" + key)
+            if raw not in (None, ""):
+                try:
+                    out[key] = cast(float(raw)) if cast is int else cast(raw)
+                except ValueError:
+                    pass
+        return out
+
+    def _set_tt_widgets(self, tt):
+        for w, key in ((self.sp_start, "start_frame"), (self.sp_obj, "object_frames"), (self.sp_hdri, "hdri_frames")):
+            w.blockSignals(True)
+            w.setValue(int(tt[key]))
+            w.blockSignals(False)
+        self.cmb_spin.blockSignals(True)
+        self.cmb_spin.setCurrentIndex(max(0, self.cmb_spin.findData(tt["object_spin"])))
+        self.cmb_spin.blockSignals(False)
+        self._tt_label()
+
+    def _tt_values(self):
+        return {"enabled": self.chk_turntable.isChecked(), "start_frame": self.sp_start.value(),
+                "object_frames": self.sp_obj.value(), "hdri_frames": self.sp_hdri.value(),
+                "object_spin": self.cmb_spin.currentData() or "ccw"}
+
+    def _tt_label(self):
+        v = self._tt_values()
+        last = v["start_frame"] + max(v["object_frames"] + v["hdri_frames"], 1) - 1
+        on = builder.hdri_state() is not None
+        if not v["enabled"]:
+            text = "Off  ·  no keys"
+        else:
+            text = "Frames %d-%d  ·  object %d f + HDRI %d f" % (v["start_frame"], last,
+                                                                 v["object_frames"], v["hdri_frames"])
+        self.lbl_tt.setText(text + ("" if on else "  ·  for the next Build"))
+        for w in (self.sp_start, self.sp_obj, self.sp_hdri, self.cmb_spin):
+            w.setEnabled(v["enabled"])
 
     def _camera_values(self):
         return {key: row.value() for key, row, _t in self._cam_rows}
@@ -1076,6 +1233,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         vals = {"cam_" + k: "%.4f" % v for k, v in self._camera_values().items()}
         vals.update(rot_delta="%.4f" % self._rot_delta, ev="%.4f" % self.row_ev.value(),
                     bg_mode=self.cmb_bg.currentData() or "hdri")
+        vals.update({"tt_" + k: str(v) for k, v in self._tt_values().items() if k != "enabled"})
         self._settings.update(vals)
         save_settings(**vals)
 
@@ -1325,6 +1483,12 @@ class LookdevRigDialog(QtWidgets.QDialog):
             self.row_rot.set_value(state["rotation"])
             self._rot_delta = state["rotation"] - state["rotation_default"]
             self.row_ev.set_value(state["exposure"])
+            tt = builder.turntable_state()
+            if tt is not None:
+                self.chk_turntable.blockSignals(True)
+                self.chk_turntable.setChecked(tt["enabled"])
+                self.chk_turntable.blockSignals(False)
+                self._set_tt_widgets(tt)
             cam = builder.camera_state()
             if cam is not None and not cam["source"]:
                 for key, row, _t in self._cam_rows:
@@ -1360,6 +1524,8 @@ class LookdevRigDialog(QtWidgets.QDialog):
             self.row_rot.set_value((off + self._rot_delta + 180.0) % 360.0 - 180.0)
             self.lbl_live.setText("No rig  ·  these values are used by the next Build")
             self.lbl_cam_live.setText("No rig  ·  used by the next Build (not with a selected camera)")
+        self._tt_label()
+        self._update_queue_label()
         self.b_bg_color.setEnabled(self.cmb_bg.currentData() == "color" or not on)
         h = self._current_hdri()
         blur_item = self.cmb_bg.model().item(1)
@@ -1426,7 +1592,9 @@ class LookdevRigDialog(QtWidgets.QDialog):
             return
         p = core.load_preset(name)
         self.chk_ground.setChecked(bool(p["ground"].get("shadow_catcher", True)))
+        self._set_tt_widgets(builder.turntable_defaults(p))       # start, frames, direction of the preset
         self._save_options()
+        self.on_turntable()
 
     # -- status -------------------------------------------------------------
 
@@ -1703,6 +1871,178 @@ class LookdevRigDialog(QtWidgets.QDialog):
             self._refs_timer.timeout.connect(self._refs_after_camera)
         self._refs_timer.start()
 
+    def on_from_view(self):
+        try:
+            opts = builder.camera_options_from_view(self._preset_now())
+        except Exception as exc:  # noqa: BLE001
+            self._status("From view: %s" % exc, C_WARN)
+            return
+        clipped = []
+        self._loading = True
+        try:
+            for key, row, text in self._cam_rows:
+                lo, hi = row.spin.minimum(), row.spin.maximum()
+                val = min(hi, max(lo, opts[key]))
+                if abs(val - opts[key]) > 1e-6:
+                    clipped.append(text.lower())
+                row.set_value(val)
+        finally:
+            self._loading = False
+        self._save_live_values()
+        v = self._camera_values()
+        msg = "From view  ·  orbit %.0f°  ·  height %.0f°  ·  distance %.0f %%  ·  %.0f mm" % (
+            v["orbit"], v["elevation"], v["distance"], v["focal"])
+        if builder.hdri_state() is not None:
+            try:
+                builder.set_camera(**v)
+            except Exception as exc:  # noqa: BLE001
+                self._status("Camera: %s" % exc, C_ERR)
+                return
+            self._sync_live()
+        else:
+            msg += "  ·  for the next Build"
+        if clipped:
+            msg += "  ·  limited: %s" % ", ".join(clipped)
+        self._status(msg, C_WARN if clipped else C_OK)
+
+    def on_turntable(self):
+        if self._loading:
+            return
+        self._save_live_values()
+        self._tt_label()
+        if builder.hdri_state() is None:
+            return
+        try:
+            tt = builder.set_turntable(**self._tt_values())
+        except Exception as exc:  # noqa: BLE001
+            self._status("Turntable: %s" % exc, C_ERR)
+            return
+        self._tt_label()
+        self._update_queue_label()
+        if tt["enabled"]:
+            self._status("Turntable  ·  frames %d-%d  ·  %s" % (tt["render_range"] + (
+                "clockwise" if tt["object_spin"] == "cw" else "counter-clockwise",)), C_OK)
+        else:
+            self._status("Turntable off  ·  keys removed", C_OK)
+
+    # -- render queue -------------------------------------------------------
+
+    def _queue_hdris(self):
+        """HDRIs selected in the grid (grid order), else the current one."""
+        if self._lights():
+            return []
+        names = {it.data(QtCore.Qt.UserRole) for it in self.grid.selectedItems()}
+        out = [h for h in self._hdris if h.name in names]
+        if not out:
+            h = self._current_hdri()
+            out = [h] if h else []
+        return out
+
+    def _passes(self):
+        return [k for c, k in ((self.chk_beauty, "beauty"), (self.chk_clay_pass, "clay")) if c.isChecked()]
+
+    def _output(self):
+        """(folder, stem, from_scene)."""
+        d_dir, stem, _sep, _ext = builder.render_output_default()
+        if self._out_dir:
+            return self._out_dir, stem, False
+        return d_dir, stem, True
+
+    def _update_queue_label(self):
+        if not hasattr(self, "lbl_queue"):
+            return
+        hs = self._queue_hdris()
+        if self._lights():
+            self.lbl_queue.setText("Switch to HDRI to queue renders")
+        elif len(hs) == 1:
+            self.lbl_queue.setText("%s  ·  Ctrl / Shift + click for more" % hs[0].label)
+        else:
+            self.lbl_queue.setText("%d selected" % len(hs))
+        try:
+            folder, stem, auto = self._output()
+        except Exception:  # noqa: BLE001
+            folder, stem, auto = "", "", True
+        self.lbl_out.setText((_short_path(folder, 3) if folder else "— save the scene or pick a folder")
+                             + ("  (render output)" if auto and folder else ""))
+        self.lbl_out.setToolTip(folder or "")
+        n = len(hs) * len(self._passes())
+        on = builder.hdri_state() is not None
+        self.b_render.setText("Render queue  ·  %d sequence%s" % (n, "" if n == 1 else "s") if n else "Render queue")
+        self.b_render.setEnabled(on and n > 0 and bool(folder))
+        if not on:
+            self.b_render.setToolTip("Build the rig first")
+
+    def _save_render_options(self):
+        if self._loading:
+            return
+        vals = {"rq_beauty": int(self.chk_beauty.isChecked()), "rq_clay": int(self.chk_clay_pass.isChecked()),
+                "rq_range": self.cmb_range.currentData() or "full", "rq_out": self._out_dir or ""}
+        self._settings.update({k: str(v) for k, v in vals.items()})
+        save_settings(**vals)
+
+    def _set_output(self, folder):
+        self._out_dir = folder or ""
+        self._save_render_options()
+        self._update_queue_label()
+        self._status("Render output: %s" % (folder or "the scene's render output (Set Render)"), C_OK)
+
+    def on_pick_output(self):
+        start = self._output()[0] or _scene_dir()
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self, "Render queue output", start)
+        if folder:
+            self._set_output(os.path.normpath(folder))
+
+    def on_render_queue(self):
+        hs, passes = self._queue_hdris(), self._passes()
+        if builder.hdri_state() is None:
+            self._status("Build the rig first", C_WARN)
+            return
+        if not hs or not passes:
+            self._status("Pick HDRIs in the grid and at least one pass", C_WARN)
+            return
+        folder, stem, _auto = self._output()
+        try:
+            plan = builder.render_plan(hs, passes, out_dir=folder, stem=stem)
+            first, last = builder.render_frames(self.cmb_range.currentData())
+        except Exception as exc:  # noqa: BLE001
+            self._status("Render queue: %s" % exc, C_ERR)
+            return
+        existing = [p for _h, _p, p in plan if os.path.isdir(os.path.dirname(p))
+                    and any(os.scandir(os.path.dirname(p)))]
+        text = "%d sequence%s  ·  frames %d-%d  ·  %d frame%s in all\n\n%s\n\n%s" % (
+            len(plan), "" if len(plan) == 1 else "s", first, last, len(plan) * (last - first + 1),
+            "" if len(plan) * (last - first + 1) == 1 else "s",
+            "\n".join("%s · %s" % (h.label, ps) for h, ps, _p in plan[:12]) + ("\n…" if len(plan) > 12 else ""),
+            folder)
+        if existing:
+            text += "\n\n%d of these folders already have files: they are overwritten." % len(existing)
+        r = QtWidgets.QMessageBox.question(self, "Render queue", text + "\n\nStart?",
+                                           QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel)
+        if r != QtWidgets.QMessageBox.Yes:
+            return
+
+        def progress(i, n, what):
+            self._status("Render queue  ·  %d / %d  ·  %s" % (min(i + 1, n), n, what), C_TEXT)
+            QtWidgets.QApplication.processEvents()
+            return True
+
+        try:
+            res = builder.render_queue(hs, passes, range_mode=self.cmb_range.currentData(),
+                                       rotation_delta=self._rot_delta, exposure=self.row_ev.value(),
+                                       out_dir=folder, stem=stem, progress=progress)
+        except Exception as exc:  # noqa: BLE001
+            self._status("Render queue: %s" % exc, C_ERR)
+            self._sync_live()
+            self._sync_clay()
+            return
+        self._sync_live()
+        self._sync_clay()
+        if res["cancelled"]:
+            self._status("Render queue cancelled  ·  %d of %d done" % (len(res["done"]) - 1, len(plan)), C_WARN)
+        else:
+            self._status("Render queue done  ·  %d sequence%s in %s" % (
+                len(res["done"]), "" if len(res["done"]) == 1 else "s", folder), C_OK)
+
     def _refs_after_camera(self):
         if builder.hdri_state() is None:
             return
@@ -1899,7 +2239,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
             return
         preset_name = self._preset_id()
         overrides = {
-            "turntable": {"enabled": self.chk_turntable.isChecked()},
+            "turntable": self._tt_values(),
             "ground": {"shadow_catcher": self.chk_ground.isChecked()},
             "clay": {"enabled": self.chk_clay.isChecked()},
             "refs": self._refs_values(),
@@ -1909,7 +2249,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         self._update_camera_label()
         try:
             rig = builder.build(hdri, preset_name, overrides=overrides,
-                                camera=self._camera_values(),
+                                camera=self._camera_values(), turntable=self._tt_values(),
                                 live={"rotation_delta": self._rot_delta,
                                       "exposure": self.row_ev.value()})
         except Exception as exc:  # noqa: BLE001
@@ -1960,6 +2300,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
             self.cmb_bg.setCurrentIndex(max(0, self.cmb_bg.findData(
                 (preset.get("background") or {}).get("mode", "hdri"))))
             self.chk_turntable.setChecked(bool(preset["turntable"].get("enabled", True)))
+            self._set_tt_widgets(builder.turntable_defaults(preset))
             self.chk_ground.setChecked(bool(preset["ground"].get("shadow_catcher", True)))
             items = preset["refs"].get("items", list(core.REF_ITEMS))
             for chk, key in ((self.chk_chrome, "chrome"), (self.chk_grey, "grey18"),
@@ -1978,6 +2319,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
             return
         try:
             builder.set_camera(refs=False, **cam)
+            builder.set_turntable(**self._tt_values())
             st = builder.hdri_state()
             builder.set_rotation(st["rotation_default"])
             builder.set_exposure(0.0)
@@ -1991,7 +2333,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
             return
         rt.redrawViews()
         self._sync_live()
-        self._status("Reset  ·  rig back to the defaults of %s (turntable / shadow catcher apply on the next Build)"
+        self._status("Reset  ·  rig back to the defaults of %s (shadow catcher applies on the next Build)"
                      % self.cmb_preset.currentText(), C_OK)
 
 

@@ -71,6 +71,8 @@ UP_HDRI_ROOT = "lookdev_hdri_root"
 UP_ROT_DEF = "lookdev_rotation_default"   # the HDRI's own rotation offset (rotation - this = user turn)
 UP_CAM = "lookdev_camera"              # JSON: orbit / elevation / distance / focal of LKD_cam
 UP_CAM_SRC = "lookdev_camera_source"   # name of the user camera copied, "" = rig camera
+UP_TT = "lookdev_turntable"            # JSON: enabled / start_frame / object_frames / hdri_frames / object_spin
+TT_KEYS = ("enabled", "start_frame", "object_frames", "hdri_frames", "object_spin")
 BG_DOME_NAME = P + "dome_bg"
 BG_MODES = ("hdri", "blur", "color")
 
@@ -358,6 +360,49 @@ def camera_state():
     return out
 
 
+def _assets_for_camera():
+    """The rig's asset, else the geometry selected (for From view before a build)."""
+    st = _store()
+    if st is not None:
+        a = [n for n in (st.assets if hasattr(st, "assets") else []) if rt.isValidNode(n)]
+        if a:
+            return a, _rig_preset(st)
+    geo, _cam = _split_selection(list(rt.selection))
+    return geo, None
+
+
+def camera_options_from_view(preset=None):
+    """
+    Camera options (orbit, elevation, distance, focal) that put the rig camera where the
+    active perspective / camera viewport is: its position around the asset centre and its
+    horizontal FOV as a lens. The rig camera always aims at the asset centre, so a view
+    looking off to one side keeps its position, not its aim.
+    """
+    nodes, rig_preset = _assets_for_camera()
+    if not nodes:
+        raise ValueError("Select the asset (or build the rig) first.")
+    preset = rig_preset or preset or core.load_preset()
+    if not bool(rt.viewport.IsPerspView()):
+        raise ValueError("The active viewport is not a perspective or camera view.")
+    tm = rt.inverse(rt.viewport.getTM())            # view -> world: row4 is the eye
+    eye = _v3(tm.row4)
+    bmin, bmax = _bounds(nodes)
+    aspect = _render_aspect()
+    auto = core.camera_frame(bmin, bmax, preset, aspect, up_axis=UP_AXIS)
+    c = auto.target
+    rel = _vsub(eye, c)
+    horiz = math.hypot(rel[0], rel[1])
+    dist = math.sqrt(horiz * horiz + rel[2] * rel[2])
+    if dist < 1e-6:
+        raise ValueError("The view is at the asset centre.")
+    hfov = math.radians(float(rt.getViewFOV()))
+    film = float(preset["camera"]["film_width_mm"])
+    return {"orbit": math.degrees(math.atan2(rel[0], -rel[1])) if horiz > 1e-9 else 0.0,
+            "elevation": math.degrees(math.atan2(rel[2], horiz)),
+            "distance": 100.0 * dist / auto.distance,
+            "focal": film * 0.5 / math.tan(max(hfov, 1e-4) * 0.5)}
+
+
 def _rig_preset(st):
     pname = rt.getUserProp(st, core.USER_PROP_PRESET)
     return core.load_preset("turntable_default" if is_undefined(pname) else str(pname))
@@ -398,36 +443,124 @@ def set_camera(refs=True, **opts):
     return used
 
 
+def turntable_defaults(preset):
+    t = preset["turntable"]
+    return {"enabled": bool(t.get("enabled", True)), "start_frame": int(t["start_frame"]),
+            "object_frames": int(t["object_frames"]), "hdri_frames": int(t["hdri_frames"]),
+            "object_spin": str(t.get("object_spin", "ccw")).lower()}
+
+
+def _tt_options(preset, opts):
+    out = turntable_defaults(preset)
+    for k in TT_KEYS:
+        if opts and opts.get(k) is not None:
+            out[k] = opts[k]
+    out["enabled"] = bool(out["enabled"])
+    for k in ("start_frame", "object_frames", "hdri_frames"):
+        out[k] = int(out[k])
+    out["object_frames"] = max(0, out["object_frames"])
+    out["hdri_frames"] = max(0, out["hdri_frames"])
+    if out["object_frames"] + out["hdri_frames"] == 0:
+        out["object_frames"] = 1
+    out["object_spin"] = "cw" if str(out["object_spin"]).lower() == "cw" else "ccw"
+    return out
+
+
 def _animate_turntable(root_name, spin_name, timing):
     """
     Object pass: the root (camera + refs + dome + ground) orbits 360° -> the asset turns
     under fixed light. HDRI pass: the root holds still and only LKD_hdri_spin turns 360°,
     in the same direction, so the light keeps sweeping the same way around the asset.
+    Old keys are removed first (re-keying a built rig). A pass of 0 frames is skipped.
     Linear keys; the user's default tangent type is restored afterwards.
     """
     s, oe, he = timing.start, timing.object_end, timing.hdri_end
     a = 360.0 * timing.object_sign
+    keys = []
+    if oe > s:
+        keys += ["at time %d  root.rotation.controller.Z_Rotation = 0.0" % s,
+                 "at time %d root.rotation.controller.Z_Rotation = %s" % (oe, a)]
+    if he > oe:
+        keys += ["at time %d spin.rotation.controller.Z_Rotation = 0.0" % oe,
+                 "at time %d spin.rotation.controller.Z_Rotation = %s" % (he, a)]
     ms = """
 (
     local root = getNodeByName {root}
     local spin = getNodeByName {spin}
+    for n in #(root, spin) do
+    (
+        deleteKeys n.rotation.controller[3].controller #allKeys
+        n.rotation.controller.Z_Rotation = 0.0
+    )
     local tIn, tOut
     maxOps.getDefaultTangentType &tIn &tOut
     maxOps.setDefaultTangentType #linear #linear writeInCfgFile:false
     with animate on
     (
-        at time {s}  root.rotation.controller.Z_Rotation = 0.0
-        at time {oe} root.rotation.controller.Z_Rotation = {a}
-        at time {oe} spin.rotation.controller.Z_Rotation = 0.0
-        at time {he} spin.rotation.controller.Z_Rotation = {a}
+        {keys}
     )
     maxOps.setDefaultTangentType tIn tOut writeInCfgFile:false
     animationRange = interval {s} {he_last}
     rendTimeType = 2
 )
-""".format(root=_ms_str(root_name), spin=_ms_str(spin_name),
-           s=s, oe=oe, he=he, he_last=he - 1, a=a)
+""".format(root=_ms_str(root_name), spin=_ms_str(spin_name), s=s,
+           he_last=max(he - 1, s + 1), keys="\n        ".join(keys))
     rt.execute(ms)
+
+
+def _clear_turntable(root_name, spin_name):
+    rt.execute("""
+(
+    for n in #(getNodeByName {root}, getNodeByName {spin}) where n != undefined do
+    (
+        deleteKeys n.rotation.controller[3].controller #allKeys
+        n.rotation.controller.Z_Rotation = 0.0
+    )
+)
+""".format(root=_ms_str(root_name), spin=_ms_str(spin_name)))
+
+
+def _timing(tt):
+    p = {"turntable": tt}
+    return core.turntable_timing(p)
+
+
+def turntable_state():
+    """Turntable of the built rig ({enabled, start_frame, object_frames, hdri_frames,
+    object_spin, render_range}) or None."""
+    st = _store()
+    if st is None:
+        return None
+    raw = rt.getUserProp(st, UP_TT)
+    try:
+        cur = json.loads(str(raw)) if not is_undefined(raw) and str(raw) else {}
+    except ValueError:
+        cur = {}
+    out = _tt_options(_rig_preset(st), cur)
+    t = _timing(out)
+    out["render_range"] = (t.start, max(t.hdri_end - 1, t.start))
+    return out
+
+
+def set_turntable(**opts):
+    """
+    Live: re-keys the turntable of the built rig (start frame, frames of the object turn and
+    of the HDRI turn, direction cw / ccw, or enabled=False to remove it) — no rebuild.
+    The camera stays where it was put (its orbit is the start of the spin).
+    """
+    st, _dome = _require_rig()
+    cur = turntable_state()
+    cur.pop("render_range", None)
+    cur.update({k: v for k, v in opts.items() if k in TT_KEYS and v is not None})
+    tt = _tt_options(_rig_preset(st), cur)
+    with pymxs.undo(True, "Lookdev turntable"):
+        if tt["enabled"]:
+            _animate_turntable(P + "root", SPIN_NAME, _timing(tt))
+        else:
+            _clear_turntable(P + "root", SPIN_NAME)
+        rt.setUserProp(st, UP_TT, json.dumps(tt))
+    rt.redrawViews()
+    return turntable_state()
 
 
 # ---------------------------------------------------------------------------
@@ -842,7 +975,7 @@ def set_background_color(rgb):
 
 
 def build(hdri, preset_name="turntable_default", nodes=None, set_viewport=True,
-          overrides=None, camera=None, live=None):
+          overrides=None, camera=None, live=None, turntable=None):
     """
     Builds (or rebuilds) the lookdev rig around `nodes` (default: selection).
 
@@ -854,6 +987,7 @@ def build(hdri, preset_name="turntable_default", nodes=None, set_viewport=True,
                e.g. {"turntable": {"enabled": False}, "ground": {"shadow_catcher": False}}.
     camera: rig camera options {orbit, elevation, distance, focal} (see camera_frame_custom);
             missing keys = preset. Ignored when a camera is selected with the asset.
+    turntable: {enabled, start_frame, object_frames, hdri_frames, object_spin} over the preset.
     live: dome settings to start from, so a rebuild keeps them:
           {"rotation_delta": degrees over the HDRI's default rotation, "exposure": EV}.
     Returns a dict with the created nodes and the log of properties that could not be set.
@@ -967,10 +1101,12 @@ def build(hdri, preset_name="turntable_default", nodes=None, set_viewport=True,
         if ev:
             adapter.set_dome_intensity(dome, intensity * (2.0 ** ev))
         rt.setUserProp(store, UP_BG, 1)
-        if preset["turntable"].get("enabled", True):
-            timing = core.turntable_timing(preset)
+        tt = _tt_options(preset, turntable)
+        rt.setUserProp(store, UP_TT, json.dumps(tt))
+        if tt["enabled"]:
+            timing = _timing(tt)
             _animate_turntable(root.name, spin.name, timing)
-            rig["render_range"] = timing.render_range
+            rig["render_range"] = (timing.start, max(timing.hdri_end - 1, timing.start))
 
         # Tag the asset so the same setup can be rebuilt in another DCC
         for n in geo:
@@ -1004,6 +1140,171 @@ def build(hdri, preset_name="turntable_default", nodes=None, set_viewport=True,
         for line in rig["warnings"] + adapter.log:
             print(line)
     return rig
+
+
+# ---------------------------------------------------------------------------
+# Render queue: several HDRIs, beauty and / or clay, one call
+# ---------------------------------------------------------------------------
+
+RANGES = ("full", "object", "still")
+PASSES = ("beauty", "clay")
+
+
+def _safe(name):
+    import re
+    return re.sub(r'[\\/:*?"<>|\s]+', "_", str(name)).strip("_") or "hdri"
+
+
+def render_output_default():
+    """(folder, stem, separator, extension) from the scene's render output (Set Render of
+    the toolbar), else <folder of the .max>\\lookdev_renders and the scene name."""
+    import re
+    out = str(rt.rendOutputFilename or "")
+    if out:
+        folder, fn = os.path.split(out)
+        stem, ext = os.path.splitext(fn)
+        m = re.match(r"^(.*?)([._]?)$", stem)
+        return folder, m.group(1) or "lookdev", m.group(2) or "_", ext or ".exr"
+    scene = str(rt.maxFilePath or "")
+    name = os.path.splitext(str(rt.maxFileName or ""))[0] or "lookdev"
+    return (os.path.join(scene, "lookdev_renders") if scene else ""), name, "_", ".exr"
+
+
+def render_frames(range_mode="full"):
+    """(first, last) frame of the rig for a range: full turntable, object turn only, or a still."""
+    tt = turntable_state()
+    if tt is None:
+        raise RuntimeError("Build the rig first.")
+    t = _timing(tt)
+    if not tt["enabled"]:
+        try:                                         # no turntable: the frame on the time slider
+            f = int(rt.execute("((currentTime as integer) / TicksPerFrame)"))
+        except (TypeError, ValueError):
+            f = t.start
+        return f, f
+    if range_mode == "still":
+        return t.start, t.start
+    if range_mode == "object" and t.object_end > t.start:
+        return t.start, t.object_end - 1
+    return t.start, max(t.hdri_end - 1, t.start)
+
+
+def render_plan(hdris, passes=("beauty",), out_dir=None, stem=None, sep=None, ext=None):
+    """[(hdri, pass, file)] — one sequence per HDRI and pass:
+    <out>\\<stem>_<hdri>_<pass>\\<stem>_<hdri>_<pass><sep><ext>."""
+    d_dir, d_stem, d_sep, d_ext = render_output_default()
+    out_dir, stem = out_dir or d_dir, stem or d_stem
+    sep, ext = d_sep if sep is None else sep, ext or d_ext
+    if not out_dir:
+        raise ValueError("No output folder: save the scene, use Set Render, or pick a folder.")
+    plan = []
+    for h in hdris:
+        h = _resolve_hdri(h)
+        for ps in [x for x in PASSES if x in passes]:
+            base = "%s_%s_%s" % (stem, _safe(h.name.split("/")[-1]), ps)
+            plan.append((h, ps, os.path.join(out_dir, base, base + sep + ext)))
+    return plan
+
+
+def _redirect_outputs(folder, base, sep):
+    """Points the render elements / V-Ray raw / split outputs that are ON to this item's folder.
+    Returns a function that puts the scene's paths back."""
+    undo = []
+    try:
+        mgr = rt.maxOps.GetCurRenderElementMgr()
+        for i in range(mgr.NumRenderElements()):
+            el = mgr.GetRenderElement(i)
+            if not el.enabled:
+                continue
+            old = mgr.GetRenderElementFilename(i)
+            name = _safe(el.elementName)
+            mgr.SetRenderElementFilename(i, os.path.join(folder, "%s_%s%s.exr" % (base, name, sep)))
+            undo.append(lambda i=i, old=old: mgr.SetRenderElementFilename(i, old))
+    except Exception as exc:  # noqa: BLE001
+        print("[Lookdev Rig] render elements: %s" % exc)
+    r = rt.renderers.current
+    for flag, prop in (("output_saveRawFile", "output_rawFileName"),
+                       ("output_splitgbuffer", "output_splitfilename")):
+        try:
+            if getattr(r, flag, False):
+                old = getattr(r, prop)
+                setattr(r, prop, os.path.join(folder, "%s%s.exr" % (base, sep)))
+                undo.append(lambda prop=prop, old=old: setattr(r, prop, old))
+        except Exception as exc:  # noqa: BLE001
+            print("[Lookdev Rig] V-Ray output: %s" % exc)
+
+    def restore():
+        for f in reversed(undo):
+            try:
+                f()
+            except Exception:  # noqa: BLE001
+                pass
+    return restore
+
+
+def _render_sequence(path, first, last):
+    """Renders LKD_cam over first..last to path (numbered). True if the user cancelled."""
+    res = rt.execute("""
+(
+    local c = false
+    render camera:(getNodeByName {cam}) fromframe:{a} toframe:{b} outputfile:{f} \
+        vfb:true quiet:true renderElements:true cancelled:&c
+    c
+)
+""".format(cam=_ms_str(P + "cam"), a=int(first), b=int(last), f=_ms_str(path)))
+    return bool(res) and str(res).lower() == "true"
+
+
+def render_queue(hdris, passes=("beauty",), range_mode="full", rotation_delta=None,
+                 exposure=None, out_dir=None, stem=None, progress=None):
+    """
+    Renders the rig once per HDRI and pass (beauty / clay), each to its own sequence, with
+    the same turn over each HDRI's default rotation and the same EV (default: the rig's now).
+    The render elements / V-Ray outputs that are on go to each item's folder too.
+    The rig's HDRI, rotation, EV, clay and the scene's output paths are put back after.
+    progress(i, n, text) -> False stops the queue. Returns {"done": [paths], "cancelled": bool}.
+    """
+    st, _dome = _require_rig()
+    state = hdri_state()
+    rot_delta = state["rotation"] - state["rotation_default"] if rotation_delta is None else rotation_delta
+    ev = state["exposure"] if exposure is None else exposure
+    plan = render_plan(hdris, passes, out_dir=out_dir, stem=stem)
+    if not plan:
+        raise ValueError("Nothing to render: pick at least one HDRI and one pass.")
+    first, last = render_frames(range_mode)
+    back_hdri, back_rot, back_ev, back_clay = _state_hdri(), state["rotation"], state["exposure"], clay_is_on()
+    done, cancelled = [], False
+    try:
+        for i, (h, ps, path) in enumerate(plan):
+            if progress is not None and progress(i, len(plan), "%s · %s" % (h.label, ps)) is False:
+                cancelled = True
+                break
+            if _state_hdri().path != h.path:
+                set_hdri(h)
+            set_rotation(((h.rotation_offset + rot_delta) + 180.0) % 360.0 - 180.0)
+            set_exposure(ev)
+            set_clay(ps == "clay")
+            folder = os.path.dirname(path)
+            os.makedirs(folder, exist_ok=True)
+            base = os.path.basename(folder)
+            restore = _redirect_outputs(folder, base, os.path.splitext(os.path.basename(path))[0][len(base):])
+            try:
+                cancelled = _render_sequence(path, first, last)
+            finally:
+                restore()
+            done.append(path)
+            if cancelled:
+                break
+    finally:
+        set_clay(back_clay)
+        if _state_hdri().path != back_hdri.path:
+            set_hdri(back_hdri)
+        set_rotation(back_rot)
+        set_exposure(back_ev)
+        rt.redrawViews()
+    if progress is not None:
+        progress(len(plan), len(plan), "cancelled" if cancelled else "done")
+    return {"done": done, "cancelled": cancelled, "frames": (first, last), "plan": plan}
 
 
 # ---------------------------------------------------------------------------

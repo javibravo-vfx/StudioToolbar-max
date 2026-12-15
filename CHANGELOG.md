@@ -1,5 +1,23 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.21.0
+- **Lookdev Rig 0.9.0 · From view** (Camera · live): frame it by hand in a Perspective or camera
+  viewport and click — orbit, height, distance and zoom come from that view (the rig camera always
+  aims at the asset centre). Works before the build (asset selected) or live on the rig
+- **Turntable · live**: start frame, frames of the object turn and of the HDRI turn (0 skips that
+  turn) and direction, in the window instead of only in the preset; with a rig built they re-key
+  it at once (old keys removed), the Turntable tick removes / puts back the keys. Picking a preset
+  loads its values; Reset too
+- **Render queue**: select several HDRIs in the grid (Ctrl / Shift + click), tick Beauty and / or
+  Clay, choose Full turntable / Object turn only / Still, and render them all in one go —
+  one sequence per HDRI and pass in `<render output>\<name>_<hdri>_<pass>\`, named after Set Render
+  (or the scene, or a folder you pick). Each HDRI gets the same turn over its own default rotation and
+  the same EV; render elements and V-Ray raw / split outputs that are on go to each folder and are put
+  back after. Asks before starting (says which folders already have files); cancelling a render in
+  Max stops the queue; the rig's HDRI, rotation, EV and clay are restored
+- `dev/test_lookdev.py`: turntable re-key, From view, render queue (passes, naming, elements, cancel,
+  restore) and their dialog parts (171)
+
 ## v2.20.0
 - **Lookdev Rig 0.8.0 · Camera · live**: Orbit (where the turntable starts, 0 = front), Height (degrees
   above the asset centre), Distance (dolly, % of the automatic framing) and Zoom (lens in mm, the camera

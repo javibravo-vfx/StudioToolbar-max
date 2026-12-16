@@ -96,7 +96,7 @@ fn STM_MT_swapObject n newObj =
 
 -- ------------------------------------------------------------
 --  helper boxes
---  A Point is a cube of `size`, but its object scale (Affect Object Only) stretches the box
+--  A Point's box is a cube half its `size` wide (size 20 = 10x10x10), and its object scale (Affect Object Only) stretches the box
 --  without scaling the transform, so Points fit any box like Dummies do.
 -- ------------------------------------------------------------
 -- rotation of the object offset (no scale, no translation)
@@ -106,7 +106,7 @@ fn STM_MT_offsetRot n = (n.objectTransform * (inverse n.transform)).rotationpart
 fn STM_MT_boxDims n =
 (
 	local o = n.baseObject
-	local b = if classOf o == Point then [o.size, o.size, o.size] else o.boxsize
+	local b = if classOf o == Point then [o.size / 2.0, o.size / 2.0, o.size / 2.0] else o.boxsize
 	b * n.objectOffsetScale
 )
 
@@ -118,7 +118,7 @@ fn STM_MT_setBoxDims n V =
 	if classOf o == Point then
 	(
 		local sz = amax #(V.x, V.y, V.z)
-		o.size = sz
+		o.size = 2.0 * sz                    -- the box is half the size
 		n.objectOffsetScale = V / sz
 	)
 	else
@@ -154,7 +154,7 @@ fn STM_MT_convert mode showBox showCross showAxis showCenter =
 				if toPoint then
 				(
 					obj = createInstance Point
-					obj.size = amax #(V.x, V.y, V.z)
+					obj.size = 2.0 * (amax #(V.x, V.y, V.z))
 					obj.box = showBox
 					obj.cross = showCross
 					obj.axistripod = showAxis

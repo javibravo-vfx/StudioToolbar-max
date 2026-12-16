@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.23.7
+- **Magic Tools · a Point's box is half its size** (size 20 = a 10 × 10 × 10 box): Dummy ⇄ Point and Fit Box use
+  that, so a converted Point / Dummy shows the same box and a fitted Point is no longer twice as big
+
 ## v2.23.6
 - **Magic Tools · helper boxes from their parameters**: Max doesn't report a Point's box in its bounding box, so
   measuring it (v2.23.3–5) made Points huge and Dummy ⇄ Point miss the size. Now the box is worked out: Dummy =

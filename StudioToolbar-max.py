@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.23.5"
+VERSION = "2.23.6"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -4935,7 +4935,7 @@ class MagicToolsDialog(StmToolDialog):
     PAGES = (("Dummy ⇄ Point", "Convert"), ("Fit Box", "Pick object…"), ("Pivot", None),
              ("Match", None), ("Bake", "Bake"), ("Rig", None))
     DESCS = ("Turns Dummies into Points (or back) in place — same box on screen, and the rig doesn't notice.",
-             "Makes a Point or Dummy box wrap an object (a wheel, a door…) without moving the helper's pivot.",
+             "Makes a Point or Dummy box wrap an object (a wheel, a door…) — without touching its transform, or with its pivot moved to the center.",
              "Puts the pivot of the selection on its bounding box, the world origin or another object's pivot.",
              "Copies another object's transform (Maya Match Transform) or size (Houdini Match Size) onto the selection.",
              "Turns any motion — links, constraints, wires — into plain keys, in world or in its parent.",
@@ -4945,7 +4945,7 @@ class MagicToolsDialog(StmToolDialog):
         QPushButton#tab {{ padding: 5px 14px; border-radius: 0; background: #262626; border: 1px solid #3d3d3d;
                            color: #9a9a9a; font-size: 9pt; }}
         QPushButton#tab:hover {{ color: #e0e0e0; }}
-        QPushButton#tab:checked {{ background: #313131; border-bottom-color: {IC_ACCENT}; color: #ffffff; font-weight: 600; }}
+        QPushButton#tab:checked {{ background: #313131; border-bottom: 2px solid {IC_ACCENT}; color: #ffffff; }}
         QPushButton#cell {{ min-width: 24px; max-width: 24px; min-height: 24px; max-height: 24px; padding: 0;
                             border-radius: 3px; background: #262626; border: 1px solid #4a4a4a; color: #7a7a7a; font-size: 11pt; }}
         QPushButton#cell:hover {{ background: #2f5560; border-color: {IC_ACCENT}; color: #ffffff; }}
@@ -5015,7 +5015,7 @@ class MagicToolsDialog(StmToolDialog):
         self.fit_sub = self.label("", "value"); row.addWidget(self.fit_sub)
         c.addLayout(row)
         c = self._card(v, "Fit")
-        self.seg_fit = self._segment(c, ["Around pivot", "Centered on object"], int(cfg.get("fit", 1)))
+        self.seg_fit = self._segment(c, ["Centered on object", "Around pivot"], int(cfg.get("fit2", 1)))
         self.fit_hint = self._hint(""); c.addWidget(self.fit_hint)
         grid = QtWidgets.QGridLayout(); grid.setHorizontalSpacing(10); grid.setVerticalSpacing(6)
         self.sp_pad = QtWidgets.QDoubleSpinBox(); self.sp_pad.setRange(0, 500); self.sp_pad.setDecimals(1)
@@ -5028,6 +5028,11 @@ class MagicToolsDialog(StmToolDialog):
         self.chk_kids = QtWidgets.QCheckBox("Include the object's children")
         self.chk_kids.setToolTip("A wheel with its hub, bolts and tyre linked under it is wrapped whole")
         self.chk_kids.setChecked(bool(cfg.get("kids", True)))
+        self.chk_movepiv = QtWidgets.QCheckBox("Move the pivot to the object's center too")
+        self.chk_movepiv.setToolTip("Centered on object: the helper's pivot goes to the center of the box "
+                                    "(Affect Pivot Only — its children and the box don't move)")
+        self.chk_movepiv.setChecked(bool(cfg.get("movepiv", False)))
+        c.addWidget(self.chk_movepiv)
         self.chk_box = QtWidgets.QCheckBox("Turn on Box display (Points)")
         self.chk_box.setChecked(bool(cfg.get("box", True)))
         c.addWidget(self.chk_kids); c.addWidget(self.chk_box)
@@ -5238,10 +5243,12 @@ class MagicToolsDialog(StmToolDialog):
 
     def _fit_mode(self, *a):
         self.fit_hint.setText(
-            "The pivot and the transform don't move: the box grows around the pivot until it covers the object."
-            if self.seg_fit.checkedId() == 1 else
             "The box sits on the object's center by moving only the object offset — the transform, its keys "
-            "and the children don't move.")
+            "and the children don't move."
+            if self.seg_fit.checkedId() == 1 else
+            "The pivot and the transform don't move: the box stays centered on the pivot and grows until it covers "
+            "the object (bigger than the object if the pivot isn't at its center).")
+        self.chk_movepiv.setEnabled(self.seg_fit.checkedId() == 1)
 
     def _range_mode(self, *a):
         custom = self.seg_range.checkedId() == 2
@@ -5294,7 +5301,8 @@ class MagicToolsDialog(StmToolDialog):
     def _save_cfg(self):
         try:
             os.makedirs(PIPE_DIR, exist_ok=True)
-            cfg = {"page": self.tab_grp.checkedId(), "conv": self.seg_conv.checkedId(), "fit": self.seg_fit.checkedId(),
+            cfg = {"page": self.tab_grp.checkedId(), "conv": self.seg_conv.checkedId(), "fit2": self.seg_fit.checkedId(),
+                   "movepiv": self.chk_movepiv.isChecked(),
                    "pad": self.sp_pad.value(), "kids": self.chk_kids.isChecked(), "box": self.chk_box.isChecked(),
                    "space": self.seg_space.checkedId(), "whole": self.seg_whole.checkedId(), "z": self.seg_z.checkedId(),
                    "mt_anim": self.chk_mt_anim.isChecked(), "ms_scale": self.seg_ms_scale.checkedId(),
@@ -5355,7 +5363,9 @@ class MagicToolsDialog(StmToolDialog):
                           lk["cross"].isChecked(), lk["axis"].isChecked(), lk["center"].isChecked())
 
     def _fit_args(self):
-        return (self.seg_fit.checkedId() == 2, self.sp_pad.value(), self.chk_kids.isChecked(), self.chk_box.isChecked())
+        centered = self.seg_fit.checkedId() == 1
+        return (centered, self.sp_pad.value(), self.chk_kids.isChecked(), self.chk_box.isChecked(),
+                centered and self.chk_movepiv.isChecked())
 
     def _fit_pick(self):
         return self._call("Fit Box", rt.STM_MT_pickFit, *self._fit_args(), undo=False)

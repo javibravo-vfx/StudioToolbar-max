@@ -1,6 +1,6 @@
 ﻿-- ============================================================
 --  STM Magic Tools
---  Version : 04
+--  Version : 05
 --  Author  : javibravovfx
 --  License : MIT
 -- ------------------------------------------------------------
@@ -95,76 +95,41 @@ fn STM_MT_swapObject n newObj =
 )
 
 -- ------------------------------------------------------------
---  helper boxes, measured as Max draws them
+--  helper boxes
 --  A Point is a cube of `size`, but its object scale (Affect Object Only) stretches the box
 --  without scaling the transform, so Points fit any box like Dummies do.
 -- ------------------------------------------------------------
--- the space a helper's box is aligned to: its pivot, turned by the object-offset rotation
-fn STM_MT_boxSpace n =
-(
-	local ofs = n.objectTransform * (inverse n.transform)
-	(ofs.rotationpart as matrix3) * n.transform
-)
+-- rotation of the object offset (no scale, no translation)
+fn STM_MT_offsetRot n = (n.objectTransform * (inverse n.transform)).rotationpart as matrix3
 
--- bounds of the drawn box in the space S (a Point is measured with only Box on)
-fn STM_MT_helperBounds n S =
+-- sides of the drawn box, in box space: Dummy boxsize / Point size, times the object scale
+fn STM_MT_boxDims n =
 (
 	local o = n.baseObject
-	local isP = classOf o == Point
-	local saved = undefined
-	if isP do
-	(
-		saved = #(o.box, o.cross, o.axistripod, o.centermarker)
-		o.box = true; o.cross = false; o.axistripod = false; o.centermarker = false
-	)
-	local bb = try ( nodeGetBoundingBox n S ) catch ( undefined )
-	if isP do ( o.box = saved[1]; o.cross = saved[2]; o.axistripod = saved[3]; o.centermarker = saved[4] )
-	bb
+	local b = if classOf o == Point then [o.size, o.size, o.size] else o.boxsize
+	b * n.objectOffsetScale
 )
 
-fn STM_MT_ratio a b = if b > 1e-6 then a / b else 1.0
-
--- box V wide (point3, full sides in S): Dummy through boxsize, Point through size + object scale
-fn STM_MT_setBoxDims n V S =
+-- box V wide (full sides): Dummy through boxsize, Point through size + object scale (Affect Object Only)
+fn STM_MT_setBoxDims n V =
 (
-	V = [amax V.x 1e-3, amax V.y 1e-3, amax V.z 1e-3]
+	V = [amax (abs V.x) 1e-3, amax (abs V.y) 1e-3, amax (abs V.z) 1e-3]
 	local o = n.baseObject
-	local isP = classOf o == Point
-	if isP then o.size = amax #(V.x, V.y, V.z) else o.boxsize = V
-	for i = 1 to 4 do
+	if classOf o == Point then
 	(
-		local bb = STM_MT_helperBounds n S
-		if bb == undefined do exit
-		local D = bb[2] - bb[1]
-		local r = [STM_MT_ratio V.x D.x, STM_MT_ratio V.y D.y, STM_MT_ratio V.z D.z]
-		if (abs (r.x - 1)) < 1e-4 and (abs (r.y - 1)) < 1e-4 and (abs (r.z - 1)) < 1e-4 do exit
-		if isP then n.objectOffsetScale = n.objectOffsetScale * r else o.boxsize = o.boxsize * r
+		local sz = amax #(V.x, V.y, V.z)
+		o.size = sz
+		n.objectOffsetScale = V / sz
+	)
+	else
+	(
+		local os = n.objectOffsetScale
+		o.boxsize = [V.x / (amax (abs os.x) 1e-6), V.y / (amax (abs os.y) 1e-6), V.z / (amax (abs os.z) 1e-6)]
 	)
 )
 
--- box center onto C (in S) by moving only the object offset; false if the box doesn't follow it
-fn STM_MT_moveBoxCenter n C S =
-(
-	local ro = (S * (inverse n.transform)).rotationpart as matrix3
-	local ok = true
-	for i = 1 to 4 do
-	(
-		local bb = STM_MT_helperBounds n S
-		if bb == undefined do ( ok = false; exit )
-		local cur = (bb[1] + bb[2]) / 2.0
-		local d = C - cur
-		if (length d) < 1e-4 do exit
-		n.objectOffsetPos += d * ro
-		local bb2 = STM_MT_helperBounds n S
-		if bb2 == undefined or (length (((bb2[1] + bb2[2]) / 2.0) - cur)) < ((length d) * 0.01) do
-		(
-			n.objectOffsetPos -= d * ro
-			ok = false
-			exit
-		)
-	)
-	ok
-)
+-- box center onto C (box space) by moving only the object offset
+fn STM_MT_moveBoxCenter n C = n.objectOffsetPos = C * (STM_MT_offsetRot n)
 
 -- ------------------------------------------------------------
 --  1 · Dummy <-> Point
@@ -183,16 +148,8 @@ fn STM_MT_convert mode showBox showCross showAxis showCenter =
 			-- an instance of one already converted is done too
 			if (if toPoint then STM_MT_isDummy n else STM_MT_isPoint n) do
 			(
-				-- the box as it looks now: its sides and its center
-				local S = STM_MT_boxSpace n
-				local bb = STM_MT_helperBounds n S
-				local V, C
-				if bb != undefined and (length (bb[2] - bb[1])) > 1e-6 then ( V = bb[2] - bb[1]; C = (bb[1] + bb[2]) / 2.0 )
-				else
-				(
-					V = if toPoint then n.baseObject.boxsize else [n.baseObject.size, n.baseObject.size, n.baseObject.size]
-					C = [0, 0, 0]
-				)
+				-- the box as it looks now (object offset scale / position stay on the node)
+				local V = STM_MT_boxDims n
 				local obj
 				if toPoint then
 				(
@@ -212,8 +169,7 @@ fn STM_MT_convert mode showBox showCross showAxis showCenter =
 				(
 					-- a Dummy keeps its sides in boxsize: no object scale needed
 					if not toPoint do n.objectOffsetScale = [1, 1, 1]
-					STM_MT_setBoxDims n V S
-					STM_MT_moveBoxCenter n C S
+					STM_MT_setBoxDims n V
 					done += 1
 				)
 				else failed += 1
@@ -257,7 +213,8 @@ fn STM_MT_boundsIn objs tm =
 )
 
 -- hlp: Point / Dummy · targets: nodes · centered: the box goes to the object's center (object offset only)
-fn STM_MT_fit hlp targets centered pad kids showBox =
+-- movePivot (centered): the pivot goes to the center too, the box sits on it
+fn STM_MT_fit hlp targets centered pad kids showBox movePivot =
 (
 	if not STM_MT_isHelper hlp do return "Select a Point or Dummy first"
 	local objs = #()
@@ -265,7 +222,8 @@ fn STM_MT_fit hlp targets centered pad kids showBox =
 	objs = for o in objs where o != hlp collect o
 	if objs.count == 0 do return "Nothing to fit to"
 	local k = 1.0 + (pad / 100.0)
-	local S = STM_MT_boxSpace hlp
+	local ro = STM_MT_offsetRot hlp
+	local S = ro * hlp.transform
 	local tb = STM_MT_boundsIn objs S
 	if tb == undefined do return "Couldn't read the object's size"
 	local C, half
@@ -280,24 +238,28 @@ fn STM_MT_fit hlp targets centered pad kids showBox =
 		half = [amax (abs tb[1].x) (abs tb[2].x), amax (abs tb[1].y) (abs tb[2].y), amax (abs tb[1].z) (abs tb[2].z)]
 	)
 	half *= k
-	local moved = true
+	local pivMoved = false
 	with animate off
 	(
 		if STM_MT_isPoint hlp and showBox do hlp.baseObject.box = true
-		STM_MT_setBoxDims hlp (2.0 * half) S
-		moved = STM_MT_moveBoxCenter hlp C S
+		STM_MT_setBoxDims hlp (2.0 * half)
+		STM_MT_moveBoxCenter hlp C
+		if centered and movePivot do
+		(
+			hlp.pivot = C * S                -- Affect Pivot Only: the box and the children stay
+			hlp.objectOffsetPos = [0, 0, 0]
+			pivMoved = true
+		)
 	)
 	completeRedraw()
 	local what = if objs.count == 1 then objs[1].name else (objs.count as string) + " objects"
-	local msg = hlp.name + " fits " + what + (if centered then "  ·  centered (object offset)" else "  ·  around pivot")
-	if not moved do msg += "  ·  the box didn't follow the object offset"
-	msg
+	hlp.name + " fits " + what + (if not centered then "  ·  around pivot" else if pivMoved then "  ·  pivot moved to the center" else "  ·  centered (object offset)")
 )
 
 fn STM_MT_pickFilter o = isValidNode o and o != STM_MT_pickHelper and (findItem STM_MT_pickSkip o) == 0
 
 -- selected Point / Dummy + click an object in the viewport
-fn STM_MT_pickFit centered pad kids showBox =
+fn STM_MT_pickFit centered pad kids showBox movePivot =
 (
 	local hs = for o in selection where STM_MT_isHelper o collect o
 	if hs.count == 0 do return "Select a Point or Dummy first"
@@ -309,13 +271,13 @@ fn STM_MT_pickFit centered pad kids showBox =
 	STM_MT_pickHelper = undefined
 	if not isValidNode tgt do return "Cancelled"
 	local msg = undefined
-	undo "Magic Tools · Fit Box" on ( msg = STM_MT_fit hlp #(tgt) centered pad kids showBox )
+	undo "Magic Tools · Fit Box" on ( msg = STM_MT_fit hlp #(tgt) centered pad kids showBox movePivot )
 	select hlp
 	msg
 )
 
 -- first Point / Dummy of the selection fits the rest of the selection
-fn STM_MT_fitSelection centered pad kids showBox =
+fn STM_MT_fitSelection centered pad kids showBox movePivot =
 (
 	local sel = selection as array
 	local hs = for o in sel where STM_MT_isHelper o collect o
@@ -323,7 +285,7 @@ fn STM_MT_fitSelection centered pad kids showBox =
 	local hlp = hs[1]
 	local rest = for o in sel where o != hlp collect o
 	if rest.count == 0 do return "Select the objects to fit too (or use Pick object)"
-	STM_MT_fit hlp rest centered pad kids showBox
+	STM_MT_fit hlp rest centered pad kids showBox movePivot
 )
 
 -- ------------------------------------------------------------
@@ -773,7 +735,7 @@ rollout STM_MagicTools_RO "Magic Tools — Studio Toolbar" width:220
 	)
 	group "Fit Box"
 	(
-		radiobuttons rdFit labels:#("Around pivot", "Centered") default:1
+		radiobuttons rdFit labels:#("Centered", "Around pivot") default:1
 		spinner spPad "Padding %" range:[0, 500, 5] type:#float fieldwidth:45
 		checkbox ckKids "Include the object's children" checked:true
 		button btPick "Pick object…" width:96 across:2
@@ -825,8 +787,8 @@ rollout STM_MagicTools_RO "Magic Tools — Studio Toolbar" width:220
 
 	on btDP pressed do ( local m; undo "Magic Tools · Dummy → Point" on ( m = STM_MT_convert #toPoint ckBox.checked ckCross.checked false false ); say m )
 	on btPD pressed do ( local m; undo "Magic Tools · Point → Dummy" on ( m = STM_MT_convert #toDummy true false false false ); say m )
-	on btPick pressed do say (STM_MT_pickFit (rdFit.state == 2) spPad.value ckKids.checked true)
-	on btFitSel pressed do ( local m; undo "Magic Tools · Fit Box" on ( m = STM_MT_fitSelection (rdFit.state == 2) spPad.value ckKids.checked true ); say m )
+	on btPick pressed do say (STM_MT_pickFit (rdFit.state == 1) spPad.value ckKids.checked true false)
+	on btFitSel pressed do ( local m; undo "Magic Tools · Fit Box" on ( m = STM_MT_fitSelection (rdFit.state == 1) spPad.value ckKids.checked true false ); say m )
 	on btCenter pressed do piv 1 1 1
 	on btBottom pressed do piv 1 1 0
 	on btTop pressed do piv 1 1 2

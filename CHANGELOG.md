@@ -1,5 +1,15 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.23.6
+- **Magic Tools · helper boxes from their parameters**: Max doesn't report a Point's box in its bounding box, so
+  measuring it (v2.23.3–5) made Points huge and Dummy ⇄ Point miss the size. Now the box is worked out: Dummy =
+  boxsize × object scale, Point = size × object scale on each side. Dummy → Point keeps every side through the
+  Point's object scale; Point → Dummy puts them in boxsize (object scale 1)
+- **Fit Box**: *Centered on object* first and the default; new **Move the pivot to the object's center too**
+  (the pivot goes to the center of the box, Affect Pivot Only — children and box stay); *Around pivot* second.
+  Points work like Dummies in both
+- Tabs: the selected one is no longer bold (its text was cut by a few pixels); an accent line marks it
+
 ## v2.23.5
 - **Magic Tools didn't open (again)**: a variable named `off` — a MAXScript keyword — stopped the script from loading.
   Renamed

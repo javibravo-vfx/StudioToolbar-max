@@ -12,6 +12,16 @@
   - **Pivot**: Height (Top / Middle / Bottom) + a 3×3 top-view grid = the 27 bounding-box spots; quick
     Center / Bottom center / Top center / World 0,0,0; world or local box, each object or the whole selection;
     Align to world, Reset pivot, To picked object….
+  - **Match** — *Match transform* (Maya): the selection takes a picked object's position / rotation / scale,
+    once or keyed on every step of the Bake range. *Match size* (Houdini): scales and moves the selection
+    (children included) into the picked object's world box — Uniform / Stretch / Move only, centered or
+    sitting on the bottom.
+  - **Bake** — *Bake to world* (Maya Bake Simulation): keys the real motion (links, constraints, wires) on every
+    step of the scene or a custom range, then a plain PRS with those keys; unlinks to world or keeps the parent;
+    Euler flips unwrapped.
+  - **Rig** — *Helper at selection* (Houdini Extract Centroid): Point / Dummy at the center of selected
+    vertices / edges / faces (Editable Poly / Mesh) or objects, oriented World / Object / Normal, optionally
+    linked. *Freeze transform* / *Back to frozen pose* (Maya Freeze, the quad menu's Transform To Zero).
   - Run on its own, the script opens a small MAXScript dialog with the same functions.
 - `dev/test_magictools.py`: window, calls into the engine, remembered settings, TOOLS ▾ entry
 

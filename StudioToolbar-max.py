@@ -4932,7 +4932,8 @@ class SuperAttachDialog(StmToolDialog):
 class MagicToolsDialog(StmToolDialog):
     """Front end of tools/STM_MagicTools.ms: Dummy ⇄ Point, Fit Box, Pivot (its STM_MT_* functions do the work)."""
     CFG = os.path.join(PIPE_DIR, "magictools.json")
-    PAGES = (("Dummy ⇄ Point", "Convert"), ("Fit Box", "Pick object…"), ("Pivot", None))
+    PAGES = (("Dummy ⇄ Point", "Convert"), ("Fit Box", "Pick object…"), ("Pivot", None),
+             ("Match", None), ("Bake", "Bake"), ("Rig", None))
     AXIS = ("min", "center", "max")
     EXTRA = f"""
         QPushButton#tab {{ padding: 5px 14px; border-radius: 0; background: #262626; border: 1px solid #3d3d3d;
@@ -4950,8 +4951,8 @@ class MagicToolsDialog(StmToolDialog):
 
     def __init__(self, parent=None):
         super().__init__(G_MAGIC, "Magic Tools",
-                         "Rigging helpers — Dummies to Points without breaking anything, a helper box that "
-                         "wraps an object without touching its pivot, and pivots in one click.", parent)
+                         "Rigging helpers — Dummies to Points without breaking anything, helper boxes that wrap "
+                         "objects, pivots, match transform / size, bake to world, freeze.", parent)
         self.setStyleSheet(self.styleSheet() + self.EXTRA)
         path = os.path.join(PATH_TOOLS_DIR, "STM_MagicTools.ms")
         rt.execute("global STM_MT_NoDialog = true")
@@ -5087,6 +5088,90 @@ class MagicToolsDialog(StmToolDialog):
         c.addWidget(self._hint("Only the pivot moves (Affect Pivot Only): the object, its children and its keys stay where they are."))
         v.addStretch()
 
+        # ── 4 · Match ────────────────────────────────────────────────────────
+        v = self._page()
+        c = self._card(v, "Selection")
+        self.match_lbl = self.label("", "value_big"); c.addWidget(self.match_lbl)
+        c = self._card(v, "Match transform  ·  Maya")
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(14)
+        self.chk_mt = {}
+        for key, text, default in (("pos", "Position", True), ("rot", "Rotation", True), ("scale", "Scale", False)):
+            cb = QtWidgets.QCheckBox(text); cb.setChecked(bool(cfg.get("mt_" + key, default)))
+            self.chk_mt[key] = cb; row.addWidget(cb)
+        row.addStretch(); c.addLayout(row)
+        self.chk_mt_anim = QtWidgets.QCheckBox("Every frame (keys over the Bake range)")
+        self.chk_mt_anim.setToolTip("Follows the target's animation: a key on every step of the range set in the Bake tab")
+        self.chk_mt_anim.setChecked(bool(cfg.get("mt_anim", False)))
+        c.addWidget(self.chk_mt_anim)
+        row = QtWidgets.QHBoxLayout()
+        self.btn_mt = self.main_button("Match transform…", self._match_transform); row.addWidget(self.btn_mt); row.addStretch()
+        c.addLayout(row)
+        c.addWidget(self._hint("The selection takes the picked object's position / rotation / scale (world)."))
+        c = self._card(v, "Match size  ·  Houdini")
+        self.seg_ms_scale = self._segment(c, ["Uniform", "Stretch", "Move only"], int(cfg.get("ms_scale", 1)))
+        self.seg_ms_align = self._segment(c, ["Centered", "Sit on the bottom"], int(cfg.get("ms_align", 1)))
+        row = QtWidgets.QHBoxLayout()
+        self.btn_ms = self.main_button("Match size…", self._match_size); row.addWidget(self.btn_ms); row.addStretch()
+        c.addLayout(row)
+        c.addWidget(self._hint("Scales and moves the selection (children included) into the picked object's world box. "
+                               "Uniform fits inside; Stretch matches each world axis (best on unrotated objects)."))
+        v.addStretch()
+
+        # ── 5 · Bake ─────────────────────────────────────────────────────────
+        v = self._page()
+        c = self._card(v, "Selection")
+        self.bake_lbl = self.label("", "value_big"); c.addWidget(self.bake_lbl)
+        c = self._card(v, "Range")
+        self.seg_range = self._segment(c, ["Scene range", "Custom"], int(cfg.get("range", 1)))
+        grid = QtWidgets.QGridLayout(); grid.setHorizontalSpacing(10); grid.setVerticalSpacing(6)
+        self.sp_start = QtWidgets.QSpinBox(); self.sp_end = QtWidgets.QSpinBox(); self.sp_step = QtWidgets.QSpinBox()
+        for sp, val in ((self.sp_start, cfg.get("start", 0)), (self.sp_end, cfg.get("end", 100)), (self.sp_step, cfg.get("step", 1))):
+            sp.setRange(-100000, 100000); sp.setMinimumWidth(80); sp.setValue(int(val))
+        self.sp_step.setRange(1, 1000); self.sp_step.setSuffix(" fr")
+        grid.addWidget(self.label("Start", "field_lbl"), 0, 0); grid.addWidget(self.sp_start, 0, 1)
+        grid.addWidget(self.label("End", "field_lbl"), 0, 2); grid.addWidget(self.sp_end, 0, 3)
+        grid.addWidget(self.label("Every", "field_lbl"), 1, 0); grid.addWidget(self.sp_step, 1, 1)
+        grid.setColumnStretch(4, 1)
+        c.addLayout(grid)
+        c = self._card(v, "Bake to world  ·  Maya Bake Simulation")
+        self.chk_unlink = QtWidgets.QCheckBox("Unlink to world (off: keep the parent, bake in its space)")
+        self.chk_unlink.setChecked(bool(cfg.get("unlink", True)))
+        c.addWidget(self.chk_unlink)
+        c.addWidget(self._hint("Keys the motion the object really has (links, constraints, wires, expressions) on every step, "
+                               "then replaces its controller with a plain one with those keys. Euler flips are unwrapped. "
+                               "Its children keep following it."))
+        v.addStretch()
+
+        # ── 6 · Rig ──────────────────────────────────────────────────────────
+        v = self._page()
+        c = self._card(v, "Helper at selection  ·  Houdini Extract Centroid")
+        self.seg_h_kind = self._segment(c, ["Point", "Dummy"], int(cfg.get("h_kind", 1)))
+        self.seg_h_orient = self._segment(c, ["World", "Object", "Normal"], int(cfg.get("h_orient", 3)))
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(10)
+        self.sp_hsize = QtWidgets.QDoubleSpinBox(); self.sp_hsize.setRange(0.01, 100000); self.sp_hsize.setDecimals(2)
+        self.sp_hsize.setValue(float(cfg.get("h_size", 10.0))); self.sp_hsize.setMinimumWidth(90)
+        row.addWidget(self.label("Size", "field_lbl")); row.addWidget(self.sp_hsize)
+        self.chk_hlink = QtWidgets.QCheckBox("Link it to the object")
+        self.chk_hlink.setChecked(bool(cfg.get("h_link", False)))
+        row.addSpacing(10); row.addWidget(self.chk_hlink); row.addStretch()
+        c.addLayout(row)
+        row = QtWidgets.QHBoxLayout()
+        self.btn_helper = self.main_button("Create helper", self._helper_at); row.addWidget(self.btn_helper); row.addStretch()
+        c.addLayout(row)
+        c.addWidget(self._hint("At the center of the selected vertices / edges / faces of an Editable Poly or Mesh "
+                               "(Normal = their average normal), or of the selected objects' box."))
+        c = self._card(v, "Freeze transform  ·  Maya")
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
+        self.btn_freeze = self.flat_button("Freeze transform", self._freeze,
+                                           "Position / rotation lists: the current pose becomes the zero (animated objects are skipped)")
+        self.btn_zero = self.flat_button("Back to frozen pose", self._to_zero,
+                                         "Puts the active (zero) entry back to 0 — with Auto Key on it keys it")
+        row.addWidget(self.btn_freeze); row.addWidget(self.btn_zero); row.addStretch()
+        c.addLayout(row)
+        c.addWidget(self._hint("Like the quad menu's Freeze Transform / Transform To Zero: rig controls read 0,0,0 "
+                               "in their rest pose and go back to it in one click."))
+        v.addStretch()
+
         # footer
         self.info = self.label("", "result"); self.info.setWordWrap(True)
         self.foot.addWidget(self.info, 1)
@@ -5097,6 +5182,8 @@ class MagicToolsDialog(StmToolDialog):
         for b in self.tab_grp.buttons(): b.toggled.connect(lambda on: on and self._tab_changed())
         for b in self.seg_conv.buttons(): b.toggled.connect(self._refresh)
         for b in self.seg_fit.buttons(): b.toggled.connect(self._fit_mode)
+        for b in self.seg_range.buttons(): b.toggled.connect(self._range_mode)
+        self._range_mode()
         page = int(cfg.get("page", 0))
         (self.tab_grp.button(page) or self.tab_grp.button(0)).setChecked(True)
         self._tab_changed()
@@ -5142,6 +5229,10 @@ class MagicToolsDialog(StmToolDialog):
             "The box sits on the object's center by moving only the object offset — the transform, its keys "
             "and the children don't move.")
 
+    def _range_mode(self, *a):
+        custom = self.seg_range.checkedId() == 2
+        self.sp_start.setEnabled(custom); self.sp_end.setEnabled(custom)
+
     def _counts(self):
         try:
             d, p, x = (int(n) for n in rt.STM_MT_counts())
@@ -5172,15 +5263,33 @@ class MagicToolsDialog(StmToolDialog):
             self.btn_fitsel.setEnabled(bool(name) and others > 0)
         else:
             n = d + p + x
-            self.piv_lbl.setText(f"{n} object{'s' if n != 1 else ''}" if n else "Select the objects")
-            for b in self.cells.values(): b.setEnabled(n > 0)
+            txt = f"{n} object{'s' if n != 1 else ''}" if n else "Select the objects"
+            if page == 2:
+                self.piv_lbl.setText(txt)
+                for b in self.cells.values(): b.setEnabled(n > 0)
+            elif page == 3:
+                self.match_lbl.setText(txt)
+                self.btn_mt.setEnabled(n > 0); self.btn_ms.setEnabled(n > 0)
+            elif page == 4:
+                self.bake_lbl.setText(txt)
+                self.btn_main.setEnabled(n > 0)
+            else:
+                self.btn_helper.setEnabled(n > 0)
+                self.btn_freeze.setEnabled(n > 0); self.btn_zero.setEnabled(n > 0)
 
     def _save_cfg(self):
         try:
             os.makedirs(PIPE_DIR, exist_ok=True)
             cfg = {"page": self.tab_grp.checkedId(), "conv": self.seg_conv.checkedId(), "fit": self.seg_fit.checkedId(),
                    "pad": self.sp_pad.value(), "kids": self.chk_kids.isChecked(), "box": self.chk_box.isChecked(),
-                   "space": self.seg_space.checkedId(), "whole": self.seg_whole.checkedId(), "z": self.seg_z.checkedId()}
+                   "space": self.seg_space.checkedId(), "whole": self.seg_whole.checkedId(), "z": self.seg_z.checkedId(),
+                   "mt_anim": self.chk_mt_anim.isChecked(), "ms_scale": self.seg_ms_scale.checkedId(),
+                   "ms_align": self.seg_ms_align.checkedId(), "range": self.seg_range.checkedId(),
+                   "start": self.sp_start.value(), "end": self.sp_end.value(), "step": self.sp_step.value(),
+                   "unlink": self.chk_unlink.isChecked(), "h_kind": self.seg_h_kind.checkedId(),
+                   "h_orient": self.seg_h_orient.checkedId(), "h_size": self.sp_hsize.value(),
+                   "h_link": self.chk_hlink.isChecked()}
+            cfg.update({"mt_" + k: cb.isChecked() for k, cb in self.chk_mt.items()})
             cfg.update({"look_" + k: cb.isChecked() for k, cb in self.chk_look.items()})
             with open(self.CFG, "w", encoding="utf-8") as f:
                 json.dump(cfg, f, indent=2)
@@ -5197,7 +5306,7 @@ class MagicToolsDialog(StmToolDialog):
         rt.redrawViews()
         tb = self.parent()
         if hasattr(tb, "_set_status"):
-            ok = not msg.startswith(("Error", "Cancelled", "Select", "Nothing", "Couldn't"))
+            ok = not msg.startswith(("Error", "Cancelled", "Select", "Nothing", "Couldn't", "Turn on"))
             tb._set_status(label if ok else msg[:22], "#70aa70" if ok else "#d4a017", msg)
         self._refresh()
 
@@ -5221,6 +5330,8 @@ class MagicToolsDialog(StmToolDialog):
             self._convert()
         elif page == 1:
             self._fit_pick()
+        elif page == 4:
+            self._bake()
 
     def _convert(self):
         lk = self.chk_look
@@ -5250,6 +5361,31 @@ class MagicToolsDialog(StmToolDialog):
 
     def _pivot_pick(self):
         return self._call("Pivot", rt.STM_MT_pivotPick, undo=False)
+
+    def _range(self):
+        return (self.seg_range.checkedId() == 1, self.sp_start.value(), self.sp_end.value(), self.sp_step.value())
+
+    def _match_transform(self):
+        m = self.chk_mt
+        return self._call("Match Transform", rt.STM_MT_matchTransform, m["pos"].isChecked(), m["rot"].isChecked(),
+                          m["scale"].isChecked(), self.chk_mt_anim.isChecked(), *self._range(), undo=False)
+
+    def _match_size(self):
+        return self._call("Match Size", rt.STM_MT_matchSize, self.seg_ms_scale.checkedId(),
+                          self.seg_ms_align.checkedId(), undo=False)
+
+    def _bake(self):
+        return self._call("Bake to World", rt.STM_MT_bake, *self._range(), self.chk_unlink.isChecked(), undo=False)
+
+    def _helper_at(self):
+        return self._call("Helper", rt.STM_MT_helperAt, self.seg_h_kind.checkedId(), self.seg_h_orient.checkedId(),
+                          self.sp_hsize.value(), self.chk_hlink.isChecked(), undo=False)
+
+    def _freeze(self):
+        return self._call("Freeze", rt.STM_MT_freeze)
+
+    def _to_zero(self):
+        return self._call("Frozen pose", rt.STM_MT_toZero)
 
 
 class STMDock(QtWidgets.QDockWidget):

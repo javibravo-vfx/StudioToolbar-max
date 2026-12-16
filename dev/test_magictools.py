@@ -33,6 +33,12 @@ rt.STM_MT_pivotSel = lambda *a: (calls.append(("pivot",) + a), "Pivot → center
 rt.STM_MT_pivotOrigin = lambda: (calls.append(("origin",)), "Pivot → world 0,0,0")[1]
 rt.STM_MT_pivotRot = lambda m: (calls.append(("rot", m)), "Pivot aligned to world")[1]
 rt.STM_MT_pivotPick = lambda: (calls.append(("ppick",)), "Cancelled")[1]
+rt.STM_MT_matchTransform = lambda *a: (calls.append(("mt",) + a), "2 objects → cam  ·  position")[1]
+rt.STM_MT_matchSize = lambda *a: (calls.append(("ms",) + a), "2 objects → size of box")[1]
+rt.STM_MT_bake = lambda *a: (calls.append(("bake",) + a), "2 objects baked  ·  101 keys")[1]
+rt.STM_MT_helperAt = lambda *a: (calls.append(("helper",) + a), "PT_wheel_1 at 12 vertices of wheel")[1]
+rt.STM_MT_freeze = lambda: (calls.append(("freeze",)), "2 objects frozen")[1]
+rt.STM_MT_toZero = lambda: (calls.append(("zero",)), "2 objects back to the frozen pose")[1]
 
 mgr = stm.StudioToolbar(parent=MAIN)
 w = mgr._open_magictools()
@@ -80,8 +86,39 @@ check("grid center top, local, whole", calls[-1] == ("pivot", 1, 1, 2, True, Tru
 w._pivot_origin(); w._pivot_rot("world"); w._pivot_pick()
 check("origin / world / pick", [c[0] for c in calls[-3:]] == ["origin", "rot", "ppick"] and calls[-2][1] == "world")
 check("cancel shows in status as a warning", w.info.text() == "Cancelled")
+
+w.tab_grp.button(3).setChecked(True)
+check("page 4 Match: count, no footer button, card buttons on", w.match_lbl.text() == "6 objects" and w.btn_main.isHidden() and w.btn_mt.isEnabled())
+grab("4_match")
+w.chk_mt["scale"].setChecked(True); w.chk_mt_anim.setChecked(True)
+w.btn_mt.click()
+check("match transform: (P, R, S, every frame, scene, start, end, step)", calls[-1] == ("mt", True, True, True, True, True, 0, 100, 1), str(calls[-1]))
+w.seg_ms_scale.button(2).setChecked(True); w.seg_ms_align.button(2).setChecked(True)
+w.btn_ms.click()
+check("match size: stretch, bottom", calls[-1] == ("ms", 2, 2), str(calls[-1]))
+
+w.tab_grp.button(4).setChecked(True)
+check("page 5 Bake: Bake button, range spins off on scene range", w.btn_main.text() == "Bake" and not w.sp_start.isEnabled())
+w.seg_range.button(2).setChecked(True); w.sp_start.setValue(10); w.sp_end.setValue(50); w.sp_step.setValue(2); w.chk_unlink.setChecked(False)
+grab("5_bake")
+w._main()
+check("bake: (scene, start, end, step, unlink)", calls[-1] == ("bake", False, 10, 50, 2, False), str(calls[-1]))
+
+w.tab_grp.button(5).setChecked(True)
+grab("6_rig")
+w.seg_h_kind.button(2).setChecked(True); w.sp_hsize.setValue(25); w.chk_hlink.setChecked(True)
+w.btn_helper.click()
+check("helper: (dummy, normal, size, link)", calls[-1] == ("helper", 2, 3, 25.0, True), str(calls[-1]))
+w.btn_freeze.click(); w.btn_zero.click()
+check("freeze / zero", [c[0] for c in calls[-2:]] == ["freeze", "zero"])
+state["counts"] = [0, 0, 0]; w._refresh()
+check("rig buttons off with nothing selected", not w.btn_helper.isEnabled() and not w.btn_freeze.isEnabled())
+state["counts"] = [0, 0, 6]
+w.tab_grp.button(2).setChecked(True)
 w.close()
 w2 = mgr._open_magictools()
+check("settings remembered (new tabs)", w2.seg_range.checkedId() == 2 and w2.sp_step.value() == 2 and not w2.chk_unlink.isChecked()
+      and w2.seg_h_kind.checkedId() == 2 and w2.chk_mt_anim.isChecked() and w2.seg_ms_scale.checkedId() == 2)
 check("settings remembered", w2.tab_grp.checkedId() == 2 and w2.seg_space.checkedId() == 2 and w2.seg_z.checkedId() == 2
       and w2.sp_pad.value() == 10 and w2.chk_look["cross"].isChecked() and w2.seg_conv.checkedId() == 2)
 w2.close()

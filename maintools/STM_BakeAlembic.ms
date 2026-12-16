@@ -77,12 +77,12 @@ fn STM_BakeCam_create tid filmW =
         #phys: (
             cam = Physical_Camera targeted:false
             try (cam.specify_fov = false) catch ()
-            try (cam.film_width_mm = filmW) catch (format "STM Bake Camera: could not set film_width_mm\n")
+            try (cam.film_width_mm = filmW) catch (format "Bake Camera: could not set film_width_mm\n")
         )
         #vray: (
             cam = VRayPhysicalCamera targeted:false
             try (cam.specify_fov = false) catch ()
-            try (cam.film_width = filmW) catch (format "STM Bake Camera: could not set film_width\n")
+            try (cam.film_width = filmW) catch (format "Bake Camera: could not set film_width\n")
         )
         default: (
             cam = FreeCamera()
@@ -145,7 +145,7 @@ fn STM_BakeCam_sample src s e noScale noBkg fast =
             if not (progressUpdate (100.0 * (t - s + 1) / (e - s + 1))) do cancelled = true
         )
     )
-    catch (format "STM Bake Camera: %\n" (getCurrentException()))
+    catch (format "Bake Camera: %\n" (getCurrentException()))
     progressEnd()
     if fast do enableSceneRedraw()
     sliderTime = keepTime
@@ -185,7 +185,7 @@ fn STM_BakeCam_bake src tid filmW s e noScale noBkg fast =
     #(cam, fovAnim, samples.count)
 )
 
-rollout STM_BakeCam_ro "STM Bake Camera" width:280
+rollout STM_BakeCam_ro "Bake Camera — Studio Toolbar" width:280
 (
     local typeIds = #()
 
@@ -270,7 +270,7 @@ rollout STM_BakeCam_ro "STM Bake Camera" width:280
             else
             (
                 lblInfo.text = r[1].name + ": " + (r[3] as string) + " frames, transform" + (if r[2] then " + FOV keys" else " keys (FOV constant)") + " - " + (((timeStamp() - t0) / 100) / 10.0) as string + " s"
-                format "STM Bake Camera: % from % (%), % frames\n" r[1].name src.name (classOf src) r[3]
+                format "Bake Camera: % from % (%), % frames\n" r[1].name src.name (classOf src) r[3]
                 select r[1]
             )
         )

@@ -10,7 +10,7 @@ Description:
 
 try(destroyDialog _roOverScan)catch()
 
-rollout _roOverScan "STM Overscan" (
+rollout _roOverScan "Overscan — Studio Toolbar" (
     groupbox _gbRnNfo "Render Info" pos:[5,5] width:185 height:60
         label _lblOldSz "" pos:[15,20] width:165 height:18
         label _lblOldAsp "" pos:[15,40] width:165 height:18
@@ -77,7 +77,7 @@ rollout _roOverScan "STM Overscan" (
                 )
                 
                 local factor = xres as float / oldResX
-                undo "STM Overscan" on (
+                undo "Overscan — Studio Toolbar" on (
                     if isProperty targetCam #focalLength then targetCam.focalLength *= factor
                     else if isProperty targetCam #fov do targetCam.fov = 2 * atan(tan(targetCam.fov/2.0) * factor)
                     if isProperty targetCam #film_width_mm then targetCam.film_width_mm *= factor

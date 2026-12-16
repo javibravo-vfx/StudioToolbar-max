@@ -86,9 +86,9 @@ pipeline/                ← shared core + Pipeline Setup (same files as the oth
   stm_pipeline.py
   stm_qt.py
 tools/                   ← optional extra tools
-  STM_CarRig.ms
   STM_SuperAttach.ms
   STM_MagicTools.ms    ← Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig (opens its window from TOOLS ▾)
+  (DrivingLab — STM_DrivingLab.ms + drivinglab_ui.py — goes here too; it ships on its own)
 startup/                 ← copy into a Max scripts\startup folder (see Installation)
   StudioToolbar-max_Start.ms
 docs/                    ← screenshots and documentation (not needed on the studio drive)

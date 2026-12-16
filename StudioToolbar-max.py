@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.23.0"
+VERSION = "2.23.1"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -2561,7 +2561,7 @@ class StudioToolbar(QtWidgets.QWidget):
     # ── tools dropdown menu ───────────────────────────────────────────────────
     @staticmethod
     def _tool_label(fname):
-        """STM_CarRig.ms → 'Car Rig'"""
+        """STM_SuperAttach.ms → 'Super Attach'"""
         label = os.path.splitext(fname)[0]
         label = re.sub(r'^STM_', '', label)
         label = re.sub(r'([a-z])([A-Z])', r'\1 \2', label)

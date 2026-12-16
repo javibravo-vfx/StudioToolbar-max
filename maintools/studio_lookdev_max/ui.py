@@ -475,7 +475,7 @@ class _HdriGrid(QtWidgets.QListWidget):
 class LookdevRigDialog(QtWidgets.QDialog):
     def __init__(self, parent=None):
         super(LookdevRigDialog, self).__init__(parent or _max_main_window())
-        self.setWindowTitle("Lookdev Rig · Studio Toolbar")
+        self.setWindowTitle("Lookdev Rig  —  Studio Toolbar")
         self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowMinMaxButtonsHint)
         self.setMinimumSize(780, 520)
         self.resize(1180, 720)

@@ -272,7 +272,7 @@ fn STM_SA_normals mode =
 		if (SuperClassOf b != GeometryClass) then "The selection is not geometry"
 		else
 		(
-			undo "STM_SuperAttach" on
+			undo "SuperAttach" on
 			(
 				if (ClassOf b != Editable_Poly) do convertTo b Editable_Poly
 				modPanel.addModToSelection (Edit_Normals ()) ui:on
@@ -291,7 +291,7 @@ fn STM_SA_normals mode =
 -- ------------------------------------------------------------------
 -- UI (when run on its own)
 -- ------------------------------------------------------------------
-rollout Quick_Attach "STM SuperAttach v2" width:176 height:500
+rollout Quick_Attach "SuperAttach v2 — Studio Toolbar" width:176 height:500
 (
 	label        'lbl1'            "Selected objects:"          pos:[8,8]     width:160 height:16                                                     align:#left
 	label        'lbl2'            "0"                          pos:[8,24]    width:160 height:16                                                     align:#left
@@ -323,7 +323,7 @@ rollout Quick_Attach "STM SuperAttach v2" width:176 height:500
 	on bt_attach pressed do
 	(
 		local msg
-		undo "STM_SuperAttach" on ( msg = STM_SA_run rdo1.state attach_methods.state chk1.checked chk_newlayer.checked spn1.value )
+		undo "SuperAttach" on ( msg = STM_SA_run rdo1.state attach_methods.state chk1.checked chk_newlayer.checked spn1.value )
 		lbl2.caption = (getCurrentSelection()).count as string
 		messagebox msg title:"SuperAttach"
 	)

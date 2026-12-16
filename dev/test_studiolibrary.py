@@ -112,6 +112,32 @@ STM.rename_nodes_in_pose_data(d, {"A": "Z"})
 check("rename updates names, parents and contains",
       d["nodes"][0]["name"] == "Z" and d["nodes"][1]["parent"] == "Z" and d["metadata"]["contains"] == "Z,B")
 
+# ── default library: the shared studio one when nothing (reachable) was picked ──
+_home_real, _def_real = os.path.expanduser, STM.DEFAULT_LIBRARY
+_fake_home = tempfile.mkdtemp(prefix="slhome_")
+_shared = os.path.join(tempfile.mkdtemp(prefix="slroot_"), "shared", "studiolibrarymax")
+os.makedirs(_shared)
+os.path.expanduser = lambda p: p.replace("~", _fake_home, 1)
+STM.DEFAULT_LIBRARY = _shared
+_w = STM.StudioLibraryMaxUI()
+check("no saved library: opens the shared studio one", _w.library_path == _shared, _w.library_path)
+_w.close(); _w.deleteLater(); app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+STM.save_state(os.path.join(_fake_home, "gone"), "")
+_w = STM.StudioLibraryMaxUI()
+check("saved library unreachable: falls back to the shared one", _w.library_path == _shared, _w.library_path)
+_w.close(); _w.deleteLater(); app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+_other = tempfile.mkdtemp(prefix="slother_")
+STM.save_state(_other, "")
+_w = STM.StudioLibraryMaxUI()
+check("a library picked by the user wins over the shared one", _w.library_path == _other, _w.library_path)
+_w.close(); _w.deleteLater(); app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+STM.DEFAULT_LIBRARY = os.path.join(_fake_home, "no_drive")
+STM.save_state("", "")
+_w = STM.StudioLibraryMaxUI()
+check("no drive: opens empty, no error", not getattr(_w, "library_path", ""), getattr(_w, "library_path", ""))
+_w.close(); _w.deleteLater(); app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+os.path.expanduser, STM.DEFAULT_LIBRARY = _home_real, _def_real
+
 # ── end to end through the UI ────────────────────────────────────────────────
 lib = tempfile.mkdtemp(prefix="sllib_")
 os.makedirs(os.path.join(lib, "PROJ", "Poses"))
@@ -152,7 +178,7 @@ for space in (False, True):
     ui.apply_selected_pose()
     check(f"ONE paste restores linked hierarchy (world space={space})", matches(),
           ui.status_bar.currentMessage())
-    check("apply is one undo step", UNDO_LABELS == ["STM Apply Pose"], str(UNDO_LABELS))
+    check("apply is one undo step", UNDO_LABELS == ["Apply Pose"], str(UNDO_LABELS))
 
 # Partial selection → only those objects
 ui.opt_world.setChecked(False)

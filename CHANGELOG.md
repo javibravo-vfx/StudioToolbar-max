@@ -1,5 +1,18 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.23.1
+- **Studio Library MAX v2.3.0** — opens the shared studio library (`T:\.studio-toolbar\shared\studiolibrarymax`,
+  or `STUDIO_TOOLBAR_ROOT\shared\studiolibrarymax`) when no library was picked yet or the saved one is no longer
+  reachable. Picking another folder still works and is remembered per user
+- **No more "STM" on screen**: every window is titled *Tool — Studio Toolbar* — Studio Library
+  (`Studio Library  v2.3.0  —  Studio Toolbar`), Lookdev Rig (was `Lookdev Rig · Studio Toolbar`), and the
+  MAXScript dialogs Overscan, Image Plane, Bake Camera, SuperAttach, Magic Tools. Undo entries, message boxes and Listener
+  messages drop it too (Apply Pose, Select Pose Objects, SuperAttach, Bake Camera). File names
+  (`STM_*.ms / .py`) stay as they are so installed toolbars and hooks keep working
+- **Car Rig v1.7 removed** from `tools/`: DrivingLab replaces it (it opens and simulates rigs made with Car Rig /
+  RideRig). The Studio Installer removes the old `STM_CarRig.ms` from the studio drive on the next update, unless
+  it was edited there. DrivingLab, when it's in `tools/`, still shows in the TOOLS menu as *Driving Lab*
+
 ## v2.23.0
 - **Magic Tools** (TOOLS ▾ › Magic Tools, `tools/STM_MagicTools.ms`) — rigging helpers in one window, three tabs:
   - **Dummy ⇄ Point**: swaps only the object under the node (`replaceInstances … transferCAs:true`), so name,

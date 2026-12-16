@@ -1,6 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-StudioLibrary MAX v2.2.1
+StudioLibrary MAX v2.3.0
+
+Changes v2.3.0:
+- Window title like the other Studio Toolbar tools ("Studio Library  v2.3.0  —  Studio Toolbar"),
+  no "STM"; undo entries are "Apply Pose" / "Select Pose Objects".
+- Default library: the shared studio one, T:\\.studio-toolbar\\shared\\studiolibrarymax (or
+  STUDIO_TOOLBAR_ROOT\\shared\\studiolibrarymax). Opens there when no library was picked yet, or
+  when the saved one is no longer reachable. Picking another folder still works and is remembered.
 
 Changes v2.2.1:
 - Folders and Poses panels on the darker field background.
@@ -70,7 +77,7 @@ from datetime import datetime
 
 rt = pymxs.runtime
 
-__version__ = "2.2.1"
+__version__ = "2.3.0"
 
 # -------------------------------------------------------------
 #  UI constants
@@ -221,6 +228,15 @@ def menu_item(menu, text, glyph, accent=C_ACCENT):
 # -------------------------------------------------------------
 #  Persistent settings
 # -------------------------------------------------------------
+
+STUDIO_ROOT = os.environ.get("STUDIO_TOOLBAR_ROOT", r"T:\.studio-toolbar")
+DEFAULT_LIBRARY = os.path.join(STUDIO_ROOT, "shared", "studiolibrarymax")
+
+
+def default_library():
+    """The shared studio library, if the drive is there."""
+    return DEFAULT_LIBRARY if os.path.isdir(DEFAULT_LIBRARY) else ""
+
 
 def _settings_path():
     base = os.path.join(os.path.expanduser("~"), ".studio-toolbar")
@@ -536,7 +552,7 @@ def apply_pose(nodes_data, key=False, mirror=False, additive=False, world_space=
             except Exception as e:
                 errors.append(f"{nd.get('name')}: {e}")
 
-    with pymxs.undo(True, "STM Apply Pose"):
+    with pymxs.undo(True, "Apply Pose"):
         if key:
             with pymxs.animate(True), pymxs.attime(rt.currentTime):
                 _do()
@@ -1245,7 +1261,7 @@ class _CommentEdit(QtWidgets.QPlainTextEdit):
 class StudioLibraryMaxUI(QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"STM  ·  StudioLibrary MAX  v{__version__}")
+        self.setWindowTitle(f"Studio Library  v{__version__}  —  Studio Toolbar")
         self.resize(1200, 760)
         self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowStaysOnTopHint)
         self.setObjectName("StudioLibMax")
@@ -1605,6 +1621,9 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         if state["library_path"] and os.path.isdir(state["library_path"]):
             self._load_library(state["library_path"],
                                restore_project=state["current_project"])
+        elif default_library():
+            # first time, or the saved library is gone: open the shared studio one
+            self._load_library(default_library())
 
         # Remember where the window was and what was open
         self._version = __version__
@@ -2784,7 +2803,7 @@ class StudioLibraryMaxUI(QtWidgets.QWidget):
         for nm in dict.fromkeys(names):
             n = find_node(nm)
             (nodes.append(n) if n is not None else missing.append(nm))
-        with pymxs.undo(True, "STM Select Pose Objects"):
+        with pymxs.undo(True, "Select Pose Objects"):
             rt.clearSelection()
             if nodes:
                 rt.select(nodes)

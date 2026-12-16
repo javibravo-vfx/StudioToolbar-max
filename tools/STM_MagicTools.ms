@@ -684,7 +684,7 @@ fn STM_MT_toZero =
 -- ------------------------------------------------------------
 try ( destroyDialog STM_MagicTools_RO ) catch ()
 
-rollout STM_MagicTools_RO "Magic Tools" width:220
+rollout STM_MagicTools_RO "Magic Tools — Studio Toolbar" width:220
 (
 	group "Dummy / Point"
 	(

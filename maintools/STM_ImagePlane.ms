@@ -475,7 +475,7 @@ global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 	-- --------------------------------------------------------
 	-- 3. MAIN FLOATING DIALOG (when run on its own)
 	-- --------------------------------------------------------
-	rollout rPipeIP "STM ImagePlane" width:200
+	rollout rPipeIP "Image Plane — Studio Toolbar" width:200
 	(
 		button btnCreate "CREATE IMAGE PLANE" width:180 height:45
 		button btnDelete "DELETE IMAGE PLANE" width:180 height:35

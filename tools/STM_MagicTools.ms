@@ -102,8 +102,8 @@ fn STM_MT_swapObject n newObj =
 -- the space a helper's box is aligned to: its pivot, turned by the object-offset rotation
 fn STM_MT_boxSpace n =
 (
-	local off = n.objectTransform * (inverse n.transform)
-	(off.rotationpart as matrix3) * n.transform
+	local ofs = n.objectTransform * (inverse n.transform)
+	(ofs.rotationpart as matrix3) * n.transform
 )
 
 -- bounds of the drawn box in the space S (a Point is measured with only Box on)
@@ -688,12 +688,10 @@ fn STM_MT_helperAt kind orient sz linkMode =
 		if linkMode == 3 do for o in sel where isValidNode o do o.parent = h
 	)
 	completeRedraw()
-	h.name + " at " + what + (case linkMode of
-	(
-		2: "  ·  linked to " + src.name
-		3: "  ·  " + (if sel.count == 1 then src.name else (sel.count as string) + " objects") + " linked to it"
-		default: ""
-	))
+	local tail = ""
+	if linkMode == 2 do tail = "  ·  linked to " + src.name
+	if linkMode == 3 do tail = "  ·  " + (if sel.count == 1 then src.name else (sel.count as string) + " objects") + " linked to it"
+	h.name + " at " + what + tail
 )
 
 fn STM_MT_isAnim o = try ( o.position.isAnimated or o.rotation.isAnimated ) catch ( false )

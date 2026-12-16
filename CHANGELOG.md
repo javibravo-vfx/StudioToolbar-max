@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.23.5
+- **Magic Tools didn't open (again)**: a variable named `off` — a MAXScript keyword — stopped the script from loading.
+  Renamed
+- `dev/test_magictools.py` also catches keywords used as names (`local off`, `on = …`, fn parameters, loop variables)
+  in every `.ms` of `tools/` and `maintools/`, so a release with one fails
+
 ## v2.23.4
 - **Magic Tools · Points stretch like Dummies**: a Point's box is a cube of *size*, but its object scale (Affect Object
   Only) stretches it without scaling the transform. Dummy → Point now keeps every side of the dummy's box (and its

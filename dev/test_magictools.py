@@ -147,4 +147,14 @@ for folder in ("tools", "maintools"):
         code = re.sub(r'--[^\n]*', '', code)
         bad = sorted({w for w in re.findall(r'\b[A-Za-z_]\w*\b', code) if w.lower() in KW and w not in KW})
         check(f"{folder}/{f}: no names that are keywords in another case", not bad, ", ".join(bad))
+        # a keyword used as a name: local off = …, off = …, fn x off = …, for off in …
+        used = set()
+        for m in re.finditer(r'\blocal\s+([^\n]+)', code):
+            used |= {w.lower() for w in re.findall(r'(?:^|,)\s*([A-Za-z_]\w*)', m.group(1))}
+        used |= {w.lower() for w in re.findall(r'(?m)^\s*([A-Za-z_]\w*)\s*(?:\+|-|\*|/)?=(?!=)', code)}
+        for m in re.finditer(r'\b(?:fn|function)\s+\w+((?:\s+[A-Za-z_]\w*)*)\s*=', code):
+            used |= {w.lower() for w in m.group(1).split()}
+        used |= {w.lower() for w in re.findall(r'\bfor\s+([A-Za-z_]\w*)\s+(?:in|=)', code)}
+        bad = sorted(used & KW)
+        check(f"{folder}/{f}: no keywords used as names", not bad, ", ".join(bad))
 print("\n%d failures" % len(fails), fails)

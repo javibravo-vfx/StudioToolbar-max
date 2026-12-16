@@ -45,3 +45,11 @@ Nothing else to install. Set your root, project prefix and folder layout in **�
 [User guide](docs/USER-GUIDE.md) · [Release notes](https://github.com/javibravo-vfx/StudioToolbar-max/releases)
 
 Created by **Javi Bravo**.
+
+---
+
+<p align="center">If this keeps your 3ds Max pipeline tidy and you'd like to support the project, buy me a coffee! ☕</p>
+
+<p align="center">
+  <a href="https://ko-fi.com/R6R51FQ52H"><img src="assets/kofi-support.svg" width="212" alt="Support me on Ko-fi"></a>
+</p>

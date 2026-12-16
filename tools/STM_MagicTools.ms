@@ -430,7 +430,7 @@ fn STM_MT_matchSize scaleMode alignMode =
 	if not isValidNode tgt do return "Cancelled"
 	local tb = STM_MT_boundsIn (STM_MT_collect tgt #() true) (matrix3 1)
 	if tb == undefined do return "Couldn't read the target's size"
-	local dT = tb[2] - tb[1]
+	local szT = tb[2] - tb[1]
 	local cT0 = (tb[1] + tb[2]) / 2.0
 	local n = 0
 	undo "Magic Tools · Match Size" on
@@ -442,11 +442,11 @@ fn STM_MT_matchSize scaleMode alignMode =
 				local ob = STM_MT_boundsIn (STM_MT_collect o #() true) (matrix3 1)
 				if ob != undefined do
 				(
-					local dO = ob[2] - ob[1]
+					local szO = ob[2] - ob[1]
 					local f = [1, 1, 1]
 					if scaleMode != 3 do
 					(
-						local r = for a = 1 to 3 collect (if dO[a] > 1e-4 then dT[a] / dO[a] else undefined)
+						local r = for a = 1 to 3 collect (if szO[a] > 1e-4 then szT[a] / szO[a] else undefined)
 						local valid = for x in r where x != undefined collect x
 						if scaleMode == 1 then
 						(
@@ -457,7 +457,7 @@ fn STM_MT_matchSize scaleMode alignMode =
 					)
 					local cO = (ob[1] + ob[2]) / 2.0
 					local cT = copy cT0
-					if alignMode == 2 do cT.z = tb[1].z + (dO.z * f.z) / 2.0
+					if alignMode == 2 do cT.z = tb[1].z + (szO.z * f.z) / 2.0
 					o.transform = o.transform * (transMatrix (-cO)) * (scaleMatrix f) * (transMatrix cT)
 					n += 1
 				)
@@ -588,7 +588,7 @@ fn STM_MT_helperAt kind orient sz linkIt =
 		for p in sub[1] do center += p
 		center /= sub[1].count
 		nrm = sub[2]
-		what = (STM_MT_plural sub[1].count "vertex") + " of " + src.name
+		what = (sub[1].count as string) + (if sub[1].count == 1 then " vertex" else " vertices") + " of " + src.name
 	)
 	else
 	(

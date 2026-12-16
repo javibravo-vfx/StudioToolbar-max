@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.23.2
+- **Magic Tools didn't open**: a variable named `dO` in Match Size reads as the keyword `do` to MAXScript
+  (it ignores case), so the whole script failed to load. Renamed; Helper at selection says "vertices"
+- `dev/test_magictools.py` now also checks every `.ms` in `tools/` and `maintools/` for names that are
+  MAXScript keywords in another case (`dO`, `To`, `On`…)
+
 ## v2.23.1
 - **Studio Library MAX v2.3.0** — opens the shared studio library (`T:\.studio-toolbar\shared\studiolibrarymax`,
   or `STUDIO_TOOLBAR_ROOT\shared\studiolibrarymax`) when no library was picked yet or the saved one is no longer

@@ -130,4 +130,19 @@ m = stm.styled_menu(mgr); mgr._fill_tools_menu(m, td)
 for a in m.actions():
     if a.text() == "Magic Tools": a.trigger()
 check("TOOLS ▾: 'Magic Tools' opens its window", opened == ["mt"], str([a.text() for a in m.actions()]))
+# MAXScript ignores case: a name like dO / To / On is a keyword and the script doesn't load
+import re
+KW = set(("about and animate as at by case catch collect continue coordsys do else exit fn for from function global "
+          "if in local macroscript mapped max not of off on or parameters persistent plugin rcmenu return rollout set "
+          "struct then throw to tool try undo utility when where while with").split())
+REPO = os.path.dirname(HERE)
+for folder in ("tools", "maintools"):
+    for f in sorted(os.listdir(os.path.join(REPO, folder))):
+        if not f.lower().endswith(".ms"): continue
+        code = open(os.path.join(REPO, folder, f), encoding="utf-8-sig", errors="replace").read()
+        code = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', code)
+        code = re.sub(r'/\*.*?\*/', '', code, flags=re.S)
+        code = re.sub(r'--[^\n]*', '', code)
+        bad = sorted({w for w in re.findall(r'\b[A-Za-z_]\w*\b', code) if w.lower() in KW and w not in KW})
+        check(f"{folder}/{f}: no names that are keywords in another case", not bad, ", ".join(bad))
 print("\n%d failures" % len(fails), fails)

@@ -1,5 +1,20 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.23.0
+- **Magic Tools** (TOOLS ▾ › Magic Tools, `tools/STM_MagicTools.ms`) — rigging helpers in one window, three tabs:
+  - **Dummy ⇄ Point**: swaps only the object under the node (`replaceInstances … transferCAs:true`), so name,
+    layer, colour, parent, children, transform controller (keys, constraints, wires), modifiers, custom
+    attributes and every reference to the node stay. Point size = the dummy's largest side; Point display
+    (Box / Cross / Axis tripod / Center marker). Point → Dummy makes a cube of the point's size.
+  - **Fit Box**: select a Point / Dummy, Pick object… and click an object — the box wraps it (children
+    included if wanted, padding %). *Around pivot* never touches the transform; *Centered on object* moves only
+    the object offset. Dummies fit each side, Points the largest. *Fit to selection* works without picking.
+  - **Pivot**: Height (Top / Middle / Bottom) + a 3×3 top-view grid = the 27 bounding-box spots; quick
+    Center / Bottom center / Top center / World 0,0,0; world or local box, each object or the whole selection;
+    Align to world, Reset pivot, To picked object….
+  - Run on its own, the script opens a small MAXScript dialog with the same functions.
+- `dev/test_magictools.py`: window, calls into the engine, remembered settings, TOOLS ▾ entry
+
 ## v2.22.3
 - **Factory defaults = the Load example structure**: departments in the order 3D · DMP · Comp and the
   folders inside each task: 1_matchmove textures, import, footage · 2–5 textures · 6_animation cache ·

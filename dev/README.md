@@ -11,6 +11,7 @@ QT_QPA_PLATFORM=offscreen python dev/preview.py        StudioToolbar-max.py   # 
 QT_QPA_PLATFORM=offscreen python dev/test_copycam.py  StudioToolbar-max.py   # Send To: Nuke / AE / Houdini / Max
 QT_QPA_PLATFORM=offscreen python dev/test_nuke_paste.py StudioToolbar-max.py  # Paste From › Nuke
 QT_QPA_PLATFORM=offscreen python dev/test_tools.py    StudioToolbar-max.py   # Overscan, Bake Camera, Image Plane, panels
+QT_QPA_PLATFORM=offscreen python dev/test_magictools.py StudioToolbar-max.py   # Magic Tools window
 QT_QPA_PLATFORM=offscreen python dev/test_setup.py     StudioToolbar-max.py   # Setup dialog tests
 QT_QPA_PLATFORM=offscreen python dev/render_setup_pages.py StudioToolbar-max.py setup_   # Setup pages PNGs
 QT_QPA_PLATFORM=offscreen python dev/test_studiolibrary.py maintools/STM_StudioLibraryMAX.py   # pose engine + UI

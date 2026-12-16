@@ -40,7 +40,13 @@ check("title says MAX", "MAX" in dlg.windowTitle() and stm.VERSION in dlg.window
 check("projects detected", "2 projects" in dlg._proj_found.text(), dlg._proj_found.text())
 check("folder filters off by default, examples as placeholders", dlg.ed_seq_show.text() == "" and dlg.ed_shot_show.text() == ""
       and "[0-9]*" in dlg.ed_seq_show.placeholderText() and "{project}_*" in dlg.ed_shot_show.placeholderText())
-check("Example preset offered", dlg.preset_cb.findText("Example") >= 0)
+check("no Example in the presets dropdown", dlg.preset_cb.findText("Example") < 0)
+_ex = next(b for b in dlg.findChildren(QtWidgets.QPushButton) if b.text() == "Load example")
+_before = (dlg.ed_drive.text(), dlg.ed_prefix.text()); _ex.click(); app.processEvents()
+check("Load example fills every page", dlg.ed_prefix.text() == "VFX-" and dlg.ed_seq_show.text() == "[0-9]*"
+      and dlg.ed_shot_hide.text() == "_*" and items(dlg.dept_list) == ["3D", "DMP", "Comp"] and dlg.ed_plates.text() == "_input",
+      str((dlg.ed_prefix.text(), items(dlg.dept_list))))
+dlg._apply_cfg_to_form(P.cfg_raw()); app.processEvents()
 check("Departments lists 3D", "3D" in items(dlg.dept_list), str(items(dlg.dept_list)))
 
 # per-task subfolders follow task selection

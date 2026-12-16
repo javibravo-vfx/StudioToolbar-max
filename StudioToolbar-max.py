@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.22.1"
+VERSION = "2.22.2"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -105,7 +105,7 @@ CFG_THUMB_SUBFOLDER = "2_review"
 CFG_THUMB_SUBDIR = "snapshots"
 
 # Folder filters, like VFX Explorer (comma-separated, wildcards * ? [0-9], {project} = project code)
-# Empty Show = every folder (any studio layout). e.g. [0-9]* and {project}_* (Setup ▸ Preset ▸ Example)
+# Empty Show = every folder (any studio layout). e.g. [0-9]* and {project}_* (Setup ▸ Load example)
 CFG_SEQ_SHOW  = ""                  # sequence / episode folders shown
 CFG_SHOT_SHOW = ""                  # shot folders shown
 CFG_SHOT_HIDE = ""                  # shot folders never shown

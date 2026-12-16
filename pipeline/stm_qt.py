@@ -935,7 +935,12 @@ class PipelineSetupDialog(QtWidgets.QDialog):
         btn_load.clicked.connect(self._load_preset)
         btn_save.clicked.connect(self._save_preset_as)
         btn_del.clicked.connect(self._delete_preset)
+        btn_example = QtWidgets.QPushButton("Load example"); btn_example.setObjectName("flat_btn")
+        btn_example.setToolTip("Fill every page with a ready-made studio setup: root, prefix, filters, departments,\n"
+                               "tasks and their folders, snapshots and plates (applied when you press Save & Apply)")
+        btn_example.clicked.connect(lambda: self._apply_cfg_to_form(dict(P.EXAMPLE_SETUP)))
         for w in (self.preset_cb, btn_load, btn_save, btn_del): fl.addWidget(w)
+        fl.addSpacing(S(10)); fl.addWidget(btn_example)
         fl.addStretch()
         cfg_link = QtWidgets.QPushButton("Config folder"); cfg_link.setObjectName("flat_btn")
         cfg_link.setToolTip(f"{P.CONFIG_PATH}\n{P.PRESETS_PATH}")

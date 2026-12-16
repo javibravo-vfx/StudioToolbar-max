@@ -1,5 +1,13 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.22.2
+- **Load example** — new button in the Pipeline Setup footer, next to the presets (the *Example* preset
+  is gone from the dropdown): fills every page with a ready-made studio setup — root `T:`, prefix `VFX-`,
+  Sequence Show `[0-9]*` / Hide `3D, SOURCE, FOOTAGE, AUDIO, RENDER`, Shot Show `{project}_*` / Hide `_*`,
+  departments 3D · DMP · Comp, tasks and the folders inside them (lighting: textures, hdri, import, refs,
+  cache), snapshots and plates (`_input`). Applied with Save & Apply. The same setup as VFX Explorer's
+  Load example.
+
 ## v2.22.1
 - **Folder filters off by default**: no project prefix, and Sequence / Shot Show and Hide all
   empty — every folder in the root is a project and every folder is listed, so a studio with another layout

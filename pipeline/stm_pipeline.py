@@ -47,20 +47,42 @@ PIPELINE_DEFAULTS = {
     "render_sep":         "_",
     # Folder filters (like VFX Explorer): comma-separated, wildcards * ? [0-9], case-insensitive,
     # {project} = the project code. Empty Show = every folder. Sequence Hide = seq_exclude.
-    # Off by default (every folder listed); the example values are in EXAMPLE_PRESETS.
+    # Off by default (every folder listed); the example values are in EXAMPLE_SETUP.
     "seq_show":           "",
     "shot_show":          "",
     "shot_hide":          "",
     "plates_folder":      "_input",
 }
 
-# Example preset: offered in Pipeline Setup ▸ Preset, never applied by itself.
-# The defaults above list every folder, so a studio with another layout always sees its files.
-EXAMPLE_PRESETS = {
-    "Example": dict(PIPELINE_DEFAULTS, root_drive="T:", project_prefix="VFX-",
-                      seq_show="[0-9]*", shot_show="{project}_*",
-                      seq_exclude="3D,SOURCE,FOOTAGE,AUDIO,RENDER", shot_hide=""),
-}
+# Ready-made studio setup: Pipeline Setup ▸ Load example (button), never applied by itself.
+# VFX Explorer has the same one (Settings › Pipeline ▸ Load example).
+EXAMPLE_SETUP = dict(PIPELINE_DEFAULTS,
+    root_drive="T:", project_prefix="VFX-",
+    seq_show="[0-9]*", seq_exclude="3D,SOURCE,FOOTAGE,AUDIO,RENDER", seq_hide="",
+    shot_show="{project}_*", shot_hide="_*",
+    tasks="1_matchmove,2_model,3_retopo,4_rigging,5_shaders,6_animation,7_fx,8_lighting",
+    sub_projects="1_projects", sub_review="2_review", sub_publish="3_publish", extra_subs="",
+    task_projects_subs=json.dumps({
+        "1_matchmove": ["textures", "import", "footage"],
+        "2_model":     ["textures"],
+        "3_retopo":    ["textures"],
+        "4_rigging":   ["textures"],
+        "5_shaders":   ["textures"],
+        "6_animation": ["cache"],
+        "7_fx":        ["textures", "cache"],
+        "8_lighting":  ["textures", "hdri", "import", "refs", "cache"],
+    }),
+    departments=json.dumps([
+        {"name": "3D", "has_tasks": True},
+        {"name": "DMP", "has_tasks": False, "folders": ["1_projects", "2_review", "3_publish"],
+         "master": "1_projects", "inner": []},
+        {"name": "Comp", "has_tasks": False, "folders": ["0_assets", "1_projects", "2_prerenders", "3_review", "4_publish"],
+         "master": "1_projects", "inner": []},
+    ]),
+    thumb_subfolder="2_review", thumb_subdir="snapshots",
+    snap_inc_maxfile=False, snap_inc_shot=False, snap_inc_task=False, snap_inc_camera=True,
+    render_sep="_", plates_folder="_input",
+)
 
 DEPT_FOLDER = "3D"     # department folder inside each shot (fixed in the Max toolbar too)
 
@@ -152,18 +174,13 @@ def save_cfg(data):
     _CFG_CACHE["data"] = None
 
 def load_presets():
-    """Saved presets plus the example ones (a saved preset with the same name wins)."""
-    presets = {k: dict(v) for k, v in EXAMPLE_PRESETS.items()}
     try:
-        with open(PRESETS_PATH, "r") as f: presets.update(json.load(f))
-    except Exception: pass
-    return presets
+        with open(PRESETS_PATH, "r") as f: return json.load(f)
+    except Exception: return {}
 
 def save_presets(presets):
-    """Writes the user's presets; an untouched example preset is not written (it comes from the code)."""
-    keep = {k: v for k, v in presets.items() if EXAMPLE_PRESETS.get(k) != v}
     os.makedirs(PIPE_DIR, exist_ok=True)
-    with open(PRESETS_PATH, "w") as f: json.dump(keep, f, indent=2)
+    with open(PRESETS_PATH, "w") as f: json.dump(presets, f, indent=2)
 
 def prefix():
     return cfg().get("project_prefix", "") or ""

@@ -621,8 +621,8 @@ class PipelineSetupDialog(QtWidgets.QDialog):
 
     def _apply_cfg_to_form(self, cfg):
         self.ed_drive.setText(cfg.get("root_drive", "T:"))
-        self.ed_prefix.setText(cfg.get("project_prefix", "VFX-"))
-        self.ed_exclude.setText(cfg.get("seq_exclude", "3D,SOURCE,FOOTAGE"))
+        self.ed_prefix.setText(cfg.get("project_prefix", "") or "")
+        self.ed_exclude.setText(cfg.get("seq_exclude", P.PIPELINE_DEFAULTS["seq_exclude"]) or "")
         self._load_model(cfg)
         self._fill_depts()
         self._switch_tdept(P.DEPT_FOLDER, flush=False)
@@ -716,8 +716,9 @@ class PipelineSetupDialog(QtWidgets.QDialog):
         self.ed_drive.setToolTip("Root drive or path where projects live  (e.g.  T:  or  //server/projects)")
         browse = QtWidgets.QPushButton("Browse…"); browse.setObjectName("flat_btn")
         browse.clicked.connect(self._browse_root)
-        self.ed_prefix = QtWidgets.QLineEdit(self.cfg.get("project_prefix", "VFX-"))
-        self.ed_prefix.setToolTip("Prefix that identifies project folders  (e.g.  VFX-  → folders named  VFX-MOR…)")
+        self.ed_prefix = QtWidgets.QLineEdit(self.cfg.get("project_prefix", "") or "")
+        self.ed_prefix.setPlaceholderText("none   (e.g. VFX-)")
+        self.ed_prefix.setToolTip("Prefix that identifies project folders  (e.g.  VFX-  → folders named  VFX-MOR…).\nEmpty = every folder in the root is a project.")
         self.ed_prefix.setMaximumWidth(S(160))
         form.addWidget(self._field("Root path"), 0, 0); form.addWidget(self.ed_drive, 0, 1); form.addWidget(browse, 0, 2)
         form.addWidget(self._field("Project prefix"), 1, 0); form.addWidget(self.ed_prefix, 1, 1, 1, 2, QtCore.Qt.AlignLeft)
@@ -727,15 +728,17 @@ class PipelineSetupDialog(QtWidgets.QDialog):
         card, c = self._card("Folder filters")
         grid = QtWidgets.QGridLayout(); grid.setHorizontalSpacing(S(10)); grid.setVerticalSpacing(S(8))
         self.ed_seq_show  = QtWidgets.QLineEdit(self._filter_text(self.cfg, "seq_show"))
-        self.ed_exclude   = QtWidgets.QLineEdit(self.cfg.get("seq_exclude", "3D,SOURCE,FOOTAGE"))
+        self.ed_exclude   = QtWidgets.QLineEdit(self.cfg.get("seq_exclude", P.PIPELINE_DEFAULTS["seq_exclude"]) or "")
         self.ed_shot_show = QtWidgets.QLineEdit(self._filter_text(self.cfg, "shot_show"))
         self.ed_shot_hide = QtWidgets.QLineEdit(self._filter_text(self.cfg, "shot_hide"))
-        for ed in (self.ed_seq_show, self.ed_shot_show): ed.setPlaceholderText("every folder")
-        for ed in (self.ed_exclude, self.ed_shot_hide):  ed.setPlaceholderText("none")
+        self.ed_seq_show.setPlaceholderText("every folder   (e.g. [0-9]*, EP*, SQ*)")
+        self.ed_shot_show.setPlaceholderText("every folder   (e.g. {project}_*, sh*)")
+        self.ed_exclude.setPlaceholderText("none   (e.g. 3D, SOURCE, FOOTAGE)")
+        self.ed_shot_hide.setPlaceholderText("none   (e.g. _*, editorial)")
         self.ed_seq_show.setToolTip("Only folders that match are sequences / episodes  (e.g.  [0-9]*   EP*   SQ*)")
         self.ed_exclude.setToolTip("Folders that are never sequences  (e.g.  3D, SOURCE, FOOTAGE, AUDIO, RENDER)")
         self.ed_shot_show.setToolTip("Only folders that match are shots  (e.g.  {project}_*   sh*)")
-        self.ed_shot_hide.setToolTip("Folders that are never shots")
+        self.ed_shot_hide.setToolTip("Folders that are never shots  (e.g.  _*   editorial)")
         grid.addWidget(QtWidgets.QLabel(""), 0, 0)
         for col, t in ((1, "Show"), (2, "Hide")):
             grid.addWidget(self._field(t), 0, col)
@@ -1014,12 +1017,12 @@ class PipelineSetupDialog(QtWidgets.QDialog):
         key = (scan_root, prefix)
         if key not in cache:
             cache[key] = None if not os.path.isdir(scan_root) else \
-                sorted(d[len(prefix):] for d in P.listdirs(scan_root) if d.startswith(prefix))
+                sorted(d[len(prefix):] for d in P.listdirs(scan_root) if P.is_project_dir(d, prefix))
         return cache[key]
 
     def _do_update_previews(self):
         if not hasattr(self, "_tree_lbl"): return
-        prefix = self.ed_prefix.text().strip() or "VFX-"
+        prefix = self.ed_prefix.text().strip()
         root   = self.ed_drive.text().strip().rstrip("\\/") or "T:"
         sep    = "\\" if (":" in root or root.startswith("\\\\")) else "/"
         self._proj_preview.setText(f"{root}{sep}{prefix}MYPROJECT{sep}")
@@ -1035,7 +1038,7 @@ class PipelineSetupDialog(QtWidgets.QDialog):
                                          + ",  ".join(found[:10]) + more)
                 self._proj_found.setStyleSheet("color: #78b878;")
             else:
-                self._proj_found.setText(f"No folders starting with  “{prefix}”  in this root")
+                self._proj_found.setText(f"No folders starting with  “{prefix}”  in this root" if prefix else "No folders in this root")
                 self._proj_found.setStyleSheet("color: #d4a017;")
         subs  = self._list_items(self.sub_list) or ["1_projects"]
         task  = self.task_list.currentItem().text() if self.task_list.currentItem() else \

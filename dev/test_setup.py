@@ -24,7 +24,7 @@ mgr = dock.widget()
 check("shared core loaded from pipeline/", P is not None and Q is not None and
       os.path.dirname(P.__file__).endswith("pipeline"))
 check("Max USER CONFIG feeds the shared defaults", P.PIPELINE_DEFAULTS["snap_inc_maxfile"] is True
-      and P.PIPELINE_DEFAULTS["seq_show"] == "[0-9]*")
+      and P.PIPELINE_DEFAULTS["seq_show"] == "" and P.PIPELINE_DEFAULTS["shot_hide"] == "")
 
 # BG colour presets live in the same config file
 stm._save_vp_color_presets([{"name": "Mine", "hex": "#123456"}])
@@ -38,7 +38,9 @@ pages = [dlg.nav.item(i).text() for i in range(dlg.nav.count())]
 check("pages: Project · Departments · Tasks · Output · About", pages == ["Project", "Departments", "Tasks", "Output", "About"], str(pages))
 check("title says MAX", "MAX" in dlg.windowTitle() and stm.VERSION in dlg.windowTitle())
 check("projects detected", "2 projects" in dlg._proj_found.text(), dlg._proj_found.text())
-check("folder filters on (VFX Explorer style)", dlg.ed_seq_show.text() == "[0-9]*" and dlg.ed_shot_show.text() == "{project}_*")
+check("folder filters off by default, examples as placeholders", dlg.ed_seq_show.text() == "" and dlg.ed_shot_show.text() == ""
+      and "[0-9]*" in dlg.ed_seq_show.placeholderText() and "{project}_*" in dlg.ed_shot_show.placeholderText())
+check("Example preset offered", dlg.preset_cb.findText("Example") >= 0)
 check("Departments lists 3D", "3D" in items(dlg.dept_list), str(items(dlg.dept_list)))
 
 # per-task subfolders follow task selection

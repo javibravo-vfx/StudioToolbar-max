@@ -84,7 +84,8 @@ spec = importlib.util.spec_from_file_location("stm", SRC)
 stm = importlib.util.module_from_spec(spec)
 sys.modules["stm"] = stm
 spec.loader.exec_module(stm)
-cfg = stm.load_pipeline_cfg(); cfg["root_drive"] = ROOT; stm.save_pipeline_cfg(cfg)
+cfg = stm.load_pipeline_cfg(); cfg["root_drive"] = ROOT; cfg["project_prefix"] = "VFX-"   # the fake drive uses Wanka's prefix
+stm.save_pipeline_cfg(cfg)
 
 fn = getattr(stm, "show_studio_toolbar")
 fn()

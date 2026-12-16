@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.22.0"
+VERSION = "2.22.1"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -54,10 +54,10 @@ CFG_ROOT_DRIVE      = "T:"
 
 # Prefix that identifies project folders
 #   e.g.  "VFX-"  →  folders named  VFX-MOR, VFX-SHR, VFX-COM …
-CFG_PROJECT_PREFIX  = "VFX-"
+CFG_PROJECT_PREFIX  = ""              # "" = every folder in the root is a project (e.g. "VFX-")
 
 # Folder names inside a project that are NOT sequences (case-insensitive)
-CFG_SEQ_EXCLUDE     = "3D,SOURCE,FOOTAGE,AUDIO,RENDER"
+CFG_SEQ_EXCLUDE     = ""              # e.g. "3D,SOURCE,FOOTAGE,AUDIO,RENDER"
 
 # Ordered list of task (department) folders created with the + button
 CFG_TASKS = [
@@ -105,8 +105,10 @@ CFG_THUMB_SUBFOLDER = "2_review"
 CFG_THUMB_SUBDIR = "snapshots"
 
 # Folder filters, like VFX Explorer (comma-separated, wildcards * ? [0-9], {project} = project code)
-CFG_SEQ_SHOW  = "[0-9]*"            # sequence / episode folders shown
-CFG_SHOT_SHOW = "{project}_*"       # shot folders shown
+# Empty Show = every folder (any studio layout). e.g. [0-9]* and {project}_* (Setup ▸ Preset ▸ Example)
+CFG_SEQ_SHOW  = ""                  # sequence / episode folders shown
+CFG_SHOT_SHOW = ""                  # shot folders shown
+CFG_SHOT_HIDE = ""                  # shot folders never shown
 
 # Plates folder inside each shot (one subfolder per take)
 CFG_PLATES_FOLDER = "_input"
@@ -142,7 +144,7 @@ PIPELINE_DEFAULTS = {
     "thumb_subdir":       CFG_THUMB_SUBDIR,
     "seq_show":           CFG_SEQ_SHOW,
     "shot_show":          CFG_SHOT_SHOW,
-    "shot_hide":          "",
+    "shot_hide":          CFG_SHOT_HIDE,
     "plates_folder":      CFG_PLATES_FOLDER,
     "snap_inc_maxfile":   True,
     "snap_inc_shot":      False,
@@ -173,6 +175,7 @@ _CFG_CACHE = {"mtime": None, "data": None}
 def load_pipeline_cfg():
     """Load pipeline_config.ini (merged with defaults). Cached: only re-reads
     the file if it changed on disk — _master_sync polls it every 500 ms."""
+    if P is not None: P.migrate_legacy_defaults()     # an existing setup keeps the old defaults
     try:    mtime = os.path.getmtime(PIPELINE_CFG)
     except OSError: mtime = None
     if _CFG_CACHE["data"] is not None and _CFG_CACHE["mtime"] == mtime:
@@ -2038,11 +2041,24 @@ def save_state(data):
         with open(INI_PATH, "w") as f: json.dump(cur, f, indent=2)
     except: pass
 
+def current_project_name():
+    """Project of the Max project folder ("" when it is outside the pipeline)."""
+    try:
+        path = os.path.normpath(str(rt.pathConfig.getCurrentProjectFolder()))
+        if P is not None: return P.project_of(path)
+        prefix = _cfg().get("project_prefix", "") or ""
+        if not prefix: return ""
+        for part in reversed(path.split(os.sep)):
+            if part.startswith(prefix): return part[len(prefix):]
+    except: pass
+    return ""
+
 def get_project_root():
     try:
         path  = os.path.normpath(str(rt.pathConfig.getCurrentProjectFolder()))
         parts = path.split(os.sep)
-        prefix = _cfg().get("project_prefix", "VFX-")
+        prefix = _cfg().get("project_prefix", "") or ""
+        if not prefix: return path
         for i in range(len(parts)-1, -1, -1):
             if parts[i].startswith(prefix): return os.sep.join(parts[:i+1])
         return path
@@ -2053,8 +2069,14 @@ def get_pipeline_base():
     Tries the Max project folder first;
     if no prefix is found, falls back to the config's root_drive."""
     cfg    = _cfg()
-    prefix = cfg.get("project_prefix", "VFX-")
+    prefix = cfg.get("project_prefix", "") or ""
+    if P is not None:
+        try: hint = os.path.normpath(str(rt.pathConfig.getCurrentProjectFolder()))
+        except: hint = None
+        base = P.pipeline_base(hint)
+        return base + os.sep if base.endswith(":") else base
     try:
+        if not prefix: raise ValueError("no prefix: use the root")
         path  = os.path.normpath(str(rt.pathConfig.getCurrentProjectFolder()))
         parts = path.split(os.sep)
         for i, p in enumerate(parts):
@@ -3633,24 +3655,20 @@ class StudioToolbar(QtWidgets.QWidget):
         self.project_cb.blockSignals(True)
         self.project_cb.clear()
         cfg          = _cfg()
-        prefix       = cfg.get("project_prefix", "VFX-")
+        prefix       = cfg.get("project_prefix", "") or ""
         base         = get_pipeline_base()
 
         # Current project name if one is loaded
-        current_project_name = ""
-        current_root = get_project_root()
-        if current_root:
-            parts = current_root.split(os.sep)
-            for part in reversed(parts):
-                if part.startswith(prefix):
-                    current_project_name = part.replace(prefix, "")
-                    break
+        cur_name = current_project_name()
 
-        for d in safe_listdir(base):
-            if d.startswith(prefix) and os.path.isdir(os.path.join(base, d)):
-                self.project_cb.addItem(d.replace(prefix, ""))
+        if P is not None:
+            self.project_cb.addItems(P.list_projects(base))
+        else:
+            for d in safe_listdir(base):
+                if d.startswith(prefix) and len(d) > len(prefix) and os.path.isdir(os.path.join(base, d)):
+                    self.project_cb.addItem(d[len(prefix):])
 
-        initial = self.state.get("project", current_project_name)
+        initial = self.state.get("project", cur_name)
         if initial: self.project_cb.setCurrentText(initial)
         self.project_cb.blockSignals(False)
         # Fire the chain only once with the final project
@@ -3711,9 +3729,10 @@ class StudioToolbar(QtWidgets.QWidget):
     @staticmethod
     def _parse_pipeline_path(folder):
         """...\\VFX-XXX\\seq\\shot\\3D\\task\\... → dict(project, seq, shot, task) or None."""
-        prefix = _cfg()["project_prefix"]
+        prefix = _cfg()["project_prefix"] or ""
         parts  = [p for p in str(folder).replace("/", "\\").split("\\") if p]
-        idx = next((i for i, p in enumerate(parts) if p.startswith(prefix)), None)
+        idx = P.project_index(parts) if P is not None else \
+              next((i for i, p in enumerate(parts) if prefix and p.startswith(prefix)), None)
         if idx is None or len(parts) <= idx + 2: return None
         return {
             "project": parts[idx][len(prefix):],
@@ -4110,22 +4129,14 @@ class StudioToolbar(QtWidgets.QWidget):
             except: self.unit_lbl.setText("—")
             # Two-way project folder sync — if Max changes the folder, update the dropdown
             try:
-                cur_root = get_project_root()
-                if cur_root:
-                    cfg    = _cfg()
-                    prefix = cfg.get("project_prefix", "VFX-")
-                    parts  = cur_root.split(os.sep)
-                    for part in reversed(parts):
-                        if part.startswith(prefix):
-                            proj_name = part.replace(prefix, "")
-                            if proj_name and self.project_cb.currentText() != proj_name:
-                                idx = self.project_cb.findText(proj_name)
-                                if idx >= 0:
-                                    self.project_cb.blockSignals(True)
-                                    self.project_cb.setCurrentIndex(idx)
-                                    self.project_cb.blockSignals(False)
-                                    self._populate_sequences()
-                            break
+                proj_name = current_project_name()
+                if proj_name and self.project_cb.currentText() != proj_name:
+                    idx = self.project_cb.findText(proj_name)
+                    if idx >= 0:
+                        self.project_cb.blockSignals(True)
+                        self.project_cb.setCurrentIndex(idx)
+                        self.project_cb.blockSignals(False)
+                        self._populate_sequences()
             except: pass
         except: pass
 

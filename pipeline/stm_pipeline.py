@@ -16,13 +16,13 @@ Last selection: ~/.studio-toolbar/pipeline_state.ini (shared with Max: keys proj
 import os, re, json, sys, subprocess
 from datetime import datetime
 
-CORE_VERSION = "0.5.1"
+CORE_VERSION = "0.6.0"
 
 # ── Defaults (mirror USER CONFIG in StudioToolbar-max.py) ─────────────────────
 PIPELINE_DEFAULTS = {
     "root_drive":         "T:",
-    "project_prefix":     "VFX-",
-    "seq_exclude":        "3D,SOURCE,FOOTAGE,AUDIO,RENDER",
+    "project_prefix":     "",             # "" = every folder in the root is a project
+    "seq_exclude":        "",
     "tasks":              "1_matchmove,2_model,3_retopo,4_rigging,5_shaders,6_animation,7_fx,8_lighting",
     "sub_projects":       "1_projects",
     "sub_review":         "2_review",
@@ -47,10 +47,19 @@ PIPELINE_DEFAULTS = {
     "render_sep":         "_",
     # Folder filters (like VFX Explorer): comma-separated, wildcards * ? [0-9], case-insensitive,
     # {project} = the project code. Empty Show = every folder. Sequence Hide = seq_exclude.
-    "seq_show":           "[0-9]*",
-    "shot_show":          "{project}_*",
+    # Off by default (every folder listed); the example values are in EXAMPLE_PRESETS.
+    "seq_show":           "",
+    "shot_show":          "",
     "shot_hide":          "",
     "plates_folder":      "_input",
+}
+
+# Example preset: offered in Pipeline Setup ▸ Preset, never applied by itself.
+# The defaults above list every folder, so a studio with another layout always sees its files.
+EXAMPLE_PRESETS = {
+    "Example": dict(PIPELINE_DEFAULTS, root_drive="T:", project_prefix="VFX-",
+                      seq_show="[0-9]*", shot_show="{project}_*",
+                      seq_exclude="3D,SOURCE,FOOTAGE,AUDIO,RENDER", shot_hide=""),
 }
 
 DEPT_FOLDER = "3D"     # department folder inside each shot (fixed in the Max toolbar too)
@@ -66,8 +75,42 @@ IS_WIN = sys.platform.startswith("win")
 # ── Config ────────────────────────────────────────────────────────────────────
 _CFG_CACHE = {"mtime": None, "data": None}
 
+# ── Existing installs keep their setup ────────────────────────────────────────
+# Before core 0.6 the built-in defaults were a studio's own (prefix VFX-, numbered sequences…).
+# A toolbar that was already used (config or state file on disk) gets those old values written
+# into its config once, for any key it never saved, so an update never changes a working setup.
+# A new install (no files yet) is marked right away and keeps the open defaults.
+DEFAULTS_VERSION = 2
+LEGACY_DEFAULTS = {
+    "project_prefix": "VFX-",
+    "seq_exclude":    "3D,SOURCE,FOOTAGE,AUDIO,RENDER",
+    "seq_show":       "[0-9]*",
+    "shot_show":      "{project}_*",
+    "shot_hide":      "",
+}
+_MIGRATED = {"done": False}
+
+def migrate_legacy_defaults():
+    if _MIGRATED["done"]: return
+    _MIGRATED["done"] = True
+    try:
+        has_cfg, has_state = os.path.isfile(CONFIG_PATH), os.path.isfile(STATE_PATH)
+        stored = {}
+        if has_cfg:
+            with open(CONFIG_PATH, "r") as f: stored = json.load(f)
+        if int(stored.get("defaults_version", 1)) >= DEFAULTS_VERSION: return
+        if has_cfg or has_state:
+            for k, v in LEGACY_DEFAULTS.items(): stored.setdefault(k, v)
+        stored["defaults_version"] = DEFAULTS_VERSION
+        os.makedirs(PIPE_DIR, exist_ok=True)
+        with open(CONFIG_PATH, "w") as f: json.dump(stored, f, indent=2)
+        _CFG_CACHE["data"] = None
+    except Exception as e:
+        print(f"[STM] defaults migration skipped: {e}")
+
 def cfg():
     """Active config (pipeline_config.ini merged over defaults). Re-read only when the file changes."""
+    migrate_legacy_defaults()
     try:    mtime = os.path.getmtime(CONFIG_PATH)
     except OSError: mtime = None
     if _CFG_CACHE["data"] is not None and _CFG_CACHE["mtime"] == mtime:
@@ -89,6 +132,7 @@ def cfg():
 def cfg_raw():
     """Config exactly as stored (defaults + file), without the STM_ROOT override.
     Use this to edit and save the shared file, so a machine override never leaks into it."""
+    migrate_legacy_defaults()
     data = dict(PIPELINE_DEFAULTS)
     try:
         with open(CONFIG_PATH, "r") as f:
@@ -108,16 +152,29 @@ def save_cfg(data):
     _CFG_CACHE["data"] = None
 
 def load_presets():
+    """Saved presets plus the example ones (a saved preset with the same name wins)."""
+    presets = {k: dict(v) for k, v in EXAMPLE_PRESETS.items()}
     try:
-        with open(PRESETS_PATH, "r") as f: return json.load(f)
-    except Exception: return {}
+        with open(PRESETS_PATH, "r") as f: presets.update(json.load(f))
+    except Exception: pass
+    return presets
 
 def save_presets(presets):
+    """Writes the user's presets; an untouched example preset is not written (it comes from the code)."""
+    keep = {k: v for k, v in presets.items() if EXAMPLE_PRESETS.get(k) != v}
     os.makedirs(PIPE_DIR, exist_ok=True)
-    with open(PRESETS_PATH, "w") as f: json.dump(presets, f, indent=2)
+    with open(PRESETS_PATH, "w") as f: json.dump(keep, f, indent=2)
 
 def prefix():
-    return cfg().get("project_prefix", "VFX-")
+    return cfg().get("project_prefix", "") or ""
+
+_SYSTEM_DIRS = {"system volume information", "recycler", "recycled", "lost+found"}
+
+def is_project_dir(name, pfx=None):
+    """A project folder: starts with the prefix (any folder when there is none), not a system folder."""
+    pfx = prefix() if pfx is None else pfx
+    return (name.startswith(pfx) and len(name) > len(pfx) and not name.startswith(("$", "."))
+            and name.lower() not in _SYSTEM_DIRS)
 
 def tasks_template():
     return [t.strip() for t in cfg()["tasks"].split(",") if t.strip()]
@@ -166,7 +223,7 @@ def pipeline_base(hint_path=None):
     If hint_path (the open scene) is inside a project, use the folder above it;
     otherwise the configured root_drive."""
     pfx = prefix()
-    if hint_path:
+    if hint_path and pfx:
         norm = str(hint_path).replace("\\", "/")
         parts = norm.split("/")
         for i, p in enumerate(parts):
@@ -178,6 +235,23 @@ def pipeline_base(hint_path=None):
     root = str(cfg().get("root_drive", "T:")).rstrip("/\\")
     if re.fullmatch(r"[A-Za-z]:", root): root += os.sep      # "T:" → "T:\" (drive root, not cwd)
     return os.path.normpath(root or "/")
+
+def project_index(parts):
+    """Index of the project folder in a split path (see _split): the first folder with the prefix,
+    or — with no prefix — the folder right under the root."""
+    pfx = prefix()
+    if pfx:
+        return next((i for i, p in enumerate(parts) if p.startswith(pfx) and len(p) > len(pfx)), None)
+    rp = [x.lower() for x in _split(pipeline_base())]
+    n = len(rp)
+    if n and len(parts) > n and [x.lower() for x in parts[:n]] == rp and is_project_dir(parts[n], ""):
+        return n
+    return None
+
+def project_of(path):
+    """Project name of a path inside the pipeline, or ""."""
+    parts = _split(path); i = project_index(parts)
+    return parts[i][len(prefix()):] if i is not None else ""
 
 def listdirs(path):
     """Subfolders, sorted. os.scandir knows what's a folder without asking the disk again
@@ -248,16 +322,16 @@ def filter_dirs(dirs, show, hide, project=""):
 # ── Listing ───────────────────────────────────────────────────────────────────
 def list_projects(base=None):
     pfx = prefix()
-    return [d[len(pfx):] for d in listdirs(base or pipeline_base()) if d.startswith(pfx)]
+    return [d[len(pfx):] for d in listdirs(base or pipeline_base()) if is_project_dir(d, pfx)]
 
 def list_sequences(project, base=None):
-    """Sequence / episode folders: Show (default [0-9]*) minus Hide (seq_exclude: 3D, FOOTAGE…)."""
+    """Sequence / episode folders: Show (default: every folder) minus Hide (seq_exclude: 3D, FOOTAGE…)."""
     if not project: return []
     dirs = [d for d in listdirs(project_dir(project, base)) if not d.startswith(".")]
     return filter_dirs(dirs, patterns("seq_show"), patterns("seq_exclude") + patterns("seq_hide"), project)
 
 def list_shots(project, seq, base=None):
-    """Shot folders: Show (default {project}_*) minus Hide."""
+    """Shot folders: Show (default: every folder) minus Hide."""
     if not (project and seq): return []
     dirs = [d for d in listdirs(os.path.join(project_dir(project, base), seq)) if not d.startswith(".")]
     return filter_dirs(dirs, patterns("shot_show"), patterns("shot_hide"), project)
@@ -394,7 +468,7 @@ def parse_path(path):
     """…/<prefix>XXX/seq/shot/3D/task/… → dict(project, seq, shot, task) or None."""
     pfx = prefix()
     parts = _split(path)
-    idx = next((i for i, p in enumerate(parts) if p.startswith(pfx)), None)
+    idx = project_index(parts)
     if idx is None or len(parts) <= idx + 2: return None
     return {
         "project": parts[idx][len(pfx):],

@@ -1,6 +1,6 @@
 ﻿-- ============================================================
 --  STM Magic Tools
---  Version : 02
+--  Version : 03
 --  Author  : javibravovfx
 --  License : MIT
 -- ------------------------------------------------------------
@@ -93,6 +93,44 @@ fn STM_MT_swapObject n newObj =
 	ok
 )
 
+-- largest side of a Point / Dummy box as it is drawn, in its own units (a Point is
+-- measured with only Box on, so the cross / tripod don't count)
+fn STM_MT_visualEdge n =
+(
+	local o = n.baseObject
+	local isP = classOf o == Point
+	local saved = undefined
+	if isP do
+	(
+		saved = #(o.box, o.cross, o.axistripod, o.centermarker)
+		o.box = true; o.cross = false; o.axistripod = false; o.centermarker = false
+	)
+	local bb = try ( nodeGetBoundingBox n n.objectTransform ) catch ( undefined )
+	if isP do ( o.box = saved[1]; o.cross = saved[2]; o.axistripod = saved[3]; o.centermarker = saved[4] )
+	if bb == undefined then 0.0 else
+	(
+		local d = bb[2] - bb[1]
+		amax #(d.x, d.y, d.z)
+	)
+)
+
+-- Point size so its box is drawn `edge` wide: sets it, measures what Max draws, corrects
+fn STM_MT_setPointEdge n edge =
+(
+	n.baseObject.size = edge
+	local e = STM_MT_visualEdge n
+	if e > 1e-6 and (abs (e - edge)) > (edge * 0.002) do n.baseObject.size = edge * edge / e
+)
+
+-- Dummy box `edge` wide on every side (verified the same way)
+fn STM_MT_setDummyEdge n sz3 =
+(
+	n.baseObject.boxsize = sz3
+	local want = amax #(sz3.x, sz3.y, sz3.z)
+	local e = STM_MT_visualEdge n
+	if e > 1e-6 and (abs (e - want)) > (want * 0.002) do n.baseObject.boxsize = sz3 * (want / e)
+)
+
 -- ------------------------------------------------------------
 --  1 · Dummy <-> Point
 -- ------------------------------------------------------------
@@ -110,14 +148,18 @@ fn STM_MT_convert mode showBox showCross showAxis showCenter =
 			-- an instance of one already converted is done too
 			if (if toPoint then STM_MT_isDummy n else STM_MT_isPoint n) do
 			(
+				-- the box as it looks now, measured before the swap
+				local edge = STM_MT_visualEdge n
+				if edge <= 1e-6 do
+				(
+					edge = if toPoint then (amax #(abs n.baseObject.boxsize.x, abs n.baseObject.boxsize.y, abs n.baseObject.boxsize.z)) else n.baseObject.size
+					if edge <= 0 do edge = 10.0
+				)
 				local obj
 				if toPoint then
 				(
-					local bs = n.baseObject.boxsize
-					local s = amax #(abs bs.x, abs bs.y, abs bs.z)
-					if s <= 0 do s = 10.0
 					obj = createInstance Point
-					obj.size = s
+					obj.size = edge
 					obj.box = showBox
 					obj.cross = showCross
 					obj.axistripod = showAxis
@@ -125,12 +167,16 @@ fn STM_MT_convert mode showBox showCross showAxis showCenter =
 				)
 				else
 				(
-					local s = n.baseObject.size
-					if s <= 0 do s = 10.0
 					obj = createInstance Dummy
-					obj.boxsize = [s, s, s]
+					obj.boxsize = [edge, edge, edge]
 				)
-				if STM_MT_swapObject n obj then done += 1 else failed += 1
+				if STM_MT_swapObject n obj then
+				(
+					-- same box on screen as before
+					if toPoint then STM_MT_setPointEdge n edge else STM_MT_setDummyEdge n [edge, edge, edge]
+					done += 1
+				)
+				else failed += 1
 			)
 		)
 	)
@@ -210,11 +256,11 @@ fn STM_MT_fit hlp targets centered pad kids showBox =
 		half *= k
 		if STM_MT_isPoint hlp then
 		(
-			hlp.baseObject.size = 2.0 * (amax #(half.x, half.y, half.z))
+			STM_MT_setPointEdge hlp (2.0 * (amax #(half.x, half.y, half.z)))
 			if showBox do hlp.baseObject.box = true
 		)
 		else
-			hlp.baseObject.boxsize = 2.0 * half
+			STM_MT_setDummyEdge hlp (2.0 * half)
 	)
 	completeRedraw()
 	local what = if objs.count == 1 then objs[1].name else (objs.count as string) + " objects"

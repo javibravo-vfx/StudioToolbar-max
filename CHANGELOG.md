@@ -1,5 +1,12 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.23.3
+- **Magic Tools · Dummy ⇄ Point keeps the box size on screen**: a Point's *size* isn't the width its box is drawn
+  at, so the converted helper came out bigger / smaller. Now the box is measured as Max draws it (a Point with only
+  Box on, so cross / tripod don't count) before the swap, and the new Point / Dummy is set and checked against
+  that measure. Fit Box sizes Points and Dummies the same way. A non-cubic Dummy becomes a Point as wide as its
+  largest side
+
 ## v2.23.2
 - **Magic Tools didn't open**: a variable named `dO` in Match Size reads as the keyword `do` to MAXScript
   (it ignores case), so the whole script failed to load. Renamed; Helper at selection says "vertices"

@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.23.3"
+VERSION = "2.23.4"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -4934,6 +4934,12 @@ class MagicToolsDialog(StmToolDialog):
     CFG = os.path.join(PIPE_DIR, "magictools.json")
     PAGES = (("Dummy ⇄ Point", "Convert"), ("Fit Box", "Pick object…"), ("Pivot", None),
              ("Match", None), ("Bake", "Bake"), ("Rig", None))
+    DESCS = ("Turns Dummies into Points (or back) in place — same box on screen, and the rig doesn't notice.",
+             "Makes a Point or Dummy box wrap an object (a wheel, a door…) without moving the helper's pivot.",
+             "Puts the pivot of the selection on its bounding box, the world origin or another object's pivot.",
+             "Copies another object's transform (Maya Match Transform) or size (Houdini Match Size) onto the selection.",
+             "Turns any motion — links, constraints, wires — into plain keys, in world or in its parent.",
+             "A Point / Dummy on the selected vertices, edges, faces or objects, and Freeze for controls that rest at 0,0,0.")
     AXIS = ("min", "center", "max")
     EXTRA = f"""
         QPushButton#tab {{ padding: 5px 14px; border-radius: 0; background: #262626; border: 1px solid #3d3d3d;
@@ -4975,6 +4981,8 @@ class MagicToolsDialog(StmToolDialog):
             self.tab_grp.addButton(b, i); tabs.addWidget(b)
         tabs.addStretch()
         self.body.addLayout(tabs)
+        self.page_desc = self.label("", "tool_sub"); self.page_desc.setWordWrap(True)
+        self.body.addWidget(self.page_desc)
         holder = QtWidgets.QWidget(); holder.setObjectName("page")
         self.stack = QtWidgets.QStackedLayout(holder); self.stack.setContentsMargins(0, 0, 0, 0)
         self.body.addWidget(holder, 1)
@@ -4987,7 +4995,8 @@ class MagicToolsDialog(StmToolDialog):
         self.seg_conv = self._segment(c, ["Dummy → Point", "Point → Dummy"], int(cfg.get("conv", 1)))
         c.addWidget(self._hint("Only the object changes: name, layer, colour, links and children, keys, constraints, "
                                "wires, modifiers and custom attributes stay — and so does everything that points to it. "
-                               "Point size = the dummy's largest side; instances convert together."))
+                               "The box keeps its sides: a Point gets them through its object scale (like Affect Object Only), "
+                               "the transform isn't scaled. Instances convert together."))
         self.c_look = self._card(v, "Point display")
         row = QtWidgets.QHBoxLayout(); row.setSpacing(14)
         self.chk_look = {}
@@ -5028,7 +5037,7 @@ class MagicToolsDialog(StmToolDialog):
         row.addWidget(self.btn_fitsel); row.addStretch()
         c.addLayout(row)
         c.addWidget(self._hint("Select a Point or Dummy, click Pick object… and click the object in the viewport "
-                               "(right-click or Esc cancels). Dummies fit each side; Points fit the largest one."))
+                               "(right-click or Esc cancels). Dummies stretch their box; Points stretch theirs through the object scale."))
         v.addStretch()
 
         # ── 3 · Pivot ────────────────────────────────────────────────────────
@@ -5151,10 +5160,14 @@ class MagicToolsDialog(StmToolDialog):
         self.sp_hsize = QtWidgets.QDoubleSpinBox(); self.sp_hsize.setRange(0.01, 100000); self.sp_hsize.setDecimals(2)
         self.sp_hsize.setValue(float(cfg.get("h_size", 10.0))); self.sp_hsize.setMinimumWidth(90)
         row.addWidget(self.label("Size", "field_lbl")); row.addWidget(self.sp_hsize)
-        self.chk_hlink = QtWidgets.QCheckBox("Link it to the object")
-        self.chk_hlink.setChecked(bool(cfg.get("h_link", False)))
-        row.addSpacing(10); row.addWidget(self.chk_hlink); row.addStretch()
+        row.addStretch()
         c.addLayout(row)
+        link = cfg.get("h_link", 1)
+        self.seg_hlink = self._segment(c, ["No link", "Link helper to object", "Link object to helper"],
+                                       int(link) if not isinstance(link, bool) else (2 if link else 1))
+        tips = ("The helper stays free", "The helper becomes a child of the object — it follows it",
+                "The selected objects become children of the helper — it drives them")
+        for b, t in zip(self.seg_hlink.buttons(), tips): b.setToolTip(t)
         row = QtWidgets.QHBoxLayout()
         self.btn_helper = self.main_button("Create helper", self._helper_at); row.addWidget(self.btn_helper); row.addStretch()
         c.addLayout(row)
@@ -5216,6 +5229,7 @@ class MagicToolsDialog(StmToolDialog):
     def _tab_changed(self, *a):
         i = max(0, self.tab_grp.checkedId())
         self.stack.setCurrentIndex(i)
+        self.page_desc.setText(self.DESCS[i])
         main = self.PAGES[i][1]
         self.btn_main.setVisible(bool(main))
         if main: self.btn_main.setText(main)
@@ -5288,7 +5302,7 @@ class MagicToolsDialog(StmToolDialog):
                    "start": self.sp_start.value(), "end": self.sp_end.value(), "step": self.sp_step.value(),
                    "unlink": self.chk_unlink.isChecked(), "h_kind": self.seg_h_kind.checkedId(),
                    "h_orient": self.seg_h_orient.checkedId(), "h_size": self.sp_hsize.value(),
-                   "h_link": self.chk_hlink.isChecked()}
+                   "h_link": self.seg_hlink.checkedId()}
             cfg.update({"mt_" + k: cb.isChecked() for k, cb in self.chk_mt.items()})
             cfg.update({"look_" + k: cb.isChecked() for k, cb in self.chk_look.items()})
             with open(self.CFG, "w", encoding="utf-8") as f:
@@ -5379,7 +5393,7 @@ class MagicToolsDialog(StmToolDialog):
 
     def _helper_at(self):
         return self._call("Helper", rt.STM_MT_helperAt, self.seg_h_kind.checkedId(), self.seg_h_orient.checkedId(),
-                          self.sp_hsize.value(), self.chk_hlink.isChecked(), undo=False)
+                          self.sp_hsize.value(), self.seg_hlink.checkedId(), undo=False)
 
     def _freeze(self):
         return self._call("Freeze", rt.STM_MT_freeze)

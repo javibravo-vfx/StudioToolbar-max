@@ -1,5 +1,17 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.23.4
+- **Magic Tools · Points stretch like Dummies**: a Point's box is a cube of *size*, but its object scale (Affect Object
+  Only) stretches it without scaling the transform. Dummy → Point now keeps every side of the dummy's box (and its
+  center); Point → Dummy puts the stretched box back into boxsize (object scale back to 1). Every size is set, measured
+  as Max draws it and corrected
+- **Fit Box with a Point in Centered on object** was off: the box is now sized on each side and centered by measuring
+  where Max draws it, so a Point fits exactly like a Dummy. *Around pivot* also puts a box that was moved by a
+  previous Centered back on the pivot. If a box doesn't follow the object offset the result line says so
+- **A short description under the tabs** says what each section does
+- **Rig · Helper at selection**: *No link* / *Link helper to object* (the helper follows the object) / *Link object to
+  helper* (the selected objects become its children)
+
 ## v2.23.3
 - **Magic Tools · Dummy ⇄ Point keeps the box size on screen**: a Point's *size* isn't the width its box is drawn
   at, so the converted helper came out bigger / smaller. Now the box is measured as Max draws it (a Point with only

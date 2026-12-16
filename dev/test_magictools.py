@@ -43,6 +43,7 @@ rt.STM_MT_toZero = lambda: (calls.append(("zero",)), "2 objects back to the froz
 mgr = stm.StudioToolbar(parent=MAIN)
 w = mgr._open_magictools()
 check("window opens, loads the engine", isinstance(w, stm.MagicToolsDialog) and loaded and loaded[-1].endswith("STM_MagicTools.ms"))
+check("page description follows the tab", "Dummies into Points" in w.page_desc.text())
 check("page 1: dummy count + Convert button", w.conv_lbl.text() == "3 Dummies to convert" and w.btn_main.text() == "Convert"
       and w.btn_main.isVisible() is not None and w.btn_main.isEnabled(), w.conv_lbl.text())
 def grab(name):
@@ -76,6 +77,7 @@ check("no helper: buttons off", not w.btn_main.isEnabled() and not w.btn_fitsel.
 
 state["counts"] = [0, 0, 6]
 w.tab_grp.button(2).setChecked(True)
+check("page 3 description", "pivot" in w.page_desc.text())
 check("page 3: count, no main button", w.piv_lbl.text() == "6 objects" and w.btn_main.isHidden())
 grab("3_pivot")
 w.cells[(0, 2)].click()
@@ -106,9 +108,9 @@ check("bake: (scene, start, end, step, unlink)", calls[-1] == ("bake", False, 10
 
 w.tab_grp.button(5).setChecked(True)
 grab("6_rig")
-w.seg_h_kind.button(2).setChecked(True); w.sp_hsize.setValue(25); w.chk_hlink.setChecked(True)
+w.seg_h_kind.button(2).setChecked(True); w.sp_hsize.setValue(25); w.seg_hlink.button(3).setChecked(True)
 w.btn_helper.click()
-check("helper: (dummy, normal, size, link)", calls[-1] == ("helper", 2, 3, 25.0, True), str(calls[-1]))
+check("helper: (dummy, normal, size, link)", calls[-1] == ("helper", 2, 3, 25.0, 3), str(calls[-1]))
 w.btn_freeze.click(); w.btn_zero.click()
 check("freeze / zero", [c[0] for c in calls[-2:]] == ["freeze", "zero"])
 state["counts"] = [0, 0, 0]; w._refresh()

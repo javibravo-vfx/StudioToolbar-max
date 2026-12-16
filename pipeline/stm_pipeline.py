@@ -16,7 +16,7 @@ Last selection: ~/.studio-toolbar/pipeline_state.ini (shared with Max: keys proj
 import os, re, json, sys, subprocess
 from datetime import datetime
 
-CORE_VERSION = "0.6.0"
+CORE_VERSION = "0.6.1"
 
 # ── Defaults (mirror USER CONFIG in StudioToolbar-max.py) ─────────────────────
 PIPELINE_DEFAULTS = {
@@ -28,15 +28,15 @@ PIPELINE_DEFAULTS = {
     "sub_review":         "2_review",
     "sub_publish":        "3_publish",
     "extra_subs":         "",
-    "task_projects_subs": json.dumps({          # Wanka's (Dec 2026)
+    "task_projects_subs": json.dumps({          # same as EXAMPLE_SETUP and VFX Explorer
         "1_matchmove": ["textures", "import", "footage"],
         "2_model":     ["textures"],
         "3_retopo":    ["textures"],
         "4_rigging":   ["textures"],
         "5_shaders":   ["textures"],
         "6_animation": ["cache"],
-        "7_fx":        ["cache"],
-        "8_lighting":  ["textures", "hdri", "import", "refes", "cache"],
+        "7_fx":        ["textures", "cache"],
+        "8_lighting":  ["textures", "hdri", "import", "refs", "cache"],
     }),
     "thumb_subfolder":    "2_review",
     "thumb_subdir":       "snapshots",
@@ -102,13 +102,22 @@ _CFG_CACHE = {"mtime": None, "data": None}
 # A toolbar that was already used (config or state file on disk) gets those old values written
 # into its config once, for any key it never saved, so an update never changes a working setup.
 # A new install (no files yet) is marked right away and keeps the open defaults.
-DEFAULTS_VERSION = 2
+DEFAULTS_VERSION = 3
 LEGACY_DEFAULTS = {
     "project_prefix": "VFX-",
     "seq_exclude":    "3D,SOURCE,FOOTAGE,AUDIO,RENDER",
     "seq_show":       "[0-9]*",
     "shot_show":      "{project}_*",
     "shot_hide":      "",
+    # core 0.6.1: task folders and department order
+    "task_projects_subs": json.dumps({
+        "1_matchmove": ["textures", "import", "footage"], "2_model": ["textures"], "3_retopo": ["textures"],
+        "4_rigging": ["textures"], "5_shaders": ["textures"], "6_animation": ["cache"], "7_fx": ["cache"],
+        "8_lighting": ["textures", "hdri", "import", "refes", "cache"]}),
+    "departments": json.dumps([
+        {"name": "3D", "has_tasks": True},
+        {"name": "Comp", "has_tasks": False, "folders": ["0_assets", "1_projects", "2_prerenders", "3_review", "4_publish"]},
+        {"name": "DMP", "has_tasks": False, "folders": ["1_projects", "2_review", "3_publish"]}]),
 }
 _MIGRATED = {"done": False}
 
@@ -362,10 +371,10 @@ def list_shots(project, seq, base=None):
 #    {"name": "Comp", "has_tasks": false, "folders": [...], "master": "1_projects", "inner": [...]},
 #    {"name": "FX2", "has_tasks": true, "folders": [...], "master": "1_projects", "tasks": [["1_sim", ["cache"]], ...]}]
 # "master" is the scenes / scripts folder (ticked in the Setup); 3D's is sub_projects.
-DEFAULT_DEPARTMENTS = [
+DEFAULT_DEPARTMENTS = [                                   # same order as EXAMPLE_SETUP and VFX Explorer
     {"name": DEPT_FOLDER, "has_tasks": True},
-    {"name": "Comp", "has_tasks": False, "folders": ["0_assets", "1_projects", "2_prerenders", "3_review", "4_publish"]},
     {"name": "DMP",  "has_tasks": False, "folders": ["1_projects", "2_review", "3_publish"]},
+    {"name": "Comp", "has_tasks": False, "folders": ["0_assets", "1_projects", "2_prerenders", "3_review", "4_publish"]},
 ]
 DEFAULT_STAGES = ["1_projects", "2_review", "3_publish"]
 

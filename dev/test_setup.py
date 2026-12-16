@@ -51,7 +51,7 @@ check("Departments lists 3D", "3D" in items(dlg.dept_list), str(items(dlg.dept_l
 
 # per-task subfolders follow task selection
 dlg.task_list.setCurrentRow(7); app.processEvents()
-check("lighting psubs (Wanka)", items(dlg.psub_list) == ["textures", "hdri", "import", "refes", "cache"], str(items(dlg.psub_list)))
+check("lighting psubs (defaults)", items(dlg.psub_list) == ["textures", "hdri", "import", "refs", "cache"], str(items(dlg.psub_list)))
 dlg.ed_new_psub.setText("lut"); dlg._add_item(dlg.psub_list, dlg.ed_new_psub)
 dlg.task_list.setCurrentRow(0); app.processEvents()
 dlg.task_list.setCurrentRow(7); app.processEvents()

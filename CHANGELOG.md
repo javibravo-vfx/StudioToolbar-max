@@ -1,5 +1,12 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.22.3
+- **Factory defaults = the Load example structure**: departments in the order 3D · DMP · Comp and the
+  folders inside each task: 1_matchmove textures, import, footage · 2–5 textures · 6_animation cache ·
+  7_fx textures, cache · 8_lighting textures, hdri, import, refs, cache. Filters and prefix stay open.
+- A toolbar already in use keeps its old task folders and department order (written once into
+  `pipeline_config.ini`, `defaults_version: 3`); values already saved are kept as they are.
+
 ## v2.22.2
 - **Load example** — new button in the Pipeline Setup footer, next to the presets (the *Example* preset
   is gone from the dropdown): fills every page with a ready-made studio setup — root `T:`, prefix `VFX-`,

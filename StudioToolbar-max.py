@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.22.2"
+VERSION = "2.22.3"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -93,8 +93,8 @@ CFG_TASK_PROJECTS_SUBS = {
     "4_rigging":   ["textures"],
     "5_shaders":   ["textures"],
     "6_animation": ["cache"],
-    "7_fx":        ["cache"],
-    "8_lighting":  ["textures", "hdri", "import", "refes", "cache"],
+    "7_fx":        ["textures", "cache"],
+    "8_lighting":  ["textures", "hdri", "import", "refs", "cache"],
 }
 
 # Subfolder where viewport snapshots are saved (must match one of CFG_TASK_SUBFOLDERS)

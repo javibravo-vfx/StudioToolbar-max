@@ -1,5 +1,5 @@
 /*
-Script Name:    STM_RemoveBack.ms
+Script Name:    removeback.ms
 Version:        v2.0.0
 Description:
     Removes the background bitmaps from every viewport

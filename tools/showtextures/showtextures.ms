@@ -1,5 +1,5 @@
 /*
-Script Name:    STM_ShowTextures.ms
+Script Name:    showtextures.ms
 Version:        v2.0.0
 Description:
     Toggles viewport textures ON/OFF for every material in the scene.

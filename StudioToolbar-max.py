@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.24.2"
+VERSION = "3.0.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -34,15 +34,34 @@ VERSION = "2.24.2"
 # ║  These are used as defaults when no pipeline_config.ini exists. ║
 # ╚══════════════════════════════════════════════════════════════════╝
 
-# ── Tool script paths ─────────────────────────────────────────────────────────
-PATH_OVERSCAN    = r"T:\.studio-toolbar\max\maintools\STM_Overscan.ms"
-PATH_IMAGE_PLANE = r"T:\.studio-toolbar\max\maintools\STM_ImagePlane.ms"
-PATH_REMOVE_BACK = r"T:\.studio-toolbar\max\maintools\STM_RemoveBack.ms"
-PATH_TEXTURES    = r"T:\.studio-toolbar\max\maintools\STM_ShowTextures.ms"
-PATH_BAKE_CAM    = r"T:\.studio-toolbar\max\maintools\STM_BakeAlembic.ms"
-PATH_LIBRARY     = r"T:\.studio-toolbar\max\maintools\STM_StudioLibraryMAX.py"
-PATH_LOOKDEV     = r"T:\.studio-toolbar\max\maintools\STM_LookdevRig.py"
-PATH_TOOLS_DIR   = r"T:\.studio-toolbar\max\tools"
+# ── Where everything is ───────────────────────────────────────────────────────
+# Worked out from this file, so the toolbar runs from any drive / folder:
+#   <root>\max\StudioToolbar-max.py      this file (installed by Studio Installer)
+#   <root>\max\tools\<tool>\            the tools of the toolbar, one folder each
+#   <root>\addons\<add-on>\addon.json    add-ons (Max2ALL, DrivingLab…) — TOOLS ▾ › Add-ons
+#   <root>\scripts\                       your own scripts — TOOLS ▾ › Scripts
+MAX_DIR      = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else r"T:\.studio-toolbar\max"
+STUDIO_ROOT  = os.path.dirname(MAX_DIR)
+TOOLS_DIR    = os.path.join(MAX_DIR, "tools")
+ADDONS_DIR   = os.path.join(STUDIO_ROOT, "addons")
+SCRIPTS_DIR  = os.path.join(STUDIO_ROOT, "scripts")
+
+def _tool(folder, name):
+    return os.path.join(TOOLS_DIR, folder, name)
+
+PATH_OVERSCAN    = _tool("overscan", "overscan.ms")
+PATH_IMAGE_PLANE = _tool("imageplane", "imageplane.ms")
+PATH_REMOVE_BACK = _tool("imageplane", "removeback.ms")
+PATH_TEXTURES    = _tool("showtextures", "showtextures.ms")
+PATH_BAKE_CAM    = _tool("bakecamera", "bakecamera.ms")
+PATH_LIBRARY     = _tool("studiolibrary", "studiolibrary.py")
+PATH_LOOKDEV     = _tool("lookdev", "lookdev.py")
+PATH_MAGICTOOLS  = _tool("magictools", "magictools.ms")
+PATH_SUPERATTACH = _tool("superattach", "superattach.ms")
+PATH_LIGHTRIG    = os.path.join(TOOLS_DIR, "lightrig")
+# Folders of the toolbar's own tools (not listed under Scripts)
+BUILTIN_TOOLS    = ("overscan", "imageplane", "showtextures", "bakecamera", "studiolibrary", "lookdev",
+                    "magictools", "superattach", "lightrig")
 
 # rootNode AppData slot where Set Paths stores the paths inside the .max
 STM_APPDATA_PATHS = 731101
@@ -157,7 +176,7 @@ PIPELINE_DEFAULTS = {
 # The same stm_pipeline / stm_qt as the Nuke, Maya and Houdini toolbars: one Pipeline Setup
 # (Project · Departments · Tasks · Output) for every app, writing the same pipeline_config.ini.
 import sys
-STM_DIR = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else r"T:\.studio-toolbar\max"
+STM_DIR = MAX_DIR
 try:
     _pp = os.path.join(STM_DIR, "pipeline")
     if _pp not in sys.path: sys.path.insert(0, _pp)
@@ -2205,7 +2224,7 @@ class StudioToolbar(QtWidgets.QWidget):
 
         # ── SECTION: TOOLS ───────────────────────────────────────────────────
         L = _panel(ROW, first=True)
-        # "TOOLS" button that opens a QMenu with the scripts in PATH_TOOLS_DIR
+        # "TOOLS" button: the toolbar's tools, add-ons and your scripts (SCRIPTS_DIR)
         self.btn_tools_menu = QtWidgets.QPushButton("TOOLS ▾")
         self.btn_tools_menu.setObjectName("tools_menu_btn")
         self.btn_tools_menu.setFixedHeight(16)
@@ -2605,8 +2624,9 @@ class StudioToolbar(QtWidgets.QWidget):
             desc[-1] += " …"
         return "\n".join(desc)
 
-    def _fill_tools_menu(self, menu, folder):
-        """Add the folder's scripts to the menu; each subfolder is a submenu. Returns the count."""
+    def _fill_tools_menu(self, menu, folder, skip=()):
+        """Add the folder's scripts to the menu; each subfolder is a submenu. Returns the count.
+        skip: subfolder names left out (the toolbar's own tools when listing max\tools)."""
         try:
             entries = sorted(os.listdir(folder), key=str.lower)
         except Exception:
@@ -2614,7 +2634,7 @@ class StudioToolbar(QtWidgets.QWidget):
         count = 0
         for d in entries:
             sub = os.path.join(folder, d)
-            if os.path.isdir(sub) and not d.startswith(("_", ".")):
+            if os.path.isdir(sub) and not d.startswith(("_", ".")) and d.lower() not in skip:
                 sm = menu.addMenu(menu_icon(G_FOLDER), self._tool_label(d))
                 sm.setToolTipsVisible(True)
                 n = self._fill_tools_menu(sm, sub)
@@ -2630,27 +2650,99 @@ class StudioToolbar(QtWidgets.QWidget):
                 tip = self._tool_description(full)
                 act.setToolTip(f"{tip}\n\n{f}" if tip else f)
                 if window:
-                    act.triggered.connect(lambda checked=False, m=window[0]: getattr(self, m)())
+                    act.triggered.connect(lambda checked=False, m=window[0], d=folder: getattr(self, m)(d))
                 else:
                     act.triggered.connect(lambda checked=False, p=full: self._run_smart_script(p))
                 count += 1
         return count
 
     def _add_builtin_tools(self, menu):
+        """The toolbar's own tools, by kind of work (TOOLS ▾ and the right-click menu)."""
         menu_section(menu, "Camera", first=True)
         menu_item(menu, "Overscan", G_OVERSCAN, tip="Adjusts camera overscan — adds bleed area outside the render frame",
                   slot=self._open_overscan)
         menu_item(menu, "Bake Camera", G_BAKECAM,
                   tip="Select any camera (Alembic too) — bakes its transform and FOV into a native Standard, Physical or V-Ray camera",
                   slot=self._open_bake_camera)
+        menu_item(menu, "Remove Background", _svg_remback, tip="Removes the background bitmaps from every viewport",
+                  slot=lambda: self._run_smart_script(PATH_REMOVE_BACK))
         menu_section(menu, "Lighting")
+        menu_item(menu, "Lookdev Rig", _svg_lookdev,
+                  tip="Select an asset — builds camera, chrome/grey balls, colour chart and HDRI dome (turntable)",
+                  slot=lambda: self._run_smart_script(PATH_LOOKDEV))
         menu_item(menu, "Light Rig", G_LIGHTRIG,
                   tip="Publishes the sequence's lighting from its master shot (…_0000) and syncs it into every shot, keeping each shot's overrides",
                   slot=self._open_lightrig)
+        menu_section(menu, "Rigging")
+        menu_item(menu, "Magic Tools", G_MAGIC,
+                  tip="Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig helpers", slot=self._open_magictools)
+        menu_item(menu, "Super Attach", G_ATTACH,
+                  tip="Attaches many objects at once, in parts, keeping normals", slot=self._open_superattach)
+        menu_section(menu, "Animation")
+        menu_item(menu, "Studio Library", _svg_library, tip="Pose and animation library (shared between the toolbars)",
+                  slot=lambda: self._run_smart_script(PATH_LIBRARY))
         menu_section(menu, "Viewport")
         menu_item(menu, "Show Textures (toggle)", G_TEXTURES,
                   tip="Toggles texture display for every material in the viewport",
                   slot=lambda: self._run_smart_script(PATH_TEXTURES))
+
+    # ── add-ons: <root>\addons\<name>\addon.json ──────────────────────────────
+    # {"name": "Max2ALL", "version": "1.2.0", "description": "…",
+    #  "entry": "Max2ALL.ms"            a script in the add-on folder (.ms / .mse / .py), run like Scripts
+    #  | "command": "macros.run …"      or a MAXScript command (e.g. a plugin's own action)
+    #  "glyph": "driving"}              optional: icon of the menu (driving, camera, light, magic, script)
+    ADDON_GLYPHS = {"driving": G_DRIVING, "camera": G_CAMERA, "light": G_LIGHT, "magic": G_MAGIC,
+                    "attach": G_ATTACH, "script": G_SCRIPT}
+
+    @staticmethod
+    def list_addons(folder=None):
+        """Installed add-ons, sorted by name: [(folder, manifest)]. A folder without addon.json is skipped."""
+        folder = folder or ADDONS_DIR
+        out = []
+        try:
+            names = sorted(os.listdir(folder), key=str.lower)
+        except Exception:
+            return out
+        for d in names:
+            mf = os.path.join(folder, d, "addon.json")
+            if d.startswith(("_", ".")) or not os.path.isfile(mf):
+                continue
+            try:
+                with open(mf, encoding="utf-8") as f:
+                    data = json.load(f)
+            except Exception as e:
+                print(f"[STM] add-on {d}: can't read addon.json ({e})")
+                continue
+            if isinstance(data, dict):
+                data.setdefault("name", d)
+                out.append((os.path.join(folder, d), data))
+        return out
+
+    def _run_addon(self, folder, data):
+        try:
+            if data.get("command"):
+                rt.execute(str(data["command"]))
+                self._set_status(data["name"], "#70aa70")
+            elif data.get("entry"):
+                self._run_smart_script(os.path.join(folder, data["entry"]))
+            else:
+                self._set_status(f"{data['name']}: nothing to run", "#d4b44a",
+                                 "addon.json has neither 'entry' nor 'command'")
+        except Exception as e:
+            self._set_status(f"{data['name']} error", "#e06060", str(e))
+
+    def _add_addons(self, menu):
+        addons = self.list_addons()
+        if not addons:
+            return 0
+        menu_section(menu, "Add-ons")
+        for folder, data in addons:
+            tip = data.get("description", "")
+            ver = f"v{data['version']}" if data.get("version") else ""
+            menu_item(menu, data["name"], self.ADDON_GLYPHS.get(str(data.get("glyph", "")).lower(), G_SCRIPT),
+                      tip=(tip + "\n\n" if tip else "") + folder, hint=ver,
+                      slot=lambda checked=False, f=folder, d=data: self._run_addon(f, d))
+        return len(addons)
 
     def _open_tool_window(self, attr, cls):
         """One window per tool: brings it back to the front if it is already open."""
@@ -2668,15 +2760,16 @@ class StudioToolbar(QtWidgets.QWidget):
         w.show()
         return w
 
-    # scripts of the tools folder that open a toolbar window instead of their own dialog
-    TOOL_WINDOWS = {"stm_superattach.ms": ("_open_superattach", G_ATTACH),
-                    "stm_drivinglab.ms": ("_open_drivinglab", G_DRIVING),
-                    "stm_magictools.ms": ("_open_magictools", G_MAGIC)}
+    # scripts of the Scripts folder that open a toolbar window instead of their own dialog
+    # (DrivingLab kept in the old tools folder or in scripts\ before it moved to addons\)
+    TOOL_WINDOWS = {"stm_drivinglab.ms": ("_open_drivinglab", G_DRIVING)}
 
-    def _open_drivinglab(self):
-        """DrivingLab: loads its engine (STM_DrivingLab.ms, no window) and opens drivinglab_ui.py."""
-        ms = os.path.join(PATH_TOOLS_DIR, "STM_DrivingLab.ms")
-        ui = os.path.join(PATH_TOOLS_DIR, "drivinglab_ui.py")
+    def _open_drivinglab(self, folder=None):
+        """DrivingLab in a Scripts folder: loads its engine (STM_DrivingLab.ms, no window) and opens
+        drivinglab_ui.py. As an add-on it brings its own launcher (addon.json › entry)."""
+        folder = folder or getattr(self, "_drivinglab_dir", None) or SCRIPTS_DIR
+        ms = os.path.join(folder, "STM_DrivingLab.ms")
+        ui = os.path.join(folder, "drivinglab_ui.py")
         try:
             rt.execute("global DL_NoDialog = true")
             try:
@@ -2709,22 +2802,34 @@ class StudioToolbar(QtWidgets.QWidget):
     def _open_bake_camera(self):
         return self._open_tool_window("_bake_win", BakeCameraDialog)
 
+    def _script_folders(self):
+        """Where TOOLS ▾ › Scripts looks: <root>/scripts, and — until Studio Installer moves them there —
+        your scripts left in max/tools from before 3.0 (the toolbar's own tool folders are skipped)."""
+        return [SCRIPTS_DIR, TOOLS_DIR]
+
     def _open_tools_menu(self):
-        tools_dir = PATH_TOOLS_DIR
         menu = styled_menu(self)
         self._add_builtin_tools(menu)
+        self._add_addons(menu)
         menu_section(menu, "Scripts")
-        if not os.path.isdir(tools_dir):
-            menu_item(menu, f"Folder not found: {tools_dir}", enabled=False)
-        else:
-            if self._fill_tools_menu(menu, tools_dir) == 0:
-                menu_item(menu, "No scripts found", enabled=False)
-            menu.addSeparator()
-            menu_item(menu, "Open tools folder…", G_FOLDER, tip=tools_dir,
-                      slot=lambda: os.startfile(tools_dir))
+        count = 0
+        for folder in self._script_folders():
+            if os.path.isdir(folder):
+                count += self._fill_tools_menu(menu, folder, skip=BUILTIN_TOOLS if folder == TOOLS_DIR else ())
+        if count == 0:
+            menu_item(menu, "No scripts yet — put .ms / .py files in the scripts folder", enabled=False)
+        menu.addSeparator()
+        menu_item(menu, "Open scripts folder…", G_FOLDER, tip=SCRIPTS_DIR, slot=self._open_scripts_folder)
         # Open the menu right below the button
         menu.exec(self.btn_tools_menu.mapToGlobal(
             QtCore.QPoint(0, self.btn_tools_menu.height())))
+
+    def _open_scripts_folder(self):
+        try:
+            os.makedirs(SCRIPTS_DIR, exist_ok=True)
+            os.startfile(SCRIPTS_DIR)
+        except Exception as e:
+            self._set_status("Can't open the scripts folder", "#e06060", str(e))
 
     # ── right-click menu on the toolbar ─────────────────────────────────────
     def _toolbar_context_menu(self, pos):
@@ -2734,9 +2839,9 @@ class StudioToolbar(QtWidgets.QWidget):
         menu_item(m, "Pipeline Setup…", G_GEAR, accent="#9a9a9a", slot=self._open_setup)
         m.exec(self.mapToGlobal(pos))
 
-    # ── Image Plane (menu over STM_ImagePlane.ms) ─────────────────────────────
+    # ── Image Plane (menu over tools/imageplane/imageplane.ms) ────────────────
     def _image_plane_call(self, fn_name):
-        """Loads STM_ImagePlane.ms without its dialog and runs one of its actions."""
+        """Loads imageplane.ms without its dialog and runs one of its actions."""
         try:
             if getattr(rt, fn_name, None) is None:
                 rt.execute("global STM_IP_NoDialog = true")
@@ -4675,7 +4780,7 @@ def overscan_camera(cam, factor):
 
 
 class BakeCameraDialog(StmToolDialog):
-    """Front end of STM_BakeAlembic.ms (its functions do the bake)."""
+    """Front end of tools/bakecamera/bakecamera.ms (its functions do the bake)."""
 
     def __init__(self, parent=None):
         super().__init__(G_BAKECAM, "Bake Camera",
@@ -4803,14 +4908,14 @@ class BakeCameraDialog(StmToolDialog):
 
 
 class SuperAttachDialog(StmToolDialog):
-    """Front end of tools/STM_SuperAttach.ms (its STM_SA_run / STM_SA_normals do the work)."""
+    """Front end of tools/superattach/superattach.ms (its STM_SA_run / STM_SA_normals do the work)."""
     CFG = os.path.join(PIPE_DIR, "superattach.json")
 
     def __init__(self, parent=None):
         super().__init__(G_ATTACH, "SuperAttach",
                          "Attaches the selected objects into one mesh — or one per material — "
                          "split into parts of up to 1000 materials so none is lost.", parent)
-        path = os.path.join(PATH_TOOLS_DIR, "STM_SuperAttach.ms")
+        path = PATH_SUPERATTACH
         rt.execute("global STM_SA_NoDialog = true")
         try:
             rt.fileIn(path)
@@ -4943,7 +5048,7 @@ class SuperAttachDialog(StmToolDialog):
 
 
 class MagicToolsDialog(StmToolDialog):
-    """Front end of tools/STM_MagicTools.ms: Dummy ⇄ Point, Fit Box, Pivot (its STM_MT_* functions do the work)."""
+    """Front end of tools/magictools/magictools.ms: Dummy ⇄ Point, Fit Box, Pivot (its STM_MT_* functions do the work)."""
     CFG = os.path.join(PIPE_DIR, "magictools.json")
     PAGES = (("Dummy ⇄ Point", "Convert"), ("Fit Box", "Pick object…"), ("Pivot", None),
              ("Match", None), ("Bake", "Bake"), ("Rig", None))
@@ -4973,7 +5078,7 @@ class MagicToolsDialog(StmToolDialog):
                          "Rigging helpers — Dummies to Points without breaking anything, helper boxes that wrap "
                          "objects, pivots, match transform / size, bake to world, freeze.", parent)
         self.setStyleSheet(self.styleSheet() + self.EXTRA)
-        path = os.path.join(PATH_TOOLS_DIR, "STM_MagicTools.ms")
+        path = PATH_MAGICTOOLS
         rt.execute("global STM_MT_NoDialog = true")
         try:
             rt.fileIn(path)
@@ -5439,12 +5544,11 @@ class MagicToolsDialog(StmToolDialog):
 
 
 # ── Light Rig ─────────────────────────────────────────────────────────────────
-# Engine: maintools/studio_lightrig_max/scene.py (pymxs) + shared/python/studio_lighting/rig.py
+# Engine: tools/lightrig/studio_lightrig_max/scene.py (pymxs) + shared/python/studio_lighting/rig.py
 def _lightrig_modules():
     """Imports the Light Rig engine fresh (picks up updates on the studio drive without restarting Max)."""
-    maint = os.path.dirname(PATH_LOOKDEV)
-    shared = os.path.join(os.environ.get("STUDIO_TOOLBAR_ROOT", r"T:\.studio-toolbar"), "shared", "python")
-    for p in (maint, shared):
+    shared = os.path.join(os.environ.get("STUDIO_TOOLBAR_ROOT", STUDIO_ROOT), "shared", "python")
+    for p in (PATH_LIGHTRIG, shared):
         if p not in sys.path:
             sys.path.insert(0, p)
     for m in [m for m in sys.modules if m.split(".")[0] in ("studio_lightrig_max", "studio_lighting")]:

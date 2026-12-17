@@ -1,5 +1,5 @@
 /*
-Script Name:    STM_BakeAlembic.ms
+Script Name:    bakecamera.ms
 Version:        v2.2.0
 Description:
     Bake Camera: copies any camera (an Alembic camera from Nuke, a camera with constraints,

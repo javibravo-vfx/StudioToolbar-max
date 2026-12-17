@@ -1,5 +1,20 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.0.0 — new layout (work in progress on branch reorg-3.0)
+- **One folder per tool**: `maintools/` is gone; every tool of the toolbar lives in `tools/<tool>/` —
+  `overscan`, `bakecamera`, `imageplane` (+ Remove Background), `showtextures`, `lookdev`, `lightrig`, `studiolibrary`,
+  `magictools`, `superattach`. File names lose the `STM_` prefix (the MAXScript functions inside keep theirs)
+- **No fixed paths**: the tools are found next to `StudioToolbar-max.py`, so the toolbar runs from any drive or folder
+- **TOOLS ▾ by kind of work**: Camera (Overscan, Bake Camera, Remove Background) · Lighting (Lookdev Rig, Light Rig) ·
+  Rigging (Magic Tools, Super Attach) · Animation (Studio Library) · Viewport (Show Textures) · Add-ons · Scripts.
+  The right-click menu on the toolbar shows the same tools
+- **Add-ons** (new): every folder in `<root>\addons\` with an `addon.json` shows under TOOLS ▾ › Add-ons, with its
+  version — Max2ALL, DrivingLab, Studio Outliner… An add-on runs a script of its folder (`entry`) or a MAXScript
+  `command` (a plugin's own action)
+- **Your scripts** go in `<root>\scripts\` (TOOLS ▾ › Scripts, *Open scripts folder…*). Scripts you kept in `max\tools`
+  before 3.0 are still listed until Studio Installer moves them; DrivingLab still opens its window from there
+- Docs: the user guide shows the new layout, the menu and the `addon.json` format
+
 ## v2.24.2
 - **Lighting tasks get a `lightrig` folder**: `8_lighting/1_projects/` is now created with `textures, hdri, lightrig,
   import, refs, cache` — Light Rig keeps each shot's lighting setup there, so it stays with the shot.

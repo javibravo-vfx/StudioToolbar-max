@@ -1,5 +1,5 @@
 """
-Offline test of the Light Rig (maintools/studio_lightrig_max + shared studio_lighting) with a fake pymxs.
+Offline test of the Light Rig (tools/lightrig/studio_lightrig_max + shared studio_lighting) with a fake pymxs.
 
     python dev/test_lightrig.py <path to the shared folder>
 
@@ -23,7 +23,7 @@ REPO = os.path.dirname(HERE)
 SHARED = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO, "..", "shared"))
 os.environ["STUDIO_TOOLBAR_ROOT"] = os.path.dirname(SHARED)
 sys.path.insert(0, os.path.join(SHARED, "python"))
-sys.path.insert(0, os.path.join(REPO, "maintools"))
+sys.path.insert(0, os.path.join(REPO, "tools", "lightrig"))
 
 fails = []
 

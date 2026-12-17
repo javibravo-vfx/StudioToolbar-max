@@ -6,7 +6,7 @@ Builds a lookdev / turntable setup around the selection: camera framed to the as
 chrome ball, 18% grey ball, procedural ColorChecker and a dome light with an HDRI from the
 shared library. V-Ray and Arnold supported; Redshift / Octane adapters are stubs.
 
-Code:   maintools/studio_lookdev_max/        (Max side: builder, UI, engine adapters)
+Code:   tools/lookdev/studio_lookdev_max/   (Max side: builder, UI, engine adapters)
 Shared: T:\\.studio-toolbar\\shared\\         (read by every DCC toolbar)
           lookdev\\hdri\\      HDRIs (+ optional .json sidecar and .jpg thumbnail)
           lookdev\\presets\\   framing / refs / turntable presets

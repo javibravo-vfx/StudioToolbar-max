@@ -1,5 +1,5 @@
 """
-Offline test of the Lookdev Rig (maintools/studio_lookdev_max) with a fake pymxs.
+Offline test of the Lookdev Rig (tools/lookdev/studio_lookdev_max) with a fake pymxs.
 
     python dev/test_lookdev.py <path to the shared folder>
 
@@ -248,7 +248,7 @@ pymxs.attime = _Undo
 rt.animationRange = types.SimpleNamespace(start=1001, end=1240)
 sys.modules["pymxs"] = pymxs
 
-sys.path.insert(0, os.path.join(REPO, "maintools"))
+sys.path.insert(0, os.path.join(REPO, "tools", "lookdev"))
 sys.path.insert(0, os.path.join(SHARED, "python"))
 
 # ── HDRI library in a temp folder ────────────────────────────────────────────

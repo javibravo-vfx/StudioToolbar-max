@@ -14,7 +14,7 @@ QT_QPA_PLATFORM=offscreen python dev/test_tools.py    StudioToolbar-max.py   # O
 QT_QPA_PLATFORM=offscreen python dev/test_magictools.py StudioToolbar-max.py   # Magic Tools window
 QT_QPA_PLATFORM=offscreen python dev/test_setup.py     StudioToolbar-max.py   # Setup dialog tests
 QT_QPA_PLATFORM=offscreen python dev/render_setup_pages.py StudioToolbar-max.py setup_   # Setup pages PNGs
-QT_QPA_PLATFORM=offscreen python dev/test_studiolibrary.py maintools/STM_StudioLibraryMAX.py   # pose engine + UI
+QT_QPA_PLATFORM=offscreen python dev/test_studiolibrary.py tools/studiolibrary/studiolibrary.py   # pose engine + UI
 python dev/test_lookdev.py "T:\.studio-toolbar\shared"   # Lookdev Rig: build / clay / camera / engines
 python dev/test_lightrig.py "T:\.studio-toolbar\shared"  # Light Rig engine: publish / sync / overrides
 QT_QPA_PLATFORM=offscreen python dev/test_lightrig_ui.py StudioToolbar-max.py "T:\.studio-toolbar\shared"   # Light Rig window

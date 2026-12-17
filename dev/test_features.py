@@ -208,8 +208,12 @@ pick["text"] = "Overscan"; mgr2._toolbar_context_menu(QtCore.QPoint(5, 5)); pick
 check("Overscan in right-click menu", len(ran) == 6 and ran[-1] == stm.PATH_OVERSCAN)
 check("Overscan off the bar", not hasattr(mgr2, "btn_overscan"))
 mgr2.btn_lookdev.click()
-check("Lookdev button runs STM_LookdevRig.py", ran[-1] == stm.PATH_LOOKDEV and ran[-1].endswith("STM_LookdevRig.py"))
-check("Lookdev launcher exists in maintools",
-      os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "maintools", "STM_LookdevRig.py")))
+check("Lookdev button runs tools/lookdev/lookdev.py", ran[-1] == stm.PATH_LOOKDEV and ran[-1].replace("\\", "/").endswith("tools/lookdev/lookdev.py"))
+REPO_DIR = os.path.dirname(os.path.abspath(sys.argv[1]))
+for _p in ("PATH_OVERSCAN", "PATH_IMAGE_PLANE", "PATH_REMOVE_BACK", "PATH_TEXTURES", "PATH_BAKE_CAM", "PATH_LIBRARY",
+           "PATH_LOOKDEV", "PATH_MAGICTOOLS", "PATH_SUPERATTACH"):
+    _rel = os.path.relpath(getattr(stm, _p), stm.MAX_DIR)
+    check(f"{_p} points to a file of the repo ({_rel})", os.path.isfile(os.path.join(REPO_DIR, _rel)))
+check("no maintools folder any more", not os.path.isdir(os.path.join(REPO_DIR, "maintools")))
 
 print("\n%d failures" % len(fails), fails)

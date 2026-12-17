@@ -56,11 +56,7 @@ Designed for VFX studios — manages resolution, film size, FPS, pipeline naviga
 3. **Configure your pipeline** with the ⚙ Setup button (root drive, project prefix, folder filters,
    departments, tasks, snapshots) — the same Pipeline Setup as the Nuke, Maya, Houdini and Blender toolbars. Settings are saved per user in `%USERPROFILE%\.studio-toolbar\`.
    The **USER CONFIG** block at the top of `StudioToolbar-max.py` only holds the defaults used
-   the first time, and the paths to the helper scripts if you move them:
-   ```python
-   PATH_OVERSCAN  = r"T:\.studio-toolbar\max\maintools\STM_Overscan.ms"
-   PATH_TOOLS_DIR = r"T:\.studio-toolbar\max\tools"
-   ```
+   the first time. The tools are found next to the toolbar (`max\tools\…`), so the toolbar runs from any drive.
 
 To launch it manually instead (e.g. to test a new version):
 ```maxscript
@@ -71,29 +67,60 @@ python.ExecuteFile @"T:\.studio-toolbar\max\StudioToolbar-max.py"
 
 ## Folder Structure
 
+On the studio drive (Studio Installer puts `max` and `shared` there; `addons` and `scripts` are yours):
+
 ```
-StudioToolbar-max.py     ← main script (run this)
-maintools/               ← MAXScript helpers called by toolbar buttons
-  STM_Overscan.ms
-  STM_ImagePlane.ms
-  STM_RemoveBack.ms
-  STM_ShowTextures.ms
-  STM_BakeAlembic.ms
-  STM_StudioLibraryMAX.py
-  STM_LookdevRig.py      ← Lookdev Rig launcher
-  studio_lookdev_max/    ← Lookdev Rig: builder, dialog, render-engine adapters (vray, arnold, stubs)
+T:\.studio-toolbar\
+  max\                      ← this repo (core) — don't edit by hand, updates replace it
+  shared\                   ← data and code shared by every DCC toolbar (lookdev, light rig, poses)
+  addons\<add-on>\          ← add-ons: Max2ALL, DrivingLab, Studio Outliner… each with an addon.json
+  scripts\                  ← your own scripts → TOOLS ▾ › Scripts
+```
+
+The repo:
+
+```
+StudioToolbar-max.py     ← main script (run this): toolbar, menus, Pipeline Setup
 pipeline/                ← shared core + Pipeline Setup (same files as the other toolbars) — needed
   stm_pipeline.py
   stm_qt.py
-tools/                   ← optional extra tools
-  STM_SuperAttach.ms
-  STM_MagicTools.ms    ← Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig (opens its window from TOOLS ▾)
-  (DrivingLab — STM_DrivingLab.ms + drivinglab_ui.py — goes here too; it ships on its own)
+tools/                   ← the toolbar's tools, one folder each
+  overscan/        overscan.ms
+  bakecamera/      bakecamera.ms
+  imageplane/      imageplane.ms, removeback.ms
+  showtextures/    showtextures.ms
+  lookdev/         lookdev.py (launcher) + studio_lookdev_max/ (builder, dialog, render-engine adapters)
+  lightrig/        studio_lightrig_max/ (publish / sync / shot setup)
+  studiolibrary/   studiolibrary.py
+  magictools/      magictools.ms   ← Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig
+  superattach/     superattach.ms
 startup/                 ← copy into a Max scripts\startup folder (see Installation)
   StudioToolbar-max_Start.ms
 docs/                    ← screenshots and documentation (not needed on the studio drive)
 dev/                     ← offline test harness (not needed on the studio drive)
 ```
+
+### TOOLS ▾ menu
+
+| Section | Tools |
+|---|---|
+| Camera | Overscan · Bake Camera · Remove Background |
+| Lighting | Lookdev Rig · Light Rig |
+| Rigging | Magic Tools · Super Attach |
+| Animation | Studio Library |
+| Viewport | Show Textures |
+| Add-ons | every folder in `addons\` with an `addon.json` (only what is installed) |
+| Scripts | `scripts\` (and, until Studio Installer moves them, your scripts left in `max\tools` from before 3.0) |
+
+An add-on's `addon.json`:
+
+```json
+{"name": "Max2ALL", "version": "1.2.0", "description": "Send cameras, lights and objects to other apps",
+ "entry": "Max2ALL.ms",          "glyph": "camera"}
+```
+
+`entry` is a script in the add-on folder (`.ms`, `.mse`, `.py`); a plugin can give a MAXScript `command` instead.
+`glyph` (optional): `driving`, `camera`, `light`, `magic`, `attach`, `script`.
 
 ### Lookdev Rig shared data
 

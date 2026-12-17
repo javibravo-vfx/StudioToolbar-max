@@ -191,21 +191,64 @@ sa.close()
 sa2 = mgr._open_superattach()
 check("superattach: settings remembered", sa2.seg_type.checkedId() == 3 and sa2.chk_layer.isChecked() and sa2.sp_seq.value() == 150)
 sa2.close()
-import tempfile
-td = tempfile.mkdtemp(); open(os.path.join(td, "STM_SuperAttach.ms"), "w").close(); open(os.path.join(td, "Other.ms"), "w").close()
-m = stm.styled_menu(mgr); mgr._fill_tools_menu(m, td)
-acts = {a.text(): a for a in m.actions()}
-opened = []
-mgr._open_superattach = lambda: opened.append("sa")
-ran = []
+import tempfile, json
+# Scripts: your scripts (scripts\ and the old max\tools), the toolbar's own tool folders skipped
+td = tempfile.mkdtemp(); open(os.path.join(td, "STM_DrivingLab.ms"), "w").close(); open(os.path.join(td, "Other.ms"), "w").close()
+os.makedirs(os.path.join(td, "superattach")); open(os.path.join(td, "superattach", "superattach.ms"), "w").close()
+os.makedirs(os.path.join(td, "MyStuff")); open(os.path.join(td, "MyStuff", "Thing.ms"), "w").close()
+opened, ran = [], []
+mgr._open_drivinglab = lambda folder=None: opened.append(("dl", folder))
 mgr._run_smart_script = lambda p: ran.append(p)
-m2 = stm.styled_menu(mgr); mgr._fill_tools_menu(m2, td)
+m2 = stm.styled_menu(mgr); mgr._fill_tools_menu(m2, td, skip=stm.BUILTIN_TOOLS)
+names = [a.text() for a in m2.actions()]
+check("Scripts: the toolbar's tool folders are skipped in max\\tools", "Superattach" not in names and "superattach" not in names, str(names))
+check("Scripts: your subfolders stay as submenus", "My Stuff" in names or "MyStuff" in names, str(names))
 for a in m2.actions():
-    if a.text() == "Super Attach": a.trigger()
+    if a.text() == "Driving Lab": a.trigger()
     if a.text() == "Other": a.trigger()
 open(os.path.join(td, "drivinglab_ui.py"), "w").close()
 m3 = stm.styled_menu(mgr); mgr._fill_tools_menu(m3, td)
 check("TOOLS: *_ui.py (a tool's window file) is not listed", not any("ui" in a.text().lower() for a in m3.actions()), str([a.text() for a in m3.actions()]))
-check("TOOLS: SuperAttach opens its window, other scripts run", opened == ["sa"] and ran and ran[-1].endswith("Other.ms"), f"{opened} {ran}")
+check("Scripts: DrivingLab opens its window from its folder, other scripts run",
+      opened == [("dl", td)] and ran and ran[-1].endswith("Other.ms"), f"{opened} {ran}")
+
+# Built-in tools by kind of work
+sa_open = []
+mgr._open_superattach = lambda: sa_open.append(1)
+m4 = stm.styled_menu(mgr); mgr._add_builtin_tools(m4)
+names = [a.text() for a in m4.actions() if a.text()]
+for t in ("Overscan", "Bake Camera", "Remove Background", "Lookdev Rig", "Light Rig", "Magic Tools", "Super Attach",
+          "Studio Library", "Show Textures (toggle)"):
+    check(f"TOOLS ▾ lists {t}", t in names, str(names))
+for a in m4.actions():
+    if a.text() == "Super Attach": a.trigger()
+    if a.text() == "Studio Library": a.trigger()
+check("Super Attach opens its window; Studio Library runs its script",
+      sa_open == [1] and ran[-1] == stm.PATH_LIBRARY, f"{sa_open} {ran[-1]}")
+
+# Add-ons: <root>\addons\<name>\addon.json
+ad = tempfile.mkdtemp()
+os.makedirs(os.path.join(ad, "Max2ALL")); os.makedirs(os.path.join(ad, "StudioOutliner")); os.makedirs(os.path.join(ad, "NoManifest"))
+json.dump({"name": "Max2ALL", "version": "1.2.0", "entry": "Max2ALL.ms", "description": "Send to other apps"},
+          open(os.path.join(ad, "Max2ALL", "addon.json"), "w"))
+json.dump({"name": "Studio Outliner", "command": "StudioOutliner.toggle()", "glyph": "magic"},
+          open(os.path.join(ad, "StudioOutliner", "addon.json"), "w"))
+found = stm.StudioToolbar.list_addons(ad)
+check("add-ons: only folders with addon.json", [d["name"] for _, d in found] == ["Max2ALL", "Studio Outliner"], str(found))
+stm.ADDONS_DIR = ad
+executed = []
+_exec = rt.execute
+rt.execute = lambda c: executed.append(c)
+m5 = stm.styled_menu(mgr); n = mgr._add_addons(m5)
+for a in m5.actions():
+    if a.text().split("\t")[0] == "Max2ALL": a.trigger()
+    if a.text() == "Studio Outliner": a.trigger()
+rt.execute = _exec
+check("add-ons: listed with their version", n == 2 and "Max2ALL\tv1.2.0" in [a.text() for a in m5.actions()], str([a.text() for a in m5.actions()]))
+check("add-ons: entry runs as a script, command runs as MAXScript",
+      ran[-1].endswith(os.path.join("Max2ALL", "Max2ALL.ms")) and executed == ["StudioOutliner.toggle()"], f"{ran[-1]} {executed}")
+stm.ADDONS_DIR = os.path.join(tempfile.mkdtemp(), "none")
+m6 = stm.styled_menu(mgr)
+check("add-ons: no folder → no section", mgr._add_addons(m6) == 0)
 
 print("\n%d failures" % len(fails), fails)

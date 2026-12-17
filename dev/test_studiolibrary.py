@@ -1,6 +1,6 @@
 """StudioLibrary MAX — tests against a simulated 3ds Max scene (real parent/child behaviour).
 
-    QT_QPA_PLATFORM=offscreen python dev/test_studiolibrary.py maintools/STM_StudioLibraryMAX.py
+    QT_QPA_PLATFORM=offscreen python dev/test_studiolibrary.py tools/studiolibrary/studiolibrary.py
 
 Builds the real UI, saves a pose of linked objects, scrambles them and applies the pose
 through the UI, like an artist would. Also unit-tests the matrix maths and helpers.

@@ -1,4 +1,4 @@
-"""Magic Tools window over tools/STM_MagicTools.ms (Dummy ⇄ Point, Fit Box, Pivot).
+"""Magic Tools window over tools/magictools/magictools.ms (Dummy ⇄ Point, Fit Box, Pivot).
     QT_QPA_PLATFORM=offscreen python dev/test_magictools.py StudioToolbar-max.py [out_prefix]
 """
 import sys, os, contextlib, tempfile
@@ -43,7 +43,7 @@ rt.STM_MT_toZero = lambda: (calls.append(("zero",)), "2 objects back to the froz
 
 mgr = stm.StudioToolbar(parent=MAIN)
 w = mgr._open_magictools()
-check("window opens, loads the engine", isinstance(w, stm.MagicToolsDialog) and loaded and loaded[-1].endswith("STM_MagicTools.ms"))
+check("window opens, loads the engine", isinstance(w, stm.MagicToolsDialog) and loaded and loaded[-1].replace("\\", "/").endswith("tools/magictools/magictools.ms"))
 check("page description follows the tab", "Dummies into Points" in w.page_desc.text())
 check("page 1: dummy count + Convert button", w.conv_lbl.text() == "3 Dummies to convert" and w.btn_main.text() == "Convert"
       and w.btn_main.isVisible() is not None and w.btn_main.isEnabled(), w.conv_lbl.text())
@@ -140,23 +140,25 @@ check("settings remembered", w2.tab_grp.checkedId() == 2 and w2.seg_space.checke
       and w2.sp_pad.value() == 10 and w2.chk_look["cross"].isChecked() and w2.seg_conv.checkedId() == 2)
 w2.close()
 
-td = tempfile.mkdtemp(); open(os.path.join(td, "STM_MagicTools.ms"), "w").close()
 opened = []
 mgr._open_magictools = lambda: opened.append("mt")
-m = stm.styled_menu(mgr); mgr._fill_tools_menu(m, td)
+m = stm.styled_menu(mgr); mgr._add_builtin_tools(m)
 for a in m.actions():
     if a.text() == "Magic Tools": a.trigger()
-check("TOOLS ▾: 'Magic Tools' opens its window", opened == ["mt"], str([a.text() for a in m.actions()]))
+check("TOOLS ▾ › Rigging › 'Magic Tools' opens its window", opened == ["mt"], str([a.text() for a in m.actions()]))
 # MAXScript ignores case: a name like dO / To / On is a keyword and the script doesn't load
 import re
 KW = set(("about and animate as at by case catch collect continue coordsys do else exit fn for from function global "
           "if in local macroscript mapped max not of off on or parameters persistent plugin rcmenu return rollout set "
           "struct then throw to tool try undo utility when where while with").split())
 REPO = os.path.dirname(HERE)
-for folder in ("tools", "maintools"):
-    for f in sorted(os.listdir(os.path.join(REPO, folder))):
-        if not f.lower().endswith(".ms"): continue
-        code = open(os.path.join(REPO, folder, f), encoding="utf-8-sig", errors="replace").read()
+MS_FILES = sorted(os.path.relpath(os.path.join(dp, f), REPO).replace("\\", "/")
+                  for dp, _, fs in os.walk(os.path.join(REPO, "tools")) for f in fs if f.lower().endswith(".ms"))
+check("every tool's .ms is checked", len(MS_FILES) >= 7, str(MS_FILES))
+for rel in MS_FILES:
+    folder, f = os.path.split(rel)
+    if True:
+        code = open(os.path.join(REPO, rel), encoding="utf-8-sig", errors="replace").read()
         code = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', code)
         code = re.sub(r'/\*.*?\*/', '', code, flags=re.S)
         code = re.sub(r'--[^\n]*', '', code)

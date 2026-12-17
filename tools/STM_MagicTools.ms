@@ -276,6 +276,22 @@ fn STM_MT_pickFit centered pad kids showBox movePivot =
 	msg
 )
 
+fn STM_MT_helperFilter o = (STM_MT_isHelper o) and (findItem STM_MT_pickSkip o) == 0
+
+-- the selection is what to wrap: click the Point / Dummy that wraps it
+fn STM_MT_pickHelperFit centered pad kids showBox movePivot =
+(
+	local objs = selection as array
+	if objs.count == 0 do return "Select the objects to wrap first"
+	STM_MT_pickSkip = objs
+	local hlp = pickObject message:"Pick the Point or Dummy that wraps the selection" filter:STM_MT_helperFilter select:false
+	STM_MT_pickSkip = #()
+	if not isValidNode hlp do return "Cancelled"
+	local msg = undefined
+	undo "Magic Tools · Fit Box" on ( msg = STM_MT_fit hlp objs centered pad kids showBox movePivot )
+	msg
+)
+
 -- first Point / Dummy of the selection fits the rest of the selection
 fn STM_MT_fitSelection centered pad kids showBox movePivot =
 (

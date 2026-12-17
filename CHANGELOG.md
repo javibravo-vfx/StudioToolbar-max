@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.23.9
+- **Magic Tools · Fit Box the other way round**: *Select the objects, pick the helper* — select everything the box
+  should wrap (any number of objects), click **Pick helper…** and click the Point / Dummy in the viewport (only helpers
+  outside the selection can be picked). *Select the helper, pick the object* stays the default
+
 ## v2.23.8 — Studio Library MAX 2.3.1
 - **Studio Library minimizes with 3ds Max**: its window now belongs to Max (Max's main window is its parent, like
   Magic Tools or Lookdev Rig), so it goes away when Max is minimized or another application comes to the front,

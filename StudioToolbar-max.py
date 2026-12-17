@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.23.8"
+VERSION = "2.23.9"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -5010,6 +5010,8 @@ class MagicToolsDialog(StmToolDialog):
         # ── 2 · Fit Box ──────────────────────────────────────────────────────
         v = self._page()
         c = self._card(v, "Helper")
+        self.seg_pick = self._segment(c, ["Select the helper, pick the object", "Select the objects, pick the helper"],
+                                      int(cfg.get("pickmode", 1)))
         row = QtWidgets.QHBoxLayout()
         self.fit_lbl = self.label("", "value_big"); row.addWidget(self.fit_lbl); row.addStretch()
         self.fit_sub = self.label("", "value"); row.addWidget(self.fit_sub)
@@ -5041,8 +5043,8 @@ class MagicToolsDialog(StmToolDialog):
                                            "No picking: the first Point / Dummy of the selection wraps the rest of the selection")
         row.addWidget(self.btn_fitsel); row.addStretch()
         c.addLayout(row)
-        c.addWidget(self._hint("Select a Point or Dummy, click Pick object… and click the object in the viewport "
-                               "(right-click or Esc cancels). Dummies stretch their box; Points stretch theirs through the object scale."))
+        c.addWidget(self._hint("Select a Point or Dummy, click Pick object… and click the object in the viewport — or select "
+                               "everything to wrap, click Pick helper… and click the Point / Dummy (right-click or Esc cancels). Dummies stretch their box; Points stretch theirs through the object scale."))
         v.addStretch()
 
         # ── 3 · Pivot ────────────────────────────────────────────────────────
@@ -5200,6 +5202,7 @@ class MagicToolsDialog(StmToolDialog):
         for b in self.tab_grp.buttons(): b.toggled.connect(lambda on: on and self._tab_changed())
         for b in self.seg_conv.buttons(): b.toggled.connect(self._refresh)
         for b in self.seg_fit.buttons(): b.toggled.connect(self._fit_mode)
+        for b in self.seg_pick.buttons(): b.toggled.connect(lambda on: on and self._tab_changed())
         for b in self.seg_range.buttons(): b.toggled.connect(self._range_mode)
         self._range_mode()
         page = int(cfg.get("page", 0))
@@ -5236,6 +5239,8 @@ class MagicToolsDialog(StmToolDialog):
         self.stack.setCurrentIndex(i)
         self.page_desc.setText(self.DESCS[i])
         main = self.PAGES[i][1]
+        if i == 1 and self.seg_pick.checkedId() == 2:
+            main = "Pick helper…"
         self.btn_main.setVisible(bool(main))
         if main: self.btn_main.setText(main)
         self.info.setText("")
@@ -5277,11 +5282,18 @@ class MagicToolsDialog(StmToolDialog):
                 name = str(rt.STM_MT_helperName())
             except Exception:
                 name = ""
-            self.fit_lbl.setText(name or "Select a Point or Dummy")
-            others = d + p + x - (1 if name else 0)
-            self.fit_sub.setText(f"+ {others} selected" if name and others else "")
-            self.btn_main.setEnabled(bool(name))
-            self.btn_fitsel.setEnabled(bool(name) and others > 0)
+            if self.seg_pick.checkedId() == 2:
+                n = d + p + x
+                self.fit_lbl.setText(f"{n} object{'s' if n != 1 else ''} to wrap" if n else "Select the objects to wrap")
+                self.fit_sub.setText("then pick the helper" if n else "")
+                self.btn_main.setEnabled(n > 0)
+                self.btn_fitsel.setEnabled(False)
+            else:
+                self.fit_lbl.setText(name or "Select a Point or Dummy")
+                others = d + p + x - (1 if name else 0)
+                self.fit_sub.setText(f"+ {others} selected" if name and others else "")
+                self.btn_main.setEnabled(bool(name))
+                self.btn_fitsel.setEnabled(bool(name) and others > 0)
         else:
             n = d + p + x
             txt = f"{n} object{'s' if n != 1 else ''}" if n else "Select the objects"
@@ -5302,7 +5314,7 @@ class MagicToolsDialog(StmToolDialog):
         try:
             os.makedirs(PIPE_DIR, exist_ok=True)
             cfg = {"page": self.tab_grp.checkedId(), "conv": self.seg_conv.checkedId(), "fit2": self.seg_fit.checkedId(),
-                   "movepiv": self.chk_movepiv.isChecked(),
+                   "movepiv": self.chk_movepiv.isChecked(), "pickmode": self.seg_pick.checkedId(),
                    "pad": self.sp_pad.value(), "kids": self.chk_kids.isChecked(), "box": self.chk_box.isChecked(),
                    "space": self.seg_space.checkedId(), "whole": self.seg_whole.checkedId(), "z": self.seg_z.checkedId(),
                    "mt_anim": self.chk_mt_anim.isChecked(), "ms_scale": self.seg_ms_scale.checkedId(),
@@ -5368,7 +5380,8 @@ class MagicToolsDialog(StmToolDialog):
                 centered and self.chk_movepiv.isChecked())
 
     def _fit_pick(self):
-        return self._call("Fit Box", rt.STM_MT_pickFit, *self._fit_args(), undo=False)
+        fn = rt.STM_MT_pickHelperFit if self.seg_pick.checkedId() == 2 else rt.STM_MT_pickFit
+        return self._call("Fit Box", fn, *self._fit_args(), undo=False)
 
     def _fit_selection(self):
         return self._call("Fit Box", rt.STM_MT_fitSelection, *self._fit_args())

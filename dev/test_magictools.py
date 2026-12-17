@@ -28,6 +28,7 @@ rt.STM_MT_counts = lambda: state["counts"]
 rt.STM_MT_helperName = lambda: state["helper"]
 rt.STM_MT_convert = lambda *a: (calls.append(("convert",) + a), "3 Dummies → Point")[1]
 rt.STM_MT_pickFit = lambda *a: (calls.append(("pick",) + a), "PT_wheel_FL fits wheel_FL  ·  around pivot")[1]
+rt.STM_MT_pickHelperFit = lambda *a: (calls.append(("pickhelper",) + a), "PT_car fits 12 objects")[1]
 rt.STM_MT_fitSelection = lambda *a: (calls.append(("fitsel",) + a), "PT_wheel_FL fits 2 objects")[1]
 rt.STM_MT_pivotSel = lambda *a: (calls.append(("pivot",) + a), "Pivot → center  ·  6 objects")[1]
 rt.STM_MT_pivotOrigin = lambda: (calls.append(("origin",)), "Pivot → world 0,0,0")[1]
@@ -78,6 +79,14 @@ check("around pivot call: not centered, no pivot move", calls[-1] == ("pick", Fa
 w.seg_fit.button(1).setChecked(True)
 w._fit_selection()
 check("fit selection", calls[-1][0] == "fitsel")
+w.seg_pick.button(2).setChecked(True)
+check("pick helper mode: button + label", w.btn_main.text() == "Pick helper…" and w.fit_lbl.text() == "3 objects to wrap"
+      and w.btn_main.isEnabled() and not w.btn_fitsel.isEnabled(), w.fit_lbl.text())
+grab("2b_pickhelper")
+w._main()
+check("pick helper call", calls[-1][0] == "pickhelper" and calls[-1][1:] == (True, 10.0, True, True, True), str(calls[-1]))
+w.seg_pick.button(1).setChecked(True)
+check("back to pick object", w.btn_main.text() == "Pick object…")
 state["helper"] = ""; w._refresh()
 check("no helper: buttons off", not w.btn_main.isEnabled() and not w.btn_fitsel.isEnabled() and "Select" in w.fit_lbl.text())
 

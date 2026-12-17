@@ -1,5 +1,21 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.24.0 — Light Rig 0.1.0
+- **TOOLS › Lighting › Light Rig** (new): the lighting of a sequence as a versioned file. It is published from the
+  sequence's master shot — the shot whose folder matches `*_0000*` (e.g. `ERSO_5027_0000_WAN`) — into
+  `<master>/3D/8_lighting/3_publish/lightrig/<rig>/<rig>_v###.json`, and every other shot syncs from it
+- Each light gets a stable id (user props on the light), so it stays the same light in every shot even if renamed.
+  Lights are read generically: every V-Ray light (plane / dome / sphere / mesh / disc, Sun, IES…) and the standard
+  lights travel — values, colours, enums, texture maps (the dome's HDRI included) and include / exclude lists (by
+  object name)
+- The window compares the open shot with a rig version: **OK**, **Changed** (Sync puts it back), **Override** (the
+  shot keeps it), **Missing** (Sync creates it, on layer `LGT_<rig>`), **Not in rig**, **Untracked** (Publish adds it).
+  A Shift-copied light reads as untracked instead of fighting its original for the id
+- **Sync** (selected rows, or every light of the rig) · **Keep as override** · **Revert** (drops overrides, syncs) ·
+  **Publish…** (new version, never overwrites, optional note; warns when you are not in the master shot). Sync is one undo
+- Engine: `maintools/studio_lightrig_max/scene.py` (Max) + `shared/python/studio_lighting/rig.py` (any DCC).
+  Tests: `dev/test_lightrig.py` (engine, fake pymxs) and `dev/test_lightrig_ui.py` (window)
+
 ## v2.23.9
 - **Magic Tools · Fit Box the other way round**: *Select the objects, pick the helper* — select everything the box
   should wrap (any number of objects), click **Pick helper…** and click the Point / Dummy in the viewport (only helpers

@@ -1,0 +1,408 @@
+"""
+Light Rig for 3ds Max — reads and writes the scene's lights.
+
+    from studio_lightrig_max import scene
+    lights = scene.read_lights()                       # every light of the scene
+    scene.publish(root, "SEQ105_INT_noche", nodes)     # new version of the rig
+    scene.sync(rig)                                    # shot ← rig, overrides kept
+
+What a light remembers (user props, saved with the .max):
+    lightrig_id         stable id — the same light in every shot of the sequence
+    lightrig_rig        rig name it belongs to
+    lightrig_version    rig version last synced / published
+    lightrig_overrides  JSON list of the keys this shot keeps as its own (sync skips them)
+
+Properties are read generically (getPropNames), so any V-Ray light (VRayLight plane /
+dome / sphere / mesh / disc, VRaySun, VRayIES, VRayAmbientLight) and the standard lights
+travel without a per-class list. What isn't a plain value, colour, point, enum name,
+texture map or list of nodes is skipped.
+"""
+
+import json
+import os
+import sys
+import uuid
+
+import pymxs
+
+rt = pymxs.runtime
+
+_SHARED = os.path.join(os.environ.get("STUDIO_TOOLBAR_ROOT", r"T:\.studio-toolbar"), "shared", "python")
+if _SHARED not in sys.path:
+    sys.path.insert(0, _SHARED)
+
+from studio_lighting import rig as R      # noqa: E402
+
+UP_ID, UP_RIG, UP_VER, UP_OVR = "lightrig_id", "lightrig_rig", "lightrig_version", "lightrig_overrides"
+
+# never stored: follow from other values, or are the node's business
+SKIP_PROPS = {"targetdistance", "target_distance", "nodes", "baseobject"}
+# set first: they change which other properties exist / matter
+FIRST_PROPS = ("type", "targeted", "light_type", "on", "enabled")
+LAYER_PREFIX = "LGT_"
+
+
+# ── helpers ──────────────────────────────────────────────────────────────────
+def _undef(v):
+    return v is None or str(v) == "undefined"
+
+
+def _cls(v):
+    try:
+        return rt.classOf(v)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def is_light(node):
+    try:
+        return rt.superClassOf(node) == rt.light and str(rt.classOf(node)) != "Targetobject"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def scene_light_nodes():
+    return [o for o in rt.objects if is_light(o)]
+
+
+def _prop_names(obj):
+    try:
+        return [str(n).lstrip("#") for n in rt.getPropNames(obj)]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _get(obj, p):
+    try:
+        return rt.getProperty(obj, p)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def units():
+    try:
+        return {"type": str(rt.units.SystemType), "scale": float(rt.units.SystemScale)}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+# ── value conversion ─────────────────────────────────────────────────────────
+def to_json(v, key="", depth=0):
+    """Max value → JSON value, or None when it doesn't travel."""
+    if isinstance(v, bool) or isinstance(v, (int, float)):
+        return v
+    if isinstance(v, str):
+        return v
+    if _undef(v):
+        return None
+    c = _cls(v)
+    if c == rt.Color:
+        return {"color": [float(v.r), float(v.g), float(v.b)]}
+    if c == rt.Point3:
+        return {"point3": [float(v.x), float(v.y), float(v.z)]}
+    if c == rt.Name:
+        return {"name": str(v).lstrip("#")}
+    try:
+        if depth == 0 and rt.superClassOf(v) == rt.textureMap:
+            props = {}
+            for p in _prop_names(v):
+                j = to_json(_get(v, p), p, depth=1)
+                if j is not None and not (isinstance(j, dict) and "map" in j):
+                    props[p] = j
+            return {"map": str(c), "mapname": str(getattr(v, "name", "")), "props": props}
+    except Exception:  # noqa: BLE001
+        pass
+    if c == rt.Array:
+        items = list(v)
+        if items and all(rt.isValidNode(n) for n in items):
+            return {"nodes": [str(n.name) for n in items]}
+        if not items and ("list" in key.lower() or "exclu" in key.lower() or "inclu" in key.lower()):
+            return {"nodes": []}
+    return None
+
+
+def from_json(j, current=None, log=None):
+    """JSON value → Max value. current: the value it replaces (a map of the same class is reused)."""
+    if not isinstance(j, dict):
+        return j
+    if "color" in j:
+        return rt.Color(*j["color"][:3])
+    if "point3" in j:
+        return rt.Point3(*j["point3"])
+    if "name" in j:
+        return rt.Name(j["name"])
+    if "nodes" in j:
+        arr = rt.Array()
+        for n in j["nodes"]:
+            node = rt.getNodeByName(n)
+            if _undef(node):
+                if log is not None:
+                    log.append("  ! include / exclude: '%s' is not in this shot" % n)
+                continue
+            rt.append(arr, node)
+        return arr
+    if "map" in j:
+        m = current if (not _undef(current) and str(_cls(current)) == j["map"]) else None
+        if m is None:
+            cls = getattr(rt, j["map"], None)
+            if cls is None:
+                if log is not None:
+                    log.append("  ! map class %s not found" % j["map"])
+                return None
+            m = cls()
+            if j.get("mapname"):
+                m.name = j["mapname"]
+        for p, v in (j.get("props") or {}).items():
+            _set(m, p, from_json(v), log)
+        return m
+    return None
+
+
+def _set(obj, p, value, log=None):
+    if value is None:
+        return False
+    try:
+        rt.setProperty(obj, p, value)
+        return True
+    except Exception as e:  # noqa: BLE001
+        if log is not None:
+            log.append("  ! %s.%s: %s" % (getattr(obj, "name", "?"), p, str(e).splitlines()[0][:80]))
+        return False
+
+
+# ── tags (user props) ────────────────────────────────────────────────────────
+def get_tag(node, key, default=""):
+    v = rt.getUserProp(node, key)
+    return default if _undef(v) else str(v)
+
+
+def set_tag(node, key, value):
+    rt.setUserProp(node, key, str(value))
+
+
+def get_overrides(node):
+    try:
+        v = json.loads(get_tag(node, UP_OVR, "[]") or "[]")
+        return [str(k) for k in v] if isinstance(v, list) else []
+    except ValueError:
+        return []
+
+
+def set_overrides(node, keys):
+    set_tag(node, UP_OVR, json.dumps(sorted(set(keys))))
+
+
+def new_id():
+    return uuid.uuid4().hex[:12]
+
+
+# ── read ─────────────────────────────────────────────────────────────────────
+def _matrix(tm):
+    rows = (tm.row1, tm.row2, tm.row3, tm.row4)
+    return [float(c) for r in rows for c in (r.x, r.y, r.z)]
+
+
+def read_light(node):
+    params = {}
+    for p in _prop_names(node):
+        if p.lower() in SKIP_PROPS:
+            continue
+        j = to_json(_get(node, p), p)
+        if j is not None:
+            params[p] = j
+    tgt = _get(node, "target")
+    parent = node.parent
+    return {
+        "id": get_tag(node, UP_ID),
+        "name": str(node.name),
+        "class": str(rt.classOf(node)),
+        R.TRANSFORM: _matrix(node.transform),
+        R.TARGET: None if _undef(tgt) else [float(tgt.pos.x), float(tgt.pos.y), float(tgt.pos.z)],
+        R.PARENT: None if _undef(parent) else str(parent.name),
+        "params": params,
+        "rig": get_tag(node, UP_RIG),
+        "version": get_tag(node, UP_VER),
+        "overrides": get_overrides(node),
+    }
+
+
+def read_lights(nodes=None):
+    """Lights of the scene (or of nodes). A copied light (Shift+drag) has its original's id:
+    only the first keeps it, the copy reads as untracked until it is published."""
+    out, seen = [], set()
+    for n in (nodes if nodes is not None else scene_light_nodes()):
+        if not is_light(n):
+            continue
+        d = read_light(n)
+        if d["id"] in seen:
+            d.update(id="", rig="", overrides=[], duplicate=True)
+        elif d["id"]:
+            seen.add(d["id"])
+        d["_node"] = n
+        out.append(d)
+    return out
+
+
+def node_by_id(light_id):
+    for n in scene_light_nodes():
+        if get_tag(n, UP_ID) == light_id:
+            return n
+    return None
+
+
+# ── write ────────────────────────────────────────────────────────────────────
+def _layer(rig_name):
+    name = LAYER_PREFIX + rig_name
+    lyr = rt.LayerManager.getLayerFromName(name)
+    if _undef(lyr):
+        lyr = rt.LayerManager.newLayerFromName(name)
+    return lyr
+
+
+def create_light(rig_light, rig_name, log):
+    cls = getattr(rt, rig_light.get("class", ""), None)
+    if cls is None:
+        log.append("  ! %s: class %s not available (renderer not loaded?)" % (rig_light.get("name"), rig_light.get("class")))
+        return None
+    node = cls()
+    node.name = rig_light.get("name") or "LGT_light"
+    try:
+        _layer(rig_name).addNode(node)
+    except Exception:  # noqa: BLE001
+        pass
+    set_tag(node, UP_ID, rig_light["id"])
+    return node
+
+
+def write_light(node, values, log):
+    """Writes the keys of a sync plan (see rig.plan) on a light."""
+    params = {k: v for k, v in values.items() if k not in R.NODE_KEYS}
+    order = [p for p in FIRST_PROPS if p in params] + [p for p in params if p not in FIRST_PROPS]
+    for p in order:
+        _set(node, p, from_json(params[p], _get(node, p), log), log)
+    if R.PARENT in values:
+        pn = values[R.PARENT]
+        if pn:
+            par = rt.getNodeByName(pn)
+            if _undef(par):
+                log.append("  ! %s: parent '%s' is not in this shot" % (node.name, pn))
+            else:
+                node.parent = par
+        else:
+            node.parent = None
+    if values.get(R.TRANSFORM):
+        m = values[R.TRANSFORM]
+        node.transform = rt.Matrix3(rt.Point3(*m[0:3]), rt.Point3(*m[3:6]), rt.Point3(*m[6:9]), rt.Point3(*m[9:12]))
+    if values.get(R.TARGET):
+        tgt = _get(node, "target")
+        if _undef(tgt):
+            try:
+                tgt = rt.Targetobject()
+                tgt.name = str(node.name) + ".Target"
+                node.target = tgt
+            except Exception:  # noqa: BLE001
+                tgt = None
+        if not _undef(tgt):
+            tgt.pos = rt.Point3(*values[R.TARGET])
+
+
+# ── publish / sync ───────────────────────────────────────────────────────────
+def renderer_name():
+    try:
+        return str(rt.classOf(rt.renderers.current))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def publish(root, rig_name, nodes=None, source=None, note=""):
+    """
+    Writes a new version of the rig with the given lights (default: every light of the scene
+    tagged with this rig + every untracked light). Lights without an id get one. The lights
+    published become the rig as it is now: their overrides are cleared.
+    Returns (version, path, log).
+    """
+    name = R.safe_name(rig_name)
+    if nodes is None:
+        nodes = [d["_node"] for d in read_lights()
+                 if not d["rig"] or d["rig"].lower() == name.lower()]
+    lights = read_lights(nodes)
+    log = []
+    for d in lights:
+        if not d["id"]:
+            d["id"] = new_id()
+            set_tag(d["_node"], UP_ID, d["id"])
+    src = dict(source or {}, file=os.path.join(str(rt.maxFilePath), str(rt.maxFileName)),
+               renderer=renderer_name())
+    rig = R.new_rig(name, lights, source=src, units=units(), note=note)
+    ver, path = R.save_rig(root, rig)
+    for d in lights:
+        n = d["_node"]
+        set_tag(n, UP_RIG, name)
+        set_tag(n, UP_VER, ver)
+        set_overrides(n, [])
+    log.append("Published %s v%03d — %d lights" % (name, ver, len(lights)))
+    return ver, path, log
+
+
+def sync(rig, ids=None, revert=False):
+    """
+    Shot ← rig. ids: only these lights (default all). Missing lights are created; a light of
+    the shot with the same name and no id is adopted. revert=True clears the overrides first.
+    Lights of the shot that left the rig are not deleted (they show as 'removed').
+    Returns (created, updated, log).
+    """
+    log, created, updated = [], 0, 0
+    u = units()
+    if rig.get("units") and u and (rig["units"].get("type") != u.get("type")
+                                   or abs(float(rig["units"].get("scale", 1)) - u.get("scale", 1)) > 1e-6):
+        log.append("  ! system units differ from the rig's (%s ×%s) — positions may be off"
+                   % (rig["units"].get("type"), rig["units"].get("scale")))
+    name, ver = rig["name"], rig.get("version", 0)
+    with pymxs.undo(True, "Light Rig · Sync %s v%03d" % (name, ver)):
+        for rl in rig.get("lights", []):
+            if ids is not None and rl["id"] not in ids:
+                continue
+            node = node_by_id(rl["id"])
+            if node is None:
+                cand = rt.getNodeByName(rl.get("name", ""))
+                if not _undef(cand) and is_light(cand) and not get_tag(cand, UP_ID):
+                    node = cand
+                    set_tag(node, UP_ID, rl["id"])
+                    log.append("  adopted %s" % node.name)
+            if node is None:
+                node = create_light(rl, name, log)
+                if node is None:
+                    continue
+                created += 1
+                ovr = []
+            else:
+                if revert:
+                    set_overrides(node, [])
+                ovr = get_overrides(node)
+                updated += 1
+            write_light(node, R.plan(rl, ovr), log)
+            set_tag(node, UP_RIG, name)
+            set_tag(node, UP_VER, ver)
+    log.insert(0, "Synced %s v%03d — %d created, %d updated" % (name, ver, created, updated))
+    return created, updated, log
+
+
+def keep_overrides(rows):
+    """Diff rows (status 'changed'): their changed keys become overrides of the shot."""
+    n = 0
+    for r in rows:
+        sl = r.get("scene")
+        if not sl or not r.get("changed"):
+            continue
+        node = sl.get("_node") or node_by_id(r["id"])
+        if node is None:
+            continue
+        set_overrides(node, get_overrides(node) + list(r["changed"]))
+        n += 1
+    return n
+
+
+def select_ids(ids):
+    nodes = [n for n in scene_light_nodes() if get_tag(n, UP_ID) in ids]
+    rt.select(nodes) if nodes else rt.clearSelection()
+    return len(nodes)

@@ -1,0 +1,319 @@
+"""
+Offline test of the Light Rig (maintools/studio_lightrig_max + shared studio_lighting) with a fake pymxs.
+
+    python dev/test_lightrig.py <path to the shared folder>
+
+e.g. python dev/test_lightrig.py "T:\\.studio-toolbar\\shared"
+
+Builds a master shot with V-Ray lights, publishes the rig, opens an "other shot", syncs,
+changes values, keeps overrides, publishes v002 and checks the diff statuses on the way.
+It checks the rig logic and the round trip of values, not how V-Ray renders.
+"""
+
+import contextlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+SHARED = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO, "..", "shared"))
+os.environ["STUDIO_TOOLBAR_ROOT"] = os.path.dirname(SHARED)
+sys.path.insert(0, os.path.join(SHARED, "python"))
+sys.path.insert(0, os.path.join(REPO, "maintools"))
+
+fails = []
+
+
+def check(name, cond, info=""):
+    print(("PASS " if cond else "FAIL ") + name + (f"  [{info}]" if info else ""))
+    if not cond:
+        fails.append(name)
+
+
+# ── fake runtime ────────────────────────────────────────────────────────────
+class _Cls:
+    def __init__(self, name, sup=None): self.name, self.sup = name, sup
+    def __repr__(self): return self.name
+    __str__ = __repr__
+
+
+class Color:
+    def __init__(self, r, g, b): self.r, self.g, self.b = float(r), float(g), float(b)
+
+
+class Point3:
+    def __init__(self, x, y, z): self.x, self.y, self.z = float(x), float(y), float(z)
+
+
+class Name:
+    def __init__(self, s): self.s = str(s).lstrip("#")
+    def __str__(self): return "#" + self.s
+
+
+class Array(list):
+    pass
+
+
+class Matrix3:
+    def __init__(self, *rows):
+        if len(rows) < 4:
+            rows = (Point3(1, 0, 0), Point3(0, 1, 0), Point3(0, 0, 1), Point3(0, 0, 0))
+        self.row1, self.row2, self.row3, self.row4 = rows
+
+
+class Obj:
+    """Node or map with a fixed property list."""
+    PROPS = ()
+    CLS = None
+
+    def __init__(self):
+        object.__setattr__(self, "_p", {})
+        object.__setattr__(self, "name", "")
+
+
+class Map(Obj):
+    pass
+
+
+class VRayBitmapCls(Map):
+    PROPS = ("HDRIMapName", "mapType", "horizontalRotation", "multiplier")
+
+    def __init__(self):
+        super().__init__()
+        self._p.update(HDRIMapName="", mapType=2, horizontalRotation=0.0, multiplier=1.0)
+
+
+SCENE = []
+
+
+class Node(Obj):
+    def __init__(self):
+        super().__init__()
+        object.__setattr__(self, "parent", None)
+        object.__setattr__(self, "transform", Matrix3())
+        object.__setattr__(self, "userprops", {})
+        object.__setattr__(self, "target", None)
+        SCENE.append(self)
+
+    @property
+    def pos(self): return self.transform.row4
+
+    @pos.setter
+    def pos(self, p): self.transform.row4 = p
+
+
+class TargetCls(Node):
+    pass
+
+
+class VRayLightCls(Node):
+    PROPS = ("on", "type", "targeted", "multiplier", "normalizeColor", "color_mode", "color", "color_temperature",
+             "size0", "size1", "invisible", "texmap", "texmap_on", "excludeList", "targetDistance")
+
+    def __init__(self):
+        super().__init__()
+        self._p.update(on=True, type=0, targeted=False, multiplier=1.0, normalizeColor=1, color_mode=0,
+                       color=Color(255, 255, 255), color_temperature=6500.0, size0=10.0, size1=10.0,
+                       invisible=False, texmap=None, texmap_on=False, excludeList=Array(), targetDistance=100.0)
+
+
+class GeoCls(Node):
+    PROPS = ("radius",)
+
+
+CLS = {}
+for nm, cls, sup in (("VRayLight", VRayLightCls, "light"), ("VRayBitmap", VRayBitmapCls, "textureMap"),
+                     ("Targetobject", TargetCls, "GeometryClass"), ("Sphere", GeoCls, "GeometryClass")):
+    CLS[cls] = _Cls(nm, sup)
+
+LIGHT, TEXMAP = "light", "textureMap"
+
+
+def classOf(v):
+    for c, d in CLS.items():
+        if type(v) is c:
+            return d
+    return {Color: "Color", Point3: "Point3", Name: "Name", Array: "Array"}.get(type(v), "Unknown")
+
+
+def superClassOf(v):
+    c = classOf(v)
+    return c.sup if isinstance(c, _Cls) else "Value"
+
+
+class _Layer:
+    def __init__(self, name): self.name, self.nodes = name, []
+    def addNode(self, n): self.nodes.append(n)
+
+
+class LM:
+    layers = {}
+    @classmethod
+    def getLayerFromName(cls, n): return cls.layers.get(n)
+    @classmethod
+    def newLayerFromName(cls, n): cls.layers[n] = _Layer(n); return cls.layers[n]
+
+
+def getProperty(o, p):
+    if p == "target":
+        return o.target
+    if p not in o.PROPS:
+        raise RuntimeError("Unknown property: " + p)
+    return o._p.get(p)
+
+
+def setProperty(o, p, v):
+    if p == "target":
+        o.target = v; return
+    if p not in o.PROPS:
+        raise RuntimeError("Unknown property: " + p)
+    if p == "targetDistance":
+        raise RuntimeError("read-only")
+    o._p[p] = v
+
+
+rt = types.SimpleNamespace(
+    light=LIGHT, textureMap=TEXMAP, Color=Color, Point3=Point3, Name=Name, Array=Array, Matrix3=Matrix3,
+    superClassOf=superClassOf,
+    getPropNames=lambda o: [Name(p) for p in o.PROPS],
+    getProperty=getProperty, setProperty=setProperty,
+    getUserProp=lambda n, k: n.userprops.get(k),
+    setUserProp=lambda n, k, v: n.userprops.__setitem__(k, v),
+    getNodeByName=lambda nm: next((n for n in SCENE if n.name == nm), None),
+    isValidNode=lambda n: isinstance(n, Node) and n in SCENE,
+    append=lambda a, x: a.append(x),
+    LayerManager=LM,
+    VRayLight=VRayLightCls, VRayBitmap=VRayBitmapCls, Targetobject=TargetCls, Sphere=GeoCls,
+    units=types.SimpleNamespace(SystemType=Name("centimeters"), SystemScale=1.0),
+    maxFilePath="T:\\VFX-ERSO\\105\\ERSO_5027_0000_WAN\\3D\\8_lighting\\1_projects\\",
+    maxFileName="ERSO_5027_0000_WAN_lighting_v001.max",
+    renderers=types.SimpleNamespace(current=types.SimpleNamespace()),
+    select=lambda nodes: None, clearSelection=lambda: None,
+)
+# classOf of plain classes returns strings above; make comparisons with rt.Color etc. work
+_TYPE_NAME = {"Color": Color, "Point3": Point3, "Name": Name, "Array": Array}
+rt.classOf = lambda v: _TYPE_NAME.get(classOf(v), classOf(v)) if isinstance(classOf(v), str) else classOf(v)
+
+
+class _Objects:
+    def __iter__(self): return iter(list(SCENE))
+
+
+rt.objects = _Objects()
+
+pymxs = types.ModuleType("pymxs")
+pymxs.runtime = rt
+pymxs.undo = lambda on, label="": contextlib.nullcontext()
+sys.modules["pymxs"] = pymxs
+
+from studio_lighting import rig as R          # noqa: E402
+from studio_lightrig_max import scene as S    # noqa: E402
+
+# ── 0 · pure rig helpers ──────────────────────────────────────────────────────
+check("master shot by pattern", R.find_master_shot(
+    ["ERSO_5027_0100_WAN", "ERSO_5027_0000_WAN", "ERSO_5027_0200_WAN"]) == "ERSO_5027_0000_WAN")
+check("no master → None", R.find_master_shot(["A_0100", "A_0200"]) is None)
+check("lighting task", R.lighting_task(["1_matchmove", "7_fx", "8_lighting"]) == "8_lighting")
+check("safe name", R.safe_name("SEQ105 INT casa/noche") == "SEQ105_INT_casa_noche")
+check("float tolerance", R.same(1.0, 1.00000001) and not R.same(1.0, 1.01))
+
+tmp = tempfile.mkdtemp(prefix="lightrig_")
+root = R.rig_root(os.path.join(tmp, "ERSO_5027_0000_WAN", "3D", "8_lighting", "3_publish"))
+
+# ── 1 · master shot: build and publish ────────────────────────────────────────
+key = rt.VRayLight(); key.name = "LGT_key"
+key._p.update(multiplier=30.0, color=Color(255, 230, 200), size0=50.0)
+key.transform = Matrix3(Point3(1, 0, 0), Point3(0, 0, 1), Point3(0, -1, 0), Point3(100, -200, 150))
+dome = rt.VRayLight(); dome.name = "LGT_dome"
+hdr = rt.VRayBitmap(); hdr.name = "dome_map"; hdr._p.update(HDRIMapName=r"T:\.studio-toolbar\shared\lookdev\hdri\night.exr")
+dome._p.update(type=1, texmap=hdr, texmap_on=True, multiplier=0.6)
+wall = rt.Sphere(); wall.name = "GEO_wall"
+rim = rt.VRayLight(); rim.name = "LGT_rim"
+rim._p.update(excludeList=Array([wall]), multiplier=12.0)
+
+ver, path, log = S.publish(root, "SEQ105 INT noche")
+check("publish v001", ver == 1 and os.path.isfile(path), path)
+data = json.load(open(path))
+check("3 lights in rig", len(data["lights"]) == 3)
+check("ids assigned", all(S.get_tag(n, S.UP_ID) for n in (key, dome, rim)))
+dl = next(l for l in data["lights"] if l["name"] == "LGT_dome")
+check("dome map travels", dl["params"]["texmap"]["map"] == "VRayBitmap"
+      and dl["params"]["texmap"]["props"]["HDRIMapName"].endswith("night.exr"))
+rl = next(l for l in data["lights"] if l["name"] == "LGT_rim")
+check("exclude list by name", rl["params"]["excludeList"] == {"nodes": ["GEO_wall"]})
+check("targetDistance not stored", "targetDistance" not in rl["params"])
+check("units stored", data["units"].get("type") == "#centimeters")
+
+rig1 = R.load_rig(path)
+rows = R.diff(rig1, S.read_lights())
+check("master all ok after publish", all(r["status"] == R.OK for r in rows), R.summary(rows))
+
+# ── 2 · other shot: empty but the wall ────────────────────────────────────────
+master_ids = {n.name: S.get_tag(n, S.UP_ID) for n in (key, dome, rim)}
+SCENE.clear(); LM.layers.clear()
+wall2 = rt.Sphere(); wall2.name = "GEO_wall"
+rows = R.diff(rig1, S.read_lights())
+check("other shot: 3 missing", R.summary(rows)[R.MISSING] == 3)
+c, u, log = S.sync(rig1)
+check("sync creates 3", c == 3 and u == 0, log)
+k2 = rt.getNodeByName("LGT_key")
+check("key values", k2._p["multiplier"] == 30.0 and k2._p["color"].g == 230 and k2.transform.row4.z == 150)
+check("same id as master", S.get_tag(k2, S.UP_ID) == master_ids["LGT_key"])
+check("new lights on layer", "LGT_SEQ105_INT_noche" in LM.layers and len(LM.layers["LGT_SEQ105_INT_noche"].nodes) == 3)
+r2 = rt.getNodeByName("LGT_rim")
+check("exclude resolved in this shot", list(r2._p["excludeList"]) == [wall2])
+d2 = rt.getNodeByName("LGT_dome")
+check("dome map recreated", classOf(d2._p["texmap"]).name == "VRayBitmap" and d2._p["texmap"]._p["HDRIMapName"].endswith("night.exr"))
+rows = R.diff(rig1, S.read_lights())
+check("after sync all ok", all(r["status"] == R.OK for r in rows), R.summary(rows))
+
+# ── 3 · tweak in the shot → changed → keep as override → sync keeps it ───────
+k2._p["multiplier"] = 22.0
+k2.transform.row4 = Point3(110, -200, 150)
+rows = R.diff(rig1, S.read_lights())
+rk = next(r for r in rows if r["name"] == "LGT_key")
+check("changed detected", rk["status"] == R.CHANGED and set(rk["changed"]) == {"multiplier", "transform"}, rk["changed"])
+S.keep_overrides([rk])
+rows = R.diff(rig1, S.read_lights())
+rk = next(r for r in rows if r["name"] == "LGT_key")
+check("now override", rk["status"] == R.OVERRIDE, rk)
+S.sync(rig1)
+check("sync keeps override", k2._p["multiplier"] == 22.0 and k2.transform.row4.x == 110)
+r2._p["multiplier"] = 5.0
+S.sync(rig1)
+check("sync restores non-override", r2._p["multiplier"] == 12.0)
+
+# untracked light + duplicated id (Shift+copy)
+extra = rt.VRayLight(); extra.name = "LGT_practical"
+copy = rt.VRayLight(); copy.name = "LGT_key001"; copy.userprops = dict(k2.userprops)
+rows = R.diff(rig1, S.read_lights())
+st = {r["name"]: r["status"] for r in rows}
+check("untracked light", st.get("LGT_practical") == R.UNTRACKED, st)
+check("copy reads untracked", st.get("LGT_key001") == R.UNTRACKED, st)
+
+# ── 4 · master publishes v002 without the rim; revert clears override ────────
+SCENE.remove(extra); SCENE.remove(copy)
+rig2 = dict(rig1, lights=[l for l in rig1["lights"] if l["name"] != "LGT_rim"])
+for l in rig2["lights"]:
+    if l["name"] == "LGT_dome":
+        l["params"]["multiplier"] = 0.8
+ver2, path2 = R.save_rig(root, rig2)
+check("v002 saved", ver2 == 2 and R.latest(root, "SEQ105_INT_noche")[0] == 2)
+rig2 = R.load_rig(path2)
+rows = R.diff(rig2, S.read_lights())
+st = {r["name"]: r["status"] for r in rows}
+check("rim removed from rig", st.get("LGT_rim") == R.REMOVED, st)
+check("dome changed by v002", st.get("LGT_dome") == R.CHANGED, st)
+S.sync(rig2, ids=[master_ids["LGT_key"]], revert=True)
+check("revert puts key back", k2._p["multiplier"] == 30.0 and k2.transform.row4.x == 100 and S.get_overrides(k2) == [])
+check("dome untouched (only key synced)", d2._p["multiplier"] == 0.6)
+check("versions listed", [v for v, _ in R.list_versions(root, "SEQ105_INT_noche")] == [1, 2])
+check("rigs listed", R.list_rigs(root) == ["SEQ105_INT_noche"])
+
+shutil.rmtree(tmp, ignore_errors=True)
+print("\n%d failed" % len(fails) if fails else "\nall passed")
+sys.exit(1 if fails else 0)

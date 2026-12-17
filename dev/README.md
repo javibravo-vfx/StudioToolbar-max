@@ -16,6 +16,8 @@ QT_QPA_PLATFORM=offscreen python dev/test_setup.py     StudioToolbar-max.py   # 
 QT_QPA_PLATFORM=offscreen python dev/render_setup_pages.py StudioToolbar-max.py setup_   # Setup pages PNGs
 QT_QPA_PLATFORM=offscreen python dev/test_studiolibrary.py maintools/STM_StudioLibraryMAX.py   # pose engine + UI
 python dev/test_lookdev.py "T:\.studio-toolbar\shared"   # Lookdev Rig: build / clay / camera / engines
+python dev/test_lightrig.py "T:\.studio-toolbar\shared"  # Light Rig engine: publish / sync / overrides
+QT_QPA_PLATFORM=offscreen python dev/test_lightrig_ui.py StudioToolbar-max.py "T:\.studio-toolbar\shared"   # Light Rig window
 ```
 
 They are not used by the toolbar itself. Fonts differ from Windows (no Tahoma), so

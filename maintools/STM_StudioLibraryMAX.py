@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-StudioLibrary MAX v2.3.0
+StudioLibrary MAX v2.3.1
+
+Changes v2.3.1:
+- The window belongs to 3ds Max (Max's main window is its parent, like Magic Tools or Lookdev Rig):
+  it minimizes with Max and goes behind other applications with it, instead of staying on top of
+  everything. Still a plain window, so its close button works as before.
 
 Changes v2.3.0:
 - Window title like the other Studio Toolbar tools ("Studio Library  v2.3.0  —  Studio Toolbar"),
@@ -77,7 +82,7 @@ from datetime import datetime
 
 rt = pymxs.runtime
 
-__version__ = "2.3.0"
+__version__ = "2.3.1"
 
 # -------------------------------------------------------------
 #  UI constants
@@ -1258,12 +1263,22 @@ class _CommentEdit(QtWidgets.QPlainTextEdit):
 #  UI Principal
 # -------------------------------------------------------------
 
+def _max_main_window():
+    try:
+        from qtmax import GetQMaxMainWindow
+        return GetQMaxMainWindow()
+    except Exception:
+        return None
+
+
 class StudioLibraryMaxUI(QtWidgets.QWidget):
     def __init__(self):
-        super().__init__()
+        # A window of Max (its main window as parent): minimizes with Max, stays above it, not above everything
+        super().__init__(_max_main_window(), QtCore.Qt.Window)
         self.setWindowTitle(f"Studio Library  v{__version__}  —  Studio Toolbar")
         self.resize(1200, 760)
-        self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowStaysOnTopHint)
+        if self.parent() is None:                       # outside Max: keep it on top as before
+            self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowStaysOnTopHint)
         self.setObjectName("StudioLibMax")
 
         self.library_path        = None

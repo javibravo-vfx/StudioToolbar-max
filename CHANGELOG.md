@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.23.8 — Studio Library MAX 2.3.1
+- **Studio Library minimizes with 3ds Max**: its window now belongs to Max (Max's main window is its parent, like
+  Magic Tools or Lookdev Rig), so it goes away when Max is minimized or another application comes to the front,
+  instead of staying on top of everything. Still a plain window: its close button works as before
+
 ## v2.23.7
 - **Magic Tools · a Point's box is half its size** (size 20 = a 10 × 10 × 10 box): Dummy ⇄ Point and Fit Box use
   that, so a converted Point / Dummy shows the same box and a fitted Point is no longer twice as big

@@ -295,8 +295,40 @@ st = {r["name"]: r["status"] for r in rows}
 check("untracked light", st.get("LGT_practical") == R.UNTRACKED, st)
 check("copy reads untracked", st.get("LGT_key001") == R.UNTRACKED, st)
 
+# ── 3b · shot setup file: save, lose the .max, rebuild from rig + shot file ──
+projects = os.path.join(tmp, "ERSO_5027_2500_WAN", "3D", "8_lighting", "1_projects")
+spath = R.shot_file(projects, "SEQ105_INT_noche")
+check("shot file path in shot lighting folder", spath.replace("\\", "/").endswith(
+    "ERSO_5027_2500_WAN/3D/8_lighting/1_projects/lightrig/SEQ105_INT_noche_shot.json"), spath)
+p_, sdata = S.save_shot(spath, rig1, shot="ERSO_5027_2500_WAN")
+check("shot file written", os.path.isfile(spath))
+kid = master_ids["LGT_key"]
+check("override values saved", sdata["overrides"].get(kid, {}).get("values", {}).get("multiplier") == 22.0, sdata["overrides"])
+check("own lights saved (practical + copy)", sorted(l["name"] for l in sdata["shot_lights"]) == ["LGT_key001", "LGT_practical"],
+      [l["name"] for l in sdata["shot_lights"]])
+rows = R.diff(rig1, S.read_lights())
+st = {r["name"]: r["status"] for r in rows}
+check("copy no longer fights for the id", st.get("LGT_key001") == R.UNTRACKED and st.get("LGT_key") == R.OVERRIDE, st)
+S.save_shot(spath, rig1)
+check("previous kept as .bak", os.path.isfile(spath + ".bak"))
+# the .max is lost: new empty scene with the wall
+SCENE.clear(); LM.layers.clear()
+wall3 = rt.Sphere(); wall3.name = "GEO_wall"
+shot = R.load_shot_setup(spath)
+c, u, log = S.sync(rig1, shot=shot)
+k3 = rt.getNodeByName("LGT_key")
+check("rebuilt: key has the shot's 22 and position", k3._p["multiplier"] == 22.0 and k3.transform.row4.x == 110, log)
+check("rebuilt: key overrides tagged", set(S.get_overrides(k3)) == {"multiplier", "transform"})
+check("rebuilt: practical light back", rt.getNodeByName("LGT_practical") is not None, log)
+rows = R.diff(rig1, S.read_lights())
+s_ = R.summary(rows)
+check("rebuilt diff: 1 override, 2 ok, 2 shot lights", s_[R.OVERRIDE] == 1 and s_[R.OK] == 2 and s_[R.UNTRACKED] == 2, s_)
+k2 = k3; r2 = rt.getNodeByName("LGT_rim"); d2 = rt.getNodeByName("LGT_dome")
+for nm in ("LGT_practical", "LGT_key001"):
+    SCENE.remove(rt.getNodeByName(nm))
+extra = copy = None
+
 # ── 4 · master publishes v002 without the rim; revert clears override ────────
-SCENE.remove(extra); SCENE.remove(copy)
 rig2 = dict(rig1, lights=[l for l in rig1["lights"] if l["name"] != "LGT_rim"])
 for l in rig2["lights"]:
     if l["name"] == "LGT_dome":

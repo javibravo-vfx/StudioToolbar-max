@@ -1,5 +1,16 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.24.1 — Light Rig 0.2.0
+- **Light Rig · shot setup saved with the shot**: what a shot changes is written to
+  `<shot>/3D/8_lighting/1_projects/lightrig/<rig>_shot.json` (next to `hdri`) every time you Sync, Keep as override,
+  Revert or Publish — the override **values** (not only which keys), the rig version it is based on, and the lights only
+  this shot has. The previous file stays as `.bak`
+- If the .max is lost or rebuilt, **Sync** puts the shot back as it was: lights with no overrides in the scene get the
+  shot file's values back (and their overrides tagged again), and the shot's own lights are recreated. Revert ignores it
+- The window shows the shot file under the shot (full path on hover); lights saved there read as **Shot light**.
+  A Shift-copied light becomes a light of the shot when the setup is saved (it drops its original's rig tags)
+- Long paths in the window are shortened to their last folders (full path on hover)
+
 ## v2.24.0 — Light Rig 0.1.0
 - **TOOLS › Lighting › Light Rig** (new): the lighting of a sequence as a versioned file. It is published from the
   sequence's master shot — the shot whose folder matches `*_0000*` (e.g. `ERSO_5027_0000_WAN`) — into

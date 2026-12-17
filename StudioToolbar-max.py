@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.24.0"
+VERSION = "2.24.1"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -5493,6 +5493,10 @@ class LightRigDialog(StmToolDialog):
         c.addLayout(row)
         self.master_lbl = self.label("", "value"); self.master_lbl.setWordWrap(True)
         c.addWidget(self.master_lbl)
+        self.shot_file_lbl = self.label("", "hint"); self.shot_file_lbl.setWordWrap(True)
+        self.shot_file_lbl.setToolTip("What this shot changes (override values and its own lights) is saved with the shot, "
+                                      "so a lost or rebuilt .max gets it back with Sync")
+        c.addWidget(self.shot_file_lbl)
 
         # ── rig ──
         c = self.card("Rig")
@@ -5526,7 +5530,8 @@ class LightRigDialog(StmToolDialog):
         c.addLayout(row)
         c.addWidget(self._hint("Sync works on the selected rows (none selected = every light of the rig): creates the "
                                "missing ones, puts back what changed and keeps the overrides. Keep as override: the "
-                               "selected changes stay as this shot's own. Revert: drops the overrides and syncs."))
+                               "selected changes stay as this shot's own. Revert: drops the overrides and syncs. "
+                               "Each of them saves the shot setup in the shot's lighting folder."))
 
         # ── footer ──
         self.foot.addWidget(self.flat_button("Publish…", self._publish,
@@ -5543,11 +5548,16 @@ class LightRigDialog(StmToolDialog):
         self.tree.itemSelectionChanged.connect(self._select_in_scene)
         self.chk_sel.toggled.connect(lambda v: self._save_cfg(select=v))
         self.refresh()
-        self.resize(660, 640)
+        self.resize(680, 700)
 
     def _hint(self, text):
         l = self.label(text, "hint"); l.setWordWrap(True)
         return l
+
+    @staticmethod
+    def _tail(path, n):
+        parts = [x for x in str(path).replace("/", "\\").split("\\") if x]
+        return "\\".join(parts[-n:])
 
     # ── config ──
     def _save_cfg(self, **kw):
@@ -5577,6 +5587,7 @@ class LightRigDialog(StmToolDialog):
         task = self.R.lighting_task(P.tasks_template())
         pub = P.publish_dir(info["project"], info["seq"], master, task, base) if master else None
         return dict(info, master=master, pattern=pattern,
+                    projects=P.scenes_dir(info["project"], info["seq"], info["shot"], task, base),
                     root=self.R.rig_root(pub) if pub else None,
                     is_master=bool(master) and master.lower() == info["shot"].lower())
 
@@ -5589,7 +5600,8 @@ class LightRigDialog(StmToolDialog):
                 self.root = self.ctx["root"]
                 self.badge.setText("MASTER" if self.ctx["is_master"] else "SHOT")
                 self.badge.setObjectName("badge")
-                self.master_lbl.setText(f"Master shot: {self.ctx['master']}   —   rigs in  {self.root}")
+                self.master_lbl.setText(f"Master shot: {self.ctx['master']}   ·   rigs in  …\\{self._tail(self.root, 4)}")
+                self.master_lbl.setToolTip(self.root)
             else:
                 self.root = None
                 self.badge.setText("NO MASTER"); self.badge.setObjectName("badge_warn")
@@ -5649,7 +5661,44 @@ class LightRigDialog(StmToolDialog):
             self.rig_info.setText("No rig in this sequence yet. Type a name and Publish… from the master shot.")
         if self.cb_rig.currentText().strip():
             self._save_cfg(rig=self.cb_rig.currentText().strip())
+        self._update_shot_file_label()
         self._refresh_diff()
+
+    # ── shot setup file: <shot>/3D/8_lighting/1_projects/lightrig/<rig>_shot.json ──
+    def _shot_path(self):
+        if not (self.ctx and self.ctx.get("projects") and self.cb_rig.currentText().strip()):
+            return None
+        return self.R.shot_file(self.ctx["projects"], self.cb_rig.currentText())
+
+    def _load_shot(self):
+        p = self._shot_path()
+        return self.R.load_shot_setup(p) if p else None
+
+    def _update_shot_file_label(self):
+        p = self._shot_path()
+        if not p:
+            self.shot_file_lbl.setText("")
+            return
+        d = self.R.load_shot_setup(p)
+        short = "…\\" + self._tail(p, 4)
+        if d:
+            self.shot_file_lbl.setText(f"Shot setup: {short}\n{len(d['overrides'])} light(s) with overrides  ·  "
+                                       f"{len(d['shot_lights'])} own light(s)  ·  based on v{int(d.get('based_on', 0)):03d}  ·  "
+                                       f"saved {str(d.get('saved', '')).replace('T', ' ')[:16]}")
+        else:
+            self.shot_file_lbl.setText(f"Shot setup: {short}\nnot saved yet — Sync, Keep as override or Publish saves it")
+        self.shot_file_lbl.setToolTip(p)
+
+    def _save_shot(self):
+        """After every change: the shot's overrides and own lights go to its shot file."""
+        p = self._shot_path()
+        if not p or self.rig is None:
+            return
+        try:
+            self.S.save_shot(p, self.rig, shot=self.ctx.get("shot", ""))
+        except Exception as e:
+            print(f"[Light Rig] could not save the shot setup {p}: {e}")
+        self._update_shot_file_label()
 
     # ── diff table ──
     def _refresh_diff(self):
@@ -5675,8 +5724,13 @@ class LightRigDialog(StmToolDialog):
             elif r["status"] == "removed":
                 diffs = "left the rig — delete it by hand if it isn't needed"
             elif r["status"] == "untracked":
-                diffs = "copy of a rig light — Publish adds it as a new one" if (r["scene"] or {}).get("duplicate") \
-                    else "in no rig — Publish adds it"
+                if (r["scene"] or {}).get("duplicate"):
+                    diffs = "copy of a rig light — kept as this shot's own light, or Publish adds it to the rig"
+                elif r["id"]:
+                    text = "Shot light"
+                    diffs = "only in this shot — saved in the shot file (Publish adds it to the rig)"
+                else:
+                    diffs = "in no rig — kept as this shot's own light, or Publish adds it to the rig"
             it = QtWidgets.QTreeWidgetItem([r["name"] or "(unnamed)", text, diffs])
             it.setData(0, QtCore.Qt.UserRole, i)
             it.setForeground(1, QtGui.QColor(col))
@@ -5750,8 +5804,10 @@ class LightRigDialog(StmToolDialog):
                     f"Drop the overrides of {len(rows)} light(s) ({n} with overrides) and put the rig's values back?",
                     QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
                 return
-        out = self._run("Sync", lambda: self.S.sync(self.rig, ids=ids, revert=revert))
+        shot = self._load_shot()
+        out = self._run("Sync", lambda: self.S.sync(self.rig, ids=ids, revert=revert, shot=shot))
         if out:
+            self._save_shot()
             self._report(out[2])
 
     def _revert(self):
@@ -5763,6 +5819,7 @@ class LightRigDialog(StmToolDialog):
             QtWidgets.QMessageBox.warning(self, "Light Rig", "Select lights marked Changed to keep their changes as overrides.")
             return
         n = self._run("Keep as override", lambda: self.S.keep_overrides(rows))
+        self._save_shot()
         self._refresh_diff()
         if n:
             self.sum_lbl.setText(f"{n} light(s): changes kept as overrides of this shot")
@@ -5802,6 +5859,7 @@ class LightRigDialog(StmToolDialog):
             self.cb_rig.setCurrentText(name)
             self.cb_rig.blockSignals(False)
             self._rig_changed(name)
+            self._save_shot()
             self._report(out[2])
 
     def _open_folder(self):

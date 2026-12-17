@@ -48,7 +48,7 @@ class FakeScene:
             d.update(rig=name, version=str(ver), overrides=[])
         return ver, path, ["Published %s v%03d — %d lights" % (name, ver, len(nodes))]
     @classmethod
-    def sync(cls, rig, ids=None, revert=False):
+    def sync(cls, rig, ids=None, revert=False, shot=None):
         c = u = 0
         for rl in rig["lights"]:
             if ids is not None and rl["id"] not in ids: continue
@@ -63,6 +63,10 @@ class FakeScene:
                 else: d["params"][k] = v
             d.update(rig=rig["name"], version=str(rig["version"]))
         return c, u, ["Synced %s v%03d — %d created, %d updated" % (rig["name"], rig["version"], c, u)]
+    @classmethod
+    def save_shot(cls, path, rig, shot=""):
+        data = R.make_shot_setup(rig, cls.read_lights(), shot)
+        return R.save_shot_setup(path, data), data
     @classmethod
     def keep_overrides(cls, rows):
         for r in rows:
@@ -135,7 +139,6 @@ s = R.summary(dlg.rows)
 check("diff statuses", s["changed"] == 1 and s["override"] == 1 and s["missing"] == 1 and s["untracked"] == 1 and s["ok"] == 1, s)
 key_item = next(dlg.tree.topLevelItem(i) for i in range(dlg.tree.topLevelItemCount()) if dlg.tree.topLevelItem(i).text(0) == "LGT_key")
 check("changed keys shown", "multiplier" in key_item.text(2) and "position" in key_item.text(2), key_item.text(2))
-dlg.grab().save(PREFIX + "shot.png")
 
 key_item.setSelected(True)
 dlg._keep()
@@ -146,6 +149,11 @@ s = R.summary(dlg.rows)
 check("sync: fill created, overrides kept", s["missing"] == 0 and s["override"] == 2 and s["ok"] == 2, s)
 key = next(d for d in FakeScene.lights if d["name"] == "LGT_key")
 check("key keeps 22", key["params"]["multiplier"] == 22.0)
+sp = dlg._shot_path()
+check("shot file saved in the shot", sp and os.path.isfile(sp) and
+      sp.replace("\\", "/").endswith("ERSO_5027_0010_WAN/3D/8_lighting/1_projects/lightrig/SEQ105_INT_noche_shot.json"), sp)
+check("shot file label", "light(s) with overrides" in dlg.shot_file_lbl.text(), dlg.shot_file_lbl.text())
+dlg.grab().save(PREFIX + "shot.png")
 for i in range(dlg.tree.topLevelItemCount()):
     it = dlg.tree.topLevelItem(i); it.setSelected(it.text(0) == "LGT_key")
 dlg._revert()

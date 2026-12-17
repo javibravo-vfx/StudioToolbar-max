@@ -344,14 +344,18 @@ def publish(root, rig_name, nodes=None, source=None, note=""):
     return ver, path, log
 
 
-def sync(rig, ids=None, revert=False):
+def sync(rig, ids=None, revert=False, shot=None):
     """
     Shot ← rig. ids: only these lights (default all). Missing lights are created; a light of
     the shot with the same name and no id is adopted. revert=True clears the overrides first.
     Lights of the shot that left the rig are not deleted (they show as 'removed').
+    shot: the shot setup file (rig.load_shot_setup). A light that has no overrides in the scene
+    (new scene, light recreated) gets the shot's override values back, and the shot's own lights
+    that are missing are created. Ignored with revert.
     Returns (created, updated, log).
     """
     log, created, updated = [], 0, 0
+    shot_ovr = (shot or {}).get("overrides", {}) if not revert else {}
     u = units()
     if rig.get("units") and u and (rig["units"].get("type") != u.get("type")
                                    or abs(float(rig["units"].get("scale", 1)) - u.get("scale", 1)) > 1e-6):
@@ -381,10 +385,42 @@ def sync(rig, ids=None, revert=False):
                 ovr = get_overrides(node)
                 updated += 1
             write_light(node, R.plan(rl, ovr), log)
+            so = shot_ovr.get(rl["id"])
+            if so and not ovr and so.get("values"):
+                write_light(node, so["values"], log)
+                set_overrides(node, list(so["values"]))
+                log.append("  restored %d override(s) of %s from the shot file" % (len(so["values"]), node.name))
             set_tag(node, UP_RIG, name)
             set_tag(node, UP_VER, ver)
-    log.insert(0, "Synced %s v%03d — %d created, %d updated" % (name, ver, created, updated))
+        restored = 0
+        if shot and not revert and ids is None:
+            for sl in shot.get("shot_lights", []):
+                if node_by_id(sl["id"]) is not None:
+                    continue
+                node = create_light(sl, name, log)
+                if node is None:
+                    continue
+                write_light(node, R.light_values(sl), log)
+                restored += 1
+            if restored:
+                log.append("  restored %d light(s) of this shot from the shot file" % restored)
+    log.insert(0, "Synced %s v%03d — %d created, %d updated" % (name, ver, created + restored, updated))
     return created, updated, log
+
+
+def save_shot(path, rig, shot=""):
+    """Writes the shot setup file (overrides with their values + this shot's own lights).
+    The shot's own lights get an id so they can be found again. Returns (path, data)."""
+    lights = read_lights()
+    for d in lights:
+        if not d["id"] and not d["rig"]:              # untracked or a copy: becomes a light of this shot
+            d["id"] = new_id()
+            set_tag(d["_node"], UP_ID, d["id"])
+            if d.pop("duplicate", None):                # a copy still carries its original's rig tags
+                set_tag(d["_node"], UP_RIG, "")
+                set_overrides(d["_node"], [])
+    data = R.make_shot_setup(rig, lights, shot)
+    return R.save_shot_setup(path, data), data
 
 
 def keep_overrides(rows):

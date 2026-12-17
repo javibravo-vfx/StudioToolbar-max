@@ -1,5 +1,17 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.24.2
+- **Lighting tasks get a `lightrig` folder**: `8_lighting/1_projects/` is now created with `textures, hdri, lightrig,
+  import, refs, cache` — Light Rig keeps each shot's lighting setup there, so it stays with the shot.
+  A setup you already use gets `lightrig` added once to every task with *light* in its name (after `hdri`);
+  nothing else in your folders changes (pipeline core 0.6.2)
+- **New task folders** (defaults and Pipeline Setup ▸ Load example; tasks themselves unchanged):
+  `1_matchmove` footage, scan, undistort, import · `2_model` textures, import, refs · `3_retopo` none ·
+  `4_rigging` import · `5_shaders` textures, refs · `6_animation` cache, import · `7_fx` textures, cache ·
+  `8_lighting` textures, hdri, lightrig, import, refs, cache. A setup you already saved keeps its folders
+  (only `lightrig` is added); Load example brings the new ones
+- Set Paths: a task without a `textures` folder (rigging, retopo) points Max's Images path at its projects folder
+
 ## v2.24.1 — Light Rig 0.2.0
 - **Light Rig · shot setup saved with the shot**: what a shot changes is written to
   `<shot>/3D/8_lighting/1_projects/lightrig/<rig>_shot.json` (next to `hdri`) every time you Sync, Keep as override,

@@ -16,7 +16,7 @@ Last selection: ~/.studio-toolbar/pipeline_state.ini (shared with Max: keys proj
 import os, re, json, sys, subprocess
 from datetime import datetime
 
-CORE_VERSION = "0.6.1"
+CORE_VERSION = "0.6.2"
 
 # ── Defaults (mirror USER CONFIG in StudioToolbar-max.py) ─────────────────────
 PIPELINE_DEFAULTS = {
@@ -29,14 +29,14 @@ PIPELINE_DEFAULTS = {
     "sub_publish":        "3_publish",
     "extra_subs":         "",
     "task_projects_subs": json.dumps({          # same as EXAMPLE_SETUP and VFX Explorer
-        "1_matchmove": ["textures", "import", "footage"],
-        "2_model":     ["textures"],
-        "3_retopo":    ["textures"],
-        "4_rigging":   ["textures"],
-        "5_shaders":   ["textures"],
-        "6_animation": ["cache"],
+        "1_matchmove": ["footage", "scan", "undistort", "import"],
+        "2_model":     ["textures", "import", "refs"],
+        "3_retopo":    [],
+        "4_rigging":   ["import"],
+        "5_shaders":   ["textures", "refs"],
+        "6_animation": ["cache", "import"],
         "7_fx":        ["textures", "cache"],
-        "8_lighting":  ["textures", "hdri", "import", "refs", "cache"],
+        "8_lighting":  ["textures", "hdri", "lightrig", "import", "refs", "cache"],
     }),
     "thumb_subfolder":    "2_review",
     "thumb_subdir":       "snapshots",
@@ -63,14 +63,14 @@ EXAMPLE_SETUP = dict(PIPELINE_DEFAULTS,
     tasks="1_matchmove,2_model,3_retopo,4_rigging,5_shaders,6_animation,7_fx,8_lighting",
     sub_projects="1_projects", sub_review="2_review", sub_publish="3_publish", extra_subs="",
     task_projects_subs=json.dumps({
-        "1_matchmove": ["textures", "import", "footage"],
-        "2_model":     ["textures"],
-        "3_retopo":    ["textures"],
-        "4_rigging":   ["textures"],
-        "5_shaders":   ["textures"],
-        "6_animation": ["cache"],
+        "1_matchmove": ["footage", "scan", "undistort", "import"],
+        "2_model":     ["textures", "import", "refs"],
+        "3_retopo":    [],
+        "4_rigging":   ["import"],
+        "5_shaders":   ["textures", "refs"],
+        "6_animation": ["cache", "import"],
         "7_fx":        ["textures", "cache"],
-        "8_lighting":  ["textures", "hdri", "import", "refs", "cache"],
+        "8_lighting":  ["textures", "hdri", "lightrig", "import", "refs", "cache"],
     }),
     departments=json.dumps([
         {"name": "3D", "has_tasks": True},
@@ -102,7 +102,7 @@ _CFG_CACHE = {"mtime": None, "data": None}
 # A toolbar that was already used (config or state file on disk) gets those old values written
 # into its config once, for any key it never saved, so an update never changes a working setup.
 # A new install (no files yet) is marked right away and keeps the open defaults.
-DEFAULTS_VERSION = 3
+DEFAULTS_VERSION = 4
 LEGACY_DEFAULTS = {
     "project_prefix": "VFX-",
     "seq_exclude":    "3D,SOURCE,FOOTAGE,AUDIO,RENDER",
@@ -121,6 +121,23 @@ LEGACY_DEFAULTS = {
 }
 _MIGRATED = {"done": False}
 
+def _add_lightrig_folder(stored):
+    """core 0.6.2: lighting tasks get a lightrig folder (Light Rig keeps each shot's setup there).
+    Added to every task with 'light' in its name, in a config that lists its task folders."""
+    raw = stored.get("task_projects_subs")
+    if not raw: return
+    try:
+        m = json.loads(raw) if isinstance(raw, str) else dict(raw)
+    except Exception:
+        return
+    changed = False
+    for task, subs in m.items():
+        if "light" in str(task).lower() and isinstance(subs, list) and "lightrig" not in subs:
+            i = subs.index("hdri") + 1 if "hdri" in subs else len(subs)
+            subs.insert(i, "lightrig"); changed = True
+    if changed:
+        stored["task_projects_subs"] = json.dumps(m)
+
 def migrate_legacy_defaults():
     if _MIGRATED["done"]: return
     _MIGRATED["done"] = True
@@ -129,9 +146,12 @@ def migrate_legacy_defaults():
         stored = {}
         if has_cfg:
             with open(CONFIG_PATH, "r") as f: stored = json.load(f)
-        if int(stored.get("defaults_version", 1)) >= DEFAULTS_VERSION: return
-        if has_cfg or has_state:
+        ver = int(stored.get("defaults_version", 1))
+        if ver >= DEFAULTS_VERSION: return
+        if ver < 3 and (has_cfg or has_state):
             for k, v in LEGACY_DEFAULTS.items(): stored.setdefault(k, v)
+        if ver < 4:
+            _add_lightrig_folder(stored)
         stored["defaults_version"] = DEFAULTS_VERSION
         os.makedirs(PIPE_DIR, exist_ok=True)
         with open(CONFIG_PATH, "w") as f: json.dump(stored, f, indent=2)

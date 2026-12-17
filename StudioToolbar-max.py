@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.24.1"
+VERSION = "2.24.2"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -87,14 +87,14 @@ CFG_TASK_SUBFOLDERS = [
 # Value = list of subfolder names to create inside  task/1_projects/
 # Tasks not listed here get  ["textures"]  by default
 CFG_TASK_PROJECTS_SUBS = {
-    "1_matchmove": ["textures", "import", "footage"],
-    "2_model":     ["textures"],
-    "3_retopo":    ["textures"],
-    "4_rigging":   ["textures"],
-    "5_shaders":   ["textures"],
-    "6_animation": ["cache"],
+    "1_matchmove": ["footage", "scan", "undistort", "import"],
+    "2_model":     ["textures", "import", "refs"],
+    "3_retopo":    [],
+    "4_rigging":   ["import"],
+    "5_shaders":   ["textures", "refs"],
+    "6_animation": ["cache", "import"],
     "7_fx":        ["textures", "cache"],
-    "8_lighting":  ["textures", "hdri", "import", "refs", "cache"],
+    "8_lighting":  ["textures", "hdri", "lightrig", "import", "refs", "cache"],
 }
 
 # Subfolder where viewport snapshots are saved (must match one of CFG_TASK_SUBFOLDERS)
@@ -3809,7 +3809,8 @@ class StudioToolbar(QtWidgets.QWidget):
             task_rel = f"..\\{seq}\\{shot}\\3D\\{task}"
             dirs = {
                 "scene":        f"{task_rel}\\{sub_p}",
-                "image":        f"{task_rel}\\{sub_p}\\textures",
+                "image":        f"{task_rel}\\{sub_p}\\textures" if "textures" in get_task_projects_subs(task)
+                                else f"{task_rel}\\{sub_p}",                 # a task without textures/ (rigging, retopo)
                 "preview":      f"{task_rel}\\{sub_r}",
                 "renderoutput": f"{task_rel}\\{sub_pub}",
                 "export":       f"{task_rel}\\{sub_pub}",   # export → publish (same as render)

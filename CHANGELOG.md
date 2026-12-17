@@ -13,6 +13,9 @@
   `command` (a plugin's own action)
 - **Your scripts** go in `<root>\scripts\` (TOOLS ▾ › Scripts, *Open scripts folder…*). Scripts you kept in `max\tools`
   before 3.0 are still listed until Studio Installer moves them; DrivingLab still opens its window from there
+- **Windows out of the main file**: Overscan, Bake Camera, Super Attach, Magic Tools and Light Rig have their window in
+  `tools/<tool>/ui.py` (loaded when the toolbar starts, same look and behaviour). `StudioToolbar-max.py` goes from
+  ~6,000 to ~4,700 lines. A missing window file shows in the status bar instead of breaking the toolbar
 - Docs: the user guide shows the new layout, the menu and the `addon.json` format
 
 ## v2.24.2

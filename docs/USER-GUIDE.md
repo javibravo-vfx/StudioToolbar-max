@@ -80,20 +80,20 @@ T:\.studio-toolbar\
 The repo:
 
 ```
-StudioToolbar-max.py     ← main script (run this): toolbar, menus, Pipeline Setup
+StudioToolbar-max.py     ← main script (run this): toolbar, menus, Pipeline Setup; loads each tools/*/ui.py
 pipeline/                ← shared core + Pipeline Setup (same files as the other toolbars) — needed
   stm_pipeline.py
   stm_qt.py
 tools/                   ← the toolbar's tools, one folder each
-  overscan/        overscan.ms
-  bakecamera/      bakecamera.ms
+  overscan/        overscan.ms + ui.py (window)
+  bakecamera/      bakecamera.ms + ui.py
   imageplane/      imageplane.ms, removeback.ms
   showtextures/    showtextures.ms
   lookdev/         lookdev.py (launcher) + studio_lookdev_max/ (builder, dialog, render-engine adapters)
-  lightrig/        studio_lightrig_max/ (publish / sync / shot setup)
+  lightrig/        studio_lightrig_max/ (publish / sync / shot setup) + ui.py
   studiolibrary/   studiolibrary.py
-  magictools/      magictools.ms   ← Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig
-  superattach/     superattach.ms
+  magictools/      magictools.ms + ui.py   ← Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig
+  superattach/     superattach.ms + ui.py
 startup/                 ← copy into a Max scripts\startup folder (see Installation)
   StudioToolbar-max_Start.ms
 docs/                    ← screenshots and documentation (not needed on the studio drive)

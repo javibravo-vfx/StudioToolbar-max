@@ -13,6 +13,10 @@
   back). The project's own keys (resolution, standard passes) are never auto-overridden: a new standard reaches every
   shot with Sync. The Render tab shows Resolution / Renderer / Passes with what differs (this shot → should be);
   Revert there puts back the selected settings or passes. Update brings the newer version's render too
+- **What Sync takes**: nothing selected → everything (lights + render). Something selected → only that, in the tab
+  you're on (lights in Lights, settings / passes in Render). Overrides are never touched by Sync — Revert drops them
+- **Sync in Preview** syncs as Final and applies Preview again, so going back to Final gives the synced values
+  (never the ones from before the Sync)
 - **Quality: Preview | Final** (Shot card). Preview applies the project's Preview profile (resolution %, settings,
   passes off) on top of the scene and keeps what it replaced; Final puts exactly that back — unpublished key-shot
   changes are never lost. *Make these settings Preview* stores what the scene has compared with Final as the profile

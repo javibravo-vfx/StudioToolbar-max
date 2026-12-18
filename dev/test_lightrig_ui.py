@@ -402,6 +402,30 @@ dlg._set_quality("final"); dlg._sync()
 QtWidgets.QMessageBox.information = staticmethod(lambda *a, **k: msgs.append(a[2]))
 issues = dlg._check()
 check("check after sync: ready", issues == [], issues)
+# Sync while in Preview: synced as Final, Preview again; Final then gives the synced values, not the old ones
+FakeScene.render["resolution"] = [1000, 500, 1.0]
+dlg._set_quality("preview")
+dlg._sync()
+check("sync in Preview stays in Preview, at the preview size", FakeScene.get_quality() == "preview"
+      and FakeScene.render["resolution"][:2] == [960, 540], FakeScene.render["resolution"])
+dlg._set_quality("final")
+check("…and Final gives the synced resolution (not the old 1000×500)", FakeScene.render["resolution"][:2] == [1920, 1080],
+      FakeScene.render["resolution"])
+# a selection syncs only what's selected, in the tab you're on
+FakeScene.render["passes"] = [p for p in FakeScene.render["passes"] if p["name"] != "VRayDiffuseFilter"]
+light("LGT_key")["params"]["multiplier"] = 99.0
+dlg._refresh_diff()
+dlg.tabs.setCurrentIndex(1)
+for i in range(dlg.rtree.topLevelItemCount()):
+    g = dlg.rtree.topLevelItem(i)
+    for j in range(g.childCount()):
+        it = g.child(j)
+        k = it.data(0, QtCore.Qt.UserRole)
+        it.setSelected(k is not None and dlg.rrows[k]["key"] == "pass:VRayDiffuseFilter")
+dlg._sync()
+check("render tab, one pass selected: only that one synced", any(p["name"] == "VRayDiffuseFilter" for p in FakeScene.render["passes"])
+      and light("LGT_key")["params"]["multiplier"] == 99.0)
+dlg.rtree.clearSelection(); dlg.tabs.setCurrentIndex(0); dlg.tree.clearSelection()
 sf = R.load_shot_setup(R.shot_file(dlg.ctx["projects"], "SEQ107"))
 check("shot file keeps the render override value", sf["render_overrides"] == {"r:gi_on": False}, sf.get("render_overrides"))
 dlg.close()

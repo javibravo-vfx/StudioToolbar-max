@@ -6265,7 +6265,7 @@ class LightRigDialog(StmToolDialog):
                 out = self._run("Revert", lambda: self.S.sync(self.rig, revert=True))
                 if out:
                     print("[Light Rig]\n  " + "\n  ".join(out[2]))
-                self._run("Render", lambda: self.S.sync_render(self.project, self._rig_render(), revert=True))
+                self._sync_render(revert=True)
             self.mode = "key"
             self._save_shot()
             self._rig_changed(self.cb_rig.currentText())
@@ -6306,7 +6306,7 @@ class LightRigDialog(StmToolDialog):
         shot = self._load_shot()
         out = self._run("Update", lambda: self.S.sync(new, shot=shot))
         if out:
-            rout = self._run("Render", lambda: self.S.sync_render(self.project, new.get("render") or {}, shot=shot))
+            rout = self._sync_render(shot=shot, rig_render=new.get("render") or {})
             if rout:
                 out = (out[0], out[1], out[2] + rout[2])
             self.pinned = latest_v
@@ -6469,48 +6469,58 @@ class LightRigDialog(StmToolDialog):
     def _main(self):
         return self._publish() if self.mode == "key" else self._sync()
 
+    def _sync_render(self, keys=None, revert=False, shot=None, rig_render=None):
+        """Render sync in the shot's quality. In Preview: back to Final, sync, Preview again — so Final always
+        restores the synced values, never the ones from before the Sync."""
+        prev = self._quality() == "preview"
+        def go():
+            pre = self.S.to_final() if prev else []
+            out = self.S.sync_render(self.project, self._rig_render() if rig_render is None else rig_render,
+                                     quality="final", keys=keys,
+                                     revert=revert, shot=shot)
+            post = self.S.to_preview(self.project) if prev else []
+            return (out[0], out[1], out[2] + (["  (in Preview: synced as Final, Preview applied again)"] if prev else []))
+        return self._run("Render", go)
+
     def _sync(self, revert=False):
+        """Nothing selected → everything: lights + render. Something selected → only that, in the tab you're on."""
         if not self._need_rig("sync"):
             return
-        rows = [r for r in self._selected_rows() if r.get("rig")]
-        ids = [r["id"] for r in rows] if rows else None
-        if revert and self.tabs.currentIndex() == 1:
-            keys = [self.rrows[it.data(0, QtCore.Qt.UserRole)]["key"] for it in self.rtree.selectedItems()
-                    if it.data(0, QtCore.Qt.UserRole) is not None]
-            if not keys:
-                QtWidgets.QMessageBox.warning(self, "Light Rig", "Select the render settings or passes to revert."); return
-            if QtWidgets.QMessageBox.question(self, "Light Rig · Revert",
-                    f"Put back what {len(keys)} render setting(s) / pass(es) should have?",
-                    QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
-                return
-            rout = self._run("Render", lambda: self.S.sync_render(self.project, self._rig_render(), keys=keys, revert=True))
-            if rout:
-                self._save_shot()
-                self._report(rout[2])
+        on_render = self.tabs.currentIndex() == 1
+        lrows = [] if on_render else [r for r in self._selected_rows() if r.get("rig")]
+        rkeys = [self.rrows[it.data(0, QtCore.Qt.UserRole)]["key"] for it in self.rtree.selectedItems()
+                 if it.data(0, QtCore.Qt.UserRole) is not None] if on_render else []
+        if revert and not (lrows or rkeys):
+            QtWidgets.QMessageBox.warning(self, "Light Rig",
+                "Select the render settings or passes to revert." if on_render else "Select the lights to revert.")
             return
         if revert:
-            if not rows:
-                QtWidgets.QMessageBox.warning(self, "Light Rig", "Select the lights to revert."); return
-            what = "what isn't published" if self.mode == "key" else "the overrides"
-            if QtWidgets.QMessageBox.question(self, "Light Rig · Revert",
-                    f"Drop {what} of {len(rows)} light(s) and put the rig's values (v{int(self.rig.get('version', 0)):03d}) back?",
+            if rkeys:
+                q = f"Put back what {len(rkeys)} render setting(s) / pass(es) should have?"
+            else:
+                what = "what isn't published" if self.mode == "key" else "the overrides"
+                q = (f"Drop {what} of {len(lrows)} light(s) and put the rig's values "
+                     f"(v{int(self.rig.get('version', 0)):03d}) back?")
+            if QtWidgets.QMessageBox.question(self, "Light Rig · Revert", q,
                     QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
                 return
         shot = self._load_shot()
-        out = self._run("Sync", lambda: self.S.sync(self.rig, ids=ids, revert=revert, shot=shot))
-        if out and (self.tabs.currentIndex() == 1 or not rows):
-            rsel = [self.rrows[it.data(0, QtCore.Qt.UserRole)]["key"] for it in self.rtree.selectedItems()
-                    if it.data(0, QtCore.Qt.UserRole) is not None] if self.tabs.currentIndex() == 1 else []
-            rout = self._run("Render", lambda: self.S.sync_render(self.project, self._rig_render(), keys=rsel or None,
-                                                                  revert=revert, shot=shot))
+        log, ok = [], False
+        if not rkeys:                                   # lights: all, or the selected ones
+            ids = [r["id"] for r in lrows] or None
+            out = self._run("Sync", lambda: self.S.sync(self.rig, ids=ids, revert=revert, shot=shot))
+            if out:
+                ok, log = True, log + out[2]
+        if not lrows:                                   # render: all, or the selected ones
+            rout = self._sync_render(keys=rkeys or None, revert=revert, shot=shot)
             if rout:
-                out = (out[0], out[1], out[2] + rout[2])
-        if out:
+                ok, log = True, log + rout[2]
+        if ok:
             if self.mode == "shot":
                 self.pinned = int(self.rig.get("version", 0)) or self.pinned
             self._save_shot()
             self._rig_changed(self.cb_rig.currentText())
-            self._report(out[2])
+            self._report(log)
 
     def _revert(self):
         self._sync(revert=True)

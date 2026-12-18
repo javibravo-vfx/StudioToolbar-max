@@ -18,6 +18,28 @@
   ~6,000 to ~4,700 lines. A missing window file shows in the status bar instead of breaking the toolbar
 - Docs: the user guide shows the new layout, the menu and the `addon.json` format
 
+## v2.25.0 — Light Rig 0.3.0
+- **Choose the master shot**: *Make this shot the master* (in the Shot card of any shot that isn't it) makes the open
+  shot the sequence's master, whatever its number. It writes `MASTER.json` in the shot's
+  `3D/8_lighting/3_publish/lightrig/` and copies the old master's rig versions there (nothing overwritten, the old files
+  stay), so every shot finds them. The other shots find the master by that mark; with no mark, the `*_0000*` shot as before.
+  The Shot card says whether the master was *chosen* or *matches *_0000**
+- **Clean up…** (new): one name and one layer for every light of the scene — `LGT_<role>_<what>` (`LGT_key_window`,
+  `LGT_fill_01`, `LGT_env_dome`, `LGT_practical_lamp_desk`), on the layer `LGT_<rig>` (lights only a shot has on
+  `LGT_<rig>_shot`). The role comes from the name (key, fill, rim/back, kick, bounce, spec, env/dome/hdri, sun, sky,
+  practical/lamp) or from the light (dome → env, VRaySun → sun, IES → practical), and can be changed per light in the
+  list. Repeated names get `_01`, `_02`; targets follow (`<name>.Target`). Preview before applying, one undo, running it
+  twice changes nothing
+- **Publish with no master**: in a sequence with no master shot (none chosen, no `…_0000`), Publish… offers to make the
+  open shot the master and publishes there — no `_0000` shot is created
+- **Delete rig…** (new, Rig card): deletes the rig from the whole sequence without traces — every version in the master
+  and in old masters that kept a copy, and every shot's setup file (+ `.bak`). It lists what it will delete first and
+  asks; it can't be undone. The lights stay in the scenes; a checkbox takes the rig's tags off this scene's lights
+  (other `.max` files: open them and use Delete rig there too). The master mark and other rigs are left alone
+- **Names and layers travel with the rig**: a published rig stores each light's layer; Sync gives every shot the
+  master's names and layers (a renamed light shows *Changed: name*; Keep as override if a shot must keep its own).
+  Lights created by Sync go straight to their layer. Rigs published before 0.3 have no layer: lights stay where they are
+
 ## v2.24.2
 - **Lighting tasks get a `lightrig` folder**: `8_lighting/1_projects/` is now created with `textures, hdri, lightrig,
   import, refs, cache` — Light Rig keeps each shot's lighting setup there, so it stays with the shot.

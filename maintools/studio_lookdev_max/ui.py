@@ -59,6 +59,11 @@ C_ACCENT_BG = "#2f7f8f"
 C_OK, C_WARN, C_ERR = "#70aa70", "#d4b44a", "#e06060"
 
 STYLE = """
+QTabWidget#maintabs::pane {{ border: none; }}
+QTabWidget#maintabs > QTabBar::tab {{ background: transparent; color: #8c8c8c; padding: 7px 22px; border: none;
+    border-bottom: 2px solid transparent; font-size: 9pt; font-weight: 600; }}
+QTabWidget#maintabs > QTabBar::tab:selected {{ color: #e8e8e8; border-bottom: 2px solid #4ec9c9; }}
+QTabWidget#maintabs > QTabBar::tab:hover:!selected {{ color: #d0d0d0; }}
 QDialog {{ background-color: {bg}; color: {text};
           font-family: "Segoe UI","Tahoma",sans-serif; font-size: 9pt; }}
 QLabel {{ color: {text}; background: transparent; }}
@@ -629,8 +634,24 @@ class LookdevRigDialog(QtWidgets.QDialog):
         root = QtWidgets.QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        root.addWidget(self._build_topbar())
+        # three tabs: Shading (the asset's materials, tracked like Light Rig) · Library (HDRIs and light
+        # textures: browse, drag, double-click onto lights) · Turntable (the lookdev rig, used now and then)
+        self.tabs = QtWidgets.QTabWidget()
+        self.tabs.setObjectName("maintabs")
+        self.tabs.setDocumentMode(True)
+        root.addWidget(self.tabs, 1)
 
+        try:
+            from . import shading_tab
+            self.shading = shading_tab.ShadingTab(self)
+        except Exception as e:  # noqa: BLE001 — the library must open even if shading can't
+            self.shading = QtWidgets.QLabel("Shading could not start:\n%s" % e)
+            self.shading.setAlignment(QtCore.Qt.AlignCenter)
+        self.tabs.addTab(self.shading, "Shading")
+
+        lib = QtWidgets.QWidget()
+        lv = QtWidgets.QVBoxLayout(lib); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(0)
+        lv.addWidget(self._build_topbar())
         self.splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         self.splitter.setChildrenCollapsible(False)
         self.splitter.addWidget(self._build_sidebar())
@@ -641,7 +662,11 @@ class LookdevRigDialog(QtWidgets.QDialog):
         self.splitter.setStretchFactor(2, 0)
         self.splitter.setSizes([170, 640, 340])
         self.splitter.splitterMoved.connect(lambda *_: self._geom_timer.start())
-        root.addWidget(self.splitter, 1)
+        lv.addWidget(self.splitter, 1)
+        self.tabs.addTab(lib, "Library")
+        self.tabs.addTab(self._tt_scroll, "Turntable")
+        self.tabs.setCurrentIndex(int(self._settings.get("tab", 0) or 0) if str(self._settings.get("tab", 0)).isdigit() else 0)
+        self.tabs.currentChanged.connect(lambda i: save_settings(tab=i))
         root.addWidget(self._build_statusbar())
 
     def _build_topbar(self):
@@ -777,6 +802,26 @@ class LookdevRigDialog(QtWidgets.QDialog):
             d.addWidget(lbl)
         details.setFixedHeight(details.sizeHint().height())
         v.addWidget(details)
+        v_lib = v
+
+        # ── the Turntable tab: rig, camera, turntable, references, render queue ──
+        self._tt_scroll = QtWidgets.QScrollArea()
+        self._tt_scroll.setObjectName("rightscroll")
+        self._tt_scroll.setWidgetResizable(True)
+        self._tt_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        tt_panel = QtWidgets.QWidget()
+        tt_panel.setObjectName("rightpanel")
+        tt_outer = QtWidgets.QHBoxLayout(tt_panel); tt_outer.setContentsMargins(0, 0, 0, 0)
+        tt_col = QtWidgets.QWidget(); tt_col.setMaximumWidth(560)
+        tt_outer.addWidget(tt_col, 1); tt_outer.addStretch(0)
+        v = QtWidgets.QVBoxLayout(tt_col)
+        v.setContentsMargins(18, 14, 18, 14)
+        v.setSpacing(4)
+        self.lbl_tt_hdri = _ElidedLabel()
+        self.lbl_tt_hdri.setObjectName("dim")
+        self.lbl_tt_hdri.setToolTip("The rig uses the HDRI picked in the Library tab")
+        v.addWidget(self.lbl_tt_hdri)
+        v_tt = v
 
         # ── RIG ──
         v.addWidget(_section("Rig"))
@@ -932,7 +977,8 @@ class LookdevRigDialog(QtWidgets.QDialog):
         g.addWidget(self.cmb_chart, 3, 1)
         v.addLayout(g)
 
-        # ── DOME · LIVE ──
+        # ── DOME · LIVE (Library tab, under the HDRI) ──
+        v = v_lib
         v.addWidget(_section("Dome · live"))
         g = self._grid()
         self.row_rot = _SliderRow(-180.0, 180.0, 1.0, 1, "°")
@@ -981,7 +1027,9 @@ class LookdevRigDialog(QtWidgets.QDialog):
         v.addWidget(self.lbl_live)
         self._paint_bg_button()
 
-        # ── RENDER QUEUE ──
+        v.addStretch(1)
+        # ── RENDER QUEUE (Turntable tab) ──
+        v = v_tt
         v.addWidget(_section("Render queue"))
         g = self._grid()
         self.lbl_queue = _ElidedLabel()
@@ -1030,6 +1078,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         self.b_render.clicked.connect(self.on_render_queue)
         v.addWidget(self.b_render)
         v.addStretch(1)
+        self._tt_scroll.setWidget(tt_panel)
         scroll.setWidget(panel)
         return scroll
 
@@ -1462,6 +1511,9 @@ class LookdevRigDialog(QtWidgets.QDialog):
         return next((h for h in self._hdris if h.name == name), None)
 
     def _show_preview(self, h):
+        if hasattr(self, "lbl_tt_hdri"):
+            self.lbl_tt_hdri.setText(("HDRI  %s   ·   pick another in the Library tab" % h.label) if h is not None
+                                     else "HDRI  —   pick one in the Library tab")
         if h is None:
             self.preview.set_source(None)
             self.lbl_name.setText("")

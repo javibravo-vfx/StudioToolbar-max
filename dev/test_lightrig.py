@@ -190,6 +190,9 @@ rt = types.SimpleNamespace(
     getPropNames=lambda o: [Name(p) for p in o.PROPS],
     getProperty=getProperty, setProperty=setProperty,
     getUserProp=lambda n, k: n.userprops.get(k),
+    getUserPropBuffer=lambda n: "\r\n".join(f"{k} = {v}" for k, v in n.userprops.items()),
+    setUserPropBuffer=lambda n, b: object.__setattr__(n, "userprops", {
+        l.split("=", 1)[0].strip(): l.split("=", 1)[1].strip() for l in str(b).splitlines() if "=" in l}),
     setUserProp=lambda n, k, v: n.userprops.__setitem__(k, v),
     getNodeByName=lambda nm: next((n for n in SCENE if n.name == nm), None),
     isValidNode=lambda n: isinstance(n, Node) and n in SCENE,
@@ -420,6 +423,30 @@ rows = R.diff(old_rig, S.read_lights())
 check("old rig: layer not compared", "layer" not in next(r for r in rows if r["id"] == ids6["LGT_key_window"])["changed"])
 S.sync(old_rig)
 check("old rig: layer kept", o1.layer.name == "MY_LAYER")
+
+# ── 7 · delete a rig without traces ──────────────────────────────────────────
+seq7 = os.path.join(tmp, "seq7")
+r7 = lambda sh: R.rig_root(os.path.join(seq7, sh, "3D", "8_lighting", "3_publish"))
+p7 = lambda sh: os.path.join(seq7, sh, "3D", "8_lighting", "1_projects")
+for sh in ("A_0000", "A_0100"):
+    R.save_rig(r7(sh), R.new_rig("NOCHE", []))                 # A_0000 old master kept a copy
+    R.save_rig(r7(sh), R.new_rig("DIA", []))
+R.set_master(r7("A_0100"), "A_0100")
+for sh in ("A_0100", "A_0200"):
+    f = R.shot_file(p7(sh), "NOCHE"); R.save_shot_setup(f, {"schema": R.SHOT_SCHEMA}); R.save_shot_setup(f, {"schema": R.SHOT_SCHEMA})
+    R.save_shot_setup(R.shot_file(p7(sh), "DIA"), {"schema": R.SHOT_SCHEMA})
+tr = R.rig_traces("NOCHE", ["A_0000", "A_0100", "A_0200"], r7, p7)
+check("traces: versions in master + old master, shot files + .bak", len(tr) == 6, [os.path.relpath(x, seq7) for x in tr])
+check("delete: no errors", R.delete_traces(tr) == [])
+check("NOCHE gone everywhere", R.rig_traces("NOCHE", ["A_0000", "A_0100", "A_0200"], r7, p7) == [])
+check("DIA untouched, MASTER.json kept", R.list_rigs(r7("A_0100")) == ["DIA"] and R.read_master_mark(r7("A_0100")) is not None
+      and os.path.isfile(R.shot_file(p7("A_0200"), "DIA")))
+SCENE.clear()
+g1 = rt.VRayLight(); g1.name = "LGT_a"; S.set_tag(g1, S.UP_ID, "x1"); S.set_tag(g1, S.UP_RIG, "NOCHE"); S.set_overrides(g1, ["multiplier"])
+g1.userprops["other_tool"] = "keep"
+g2 = rt.VRayLight(); g2.name = "LGT_b"; S.set_tag(g2, S.UP_ID, "x2"); S.set_tag(g2, S.UP_RIG, "DIA")
+check("forget: only the rig's lights", S.forget_rig("NOCHE") == 1)
+check("forget: tags gone, other props kept", g1.userprops == {"other_tool": "keep"} and S.get_tag(g2, S.UP_RIG) == "DIA", g1.userprops)
 
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n%d failed" % len(fails) if fails else "\nall passed")

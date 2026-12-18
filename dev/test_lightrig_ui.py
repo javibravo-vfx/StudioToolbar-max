@@ -202,6 +202,43 @@ cl._apply()
 check("clean-up applied", sorted(d["name"] for d in FakeScene.lights) == sorted(names) and
       all(d["layer"] == "LGT_SEQ105_INT_noche" for d in FakeScene.lights), [d["name"] for d in FakeScene.lights])
 check("window says to publish", "Publish" in dlg.sum_lbl.text(), dlg.sum_lbl.text())
+
+# ── delete the rig from the whole sequence ───────────────────────────────────
+dlg.cb_rig.setCurrentText("SEQ105_INT_noche")
+seq_dir = os.path.join(ROOT, "VFX-ERSO", "105")
+def traces():
+    out = []
+    for dp, dn, fn in os.walk(seq_dir):
+        out += [os.path.join(dp, f) for f in fn if f.startswith("SEQ105_INT_noche")]
+    return out
+check("before delete: versions in 0000 + 0010, shot files", len(traces()) >= 4, traces())
+forgot = []
+FakeScene.forget_rig = classmethod(lambda cls, n: forgot.append(n) or 3)
+_mb_exec = QtWidgets.QMessageBox.exec
+QtWidgets.QMessageBox.exec = lambda self: QtWidgets.QMessageBox.Yes
+FakeScene.lights[0]["rig"] = "SEQ105_INT_noche"
+dlg._delete_rig()
+QtWidgets.QMessageBox.exec = _mb_exec
+check("delete: no file of the rig left in the sequence", traces() == [], traces())
+check("delete: tags off this scene's lights", forgot == ["SEQ105_INT_noche"])
+check("delete: master mark kept", os.path.isfile(os.path.join(dlg.root, "MASTER.json")))
+check("delete: rig list empty", dlg.cb_rig.count() == 0 and "deleted" in dlg.sum_lbl.text(), dlg.sum_lbl.text())
+dlg.close()
+
+# ── a sequence without master nor 0000: Publish offers this shot ────────────
+shot3 = os.path.join(ROOT, "VFX-ERSO", "106", "ERSO_5027_0500_WAN", "3D", "8_lighting", "1_projects")
+os.makedirs(shot3, exist_ok=True)
+os.makedirs(os.path.join(ROOT, "VFX-ERSO", "106", "ERSO_5027_0600_WAN", "3D"), exist_ok=True)
+rt.maxFilePath = shot3 + "/"; rt.maxFileName = "ERSO_5027_0500_WAN_lighting_v001.max"
+FakeScene.lights = [L("LGT_key", 10.0, (0, 0, 0))]
+dlg = mgr._open_lightrig()
+check("no master: badge NO MASTER, button to make it", dlg.badge.text() == "NO MASTER" and dlg.btn_master.isVisibleTo(dlg) and dlg.root is None)
+dlg.cb_rig.setCurrentText("SEQ106_EXT")
+dlg._publish()
+pub3 = os.path.join(ROOT, "VFX-ERSO", "106", "ERSO_5027_0500_WAN", "3D", "8_lighting", "3_publish", "lightrig")
+check("publish without master: this shot became the master", dlg.ctx["is_master"] and os.path.isfile(os.path.join(pub3, "MASTER.json")))
+check("publish without master: v001 written there", os.path.isfile(os.path.join(pub3, "SEQ106_EXT", "SEQ106_EXT_v001.json")))
+check("no 0000 was created", not any("_0000" in d for d in os.listdir(os.path.join(ROOT, "VFX-ERSO", "106"))))
 dlg.close()
 
 print("\n%d failures %s" % (len(fails), fails))

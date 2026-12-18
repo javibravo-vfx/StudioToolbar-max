@@ -12,6 +12,12 @@
   practical/lamp) or from the light (dome → env, VRaySun → sun, IES → practical), and can be changed per light in the
   list. Repeated names get `_01`, `_02`; targets follow (`<name>.Target`). Preview before applying, one undo, running it
   twice changes nothing
+- **Publish with no master**: in a sequence with no master shot (none chosen, no `…_0000`), Publish… offers to make the
+  open shot the master and publishes there — no `_0000` shot is created
+- **Delete rig…** (new, Rig card): deletes the rig from the whole sequence without traces — every version in the master
+  and in old masters that kept a copy, and every shot's setup file (+ `.bak`). It lists what it will delete first and
+  asks; it can't be undone. The lights stay in the scenes; a checkbox takes the rig's tags off this scene's lights
+  (other `.max` files: open them and use Delete rig there too). The master mark and other rigs are left alone
 - **Names and layers travel with the rig**: a published rig stores each light's layer; Sync gives every shot the
   master's names and layers (a renamed light shows *Changed: name*; Keep as override if a shot must keep its own).
   Lights created by Sync go straight to their layer. Rigs published before 0.3 have no layer: lights stay where they are

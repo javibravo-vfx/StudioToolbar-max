@@ -5512,6 +5512,8 @@ class LightRigDialog(StmToolDialog):
         row.addWidget(self.label("Name", "field_lbl")); row.addWidget(self.cb_rig, 1)
         row.addWidget(self.label("Version", "field_lbl")); row.addWidget(self.cb_ver)
         row.addWidget(self.flat_button("Folder", self._open_folder, "Opens the rig folder in the master shot"))
+        row.addWidget(self.flat_button("Delete rig…", self._delete_rig,
+                                       "Deletes the rig from the whole sequence: its versions and every shot's setup file"))
         c.addLayout(row)
         self.rig_info = self.label("", "hint"); self.rig_info.setWordWrap(True)
         c.addWidget(self.rig_info)
@@ -5594,7 +5596,9 @@ class LightRigDialog(StmToolDialog):
         master = self.R.find_master_shot(shots, pattern, root_of=root_of)
         pub = P.publish_dir(info["project"], info["seq"], master, task, base) if master else None
         own_root = root_of(info["shot"])
+        projects_of = lambda sh: P.scenes_dir(info["project"], info["seq"], sh, task, base)
         return dict(info, master=master, pattern=pattern, own_root=own_root,
+                    shots=shots, root_of=root_of, projects_of=projects_of,
                     marked=bool(master) and self.R.read_master_mark(root_of(master)) is not None,
                     projects=P.scenes_dir(info["project"], info["seq"], info["shot"], task, base),
                     root=self.R.rig_root(pub) if pub else None,
@@ -5762,6 +5766,48 @@ class LightRigDialog(StmToolDialog):
         return {"transform": "position", "target": "target", "parent": "parent", "class": "light type",
                 "name": "name", "layer": "layer"}.get(k, k)
 
+    # ── delete a rig from the whole sequence ──
+    def _delete_rig(self):
+        name = self.cb_rig.currentText().strip()
+        if not name:
+            QtWidgets.QMessageBox.warning(self, "Light Rig · Delete rig", "Pick the rig to delete."); return
+        name = self.R.safe_name(name)
+        if self.ctx:
+            paths = self.R.rig_traces(name, self.ctx["shots"], self.ctx["root_of"], self.ctx["projects_of"])
+        else:
+            paths = [os.path.join(self.root, name)] if self.root and os.path.isdir(os.path.join(self.root, name)) else []
+        tagged = sum(1 for d in self.S.read_lights() if (d.get("rig") or "").lower() == name.lower())
+        if not paths and not tagged:
+            QtWidgets.QMessageBox.information(self, "Light Rig · Delete rig", f"{name} left nothing in this sequence."); return
+        listing = "\n".join("  " + self._tail(p, 6) for p in paths[:25]) + (f"\n  … and {len(paths) - 25} more" if len(paths) > 25 else "")
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Warning)
+        box.setWindowTitle("Light Rig · Delete rig")
+        box.setText(f"Delete the rig {name} from sequence {self.ctx['seq'] if self.ctx else ''}?\n\n"
+                    f"{len(paths)} file(s) / folder(s) — every version and every shot's setup file. This can't be undone.")
+        box.setDetailedText("\n".join(paths) if paths else "(no files)")
+        box.setInformativeText((listing + "\n\n" if listing else "") +
+                               "The lights stay in the scenes. Other shots' .max files keep the rig's tags until you open "
+                               "them and use Delete rig there too (their lights then read as Untracked).")
+        ck = QtWidgets.QCheckBox(f"Also take the rig's tags off the {tagged} light(s) of this scene")
+        ck.setChecked(True); ck.setEnabled(tagged > 0)
+        box.setCheckBox(ck)
+        box.setStandardButtons(QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel)
+        box.setDefaultButton(QtWidgets.QMessageBox.Cancel)
+        if (box.exec() if hasattr(box, "exec") else box.exec_()) != QtWidgets.QMessageBox.Yes:
+            return
+        errors = self.R.delete_traces(paths)
+        cleared = self.S.forget_rig(name) if (ck.isChecked() and tagged) else 0
+        print(f"[Light Rig] deleted {name}: " + ", ".join(paths) + (f"; tags off {cleared} light(s)" if cleared else ""))
+        for e in errors:
+            print(f"[Light Rig]   ! {e}")
+        self.cb_rig.setCurrentText("")
+        self._save_cfg(rig="")
+        self.refresh()
+        self.sum_lbl.setText(f"{name} deleted — {len(paths) - len(errors)} file(s)/folder(s)" +
+                             (f", tags off {cleared} light(s)" if cleared else "") +
+                             (f", {len(errors)} could not be deleted (see the Listener)" if errors else ""))
+
     # ── master shot ──
     def _make_master(self):
         if not self.ctx:
@@ -5876,6 +5922,22 @@ class LightRigDialog(StmToolDialog):
             self.sum_lbl.setText(f"{n} light(s): changes kept as overrides of this shot")
 
     def _publish(self):
+        if not self.root and self.ctx and not self.ctx.get("master"):
+            # no master in the sequence yet (none chosen, no …_0000): this shot can be it
+            if QtWidgets.QMessageBox.question(
+                    self, "Light Rig · Publish",
+                    f"Sequence {self.ctx['seq']} has no master shot yet.\n\nMake {self.ctx['shot']} the master and publish "
+                    f"the rig here?\n{self.ctx['own_root']}",
+                    QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
+                return
+            try:
+                self.R.set_master(self.ctx["own_root"], self.ctx["shot"])
+            except Exception as e:
+                QtWidgets.QMessageBox.critical(self, "Light Rig", f"Could not make {self.ctx['shot']} the master:\n\n{e}")
+                return
+            keep = self.cb_rig.currentText()
+            self.refresh()
+            self.cb_rig.setCurrentText(keep)
         if not self.root:
             QtWidgets.QMessageBox.warning(self, "Light Rig · Publish", self.master_lbl.text()); return
         name = self.R.safe_name(self.cb_rig.currentText())

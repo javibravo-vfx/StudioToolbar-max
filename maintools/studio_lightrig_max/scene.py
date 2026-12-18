@@ -529,3 +529,29 @@ def apply_cleanup(rows, rename_on=True, layer_on=True):
                     moved += 1
     log.insert(0, "Clean up — %d renamed, %d moved to their layer" % (renamed, moved))
     return renamed, moved, log
+
+
+def clear_tags(node):
+    """Takes the Light Rig user props off a light (the light and its values stay)."""
+    try:
+        buf = str(rt.getUserPropBuffer(node))
+    except Exception:  # noqa: BLE001
+        return False
+    keys = (UP_ID, UP_RIG, UP_VER, UP_OVR)
+    lines = buf.replace("\r\n", "\n").split("\n")
+    keep = [l for l in lines if l.split("=", 1)[0].strip().lower() not in keys]
+    if len(keep) == len(lines):
+        return False
+    rt.setUserPropBuffer(node, "\r\n".join(keep))
+    return True
+
+
+def forget_rig(rig_name):
+    """The lights of this scene tagged with the rig stop belonging to it (user props removed). Returns how many."""
+    name = R.safe_name(rig_name).lower()
+    n = 0
+    with pymxs.undo(True, "Light Rig · Forget %s" % rig_name):
+        for node in scene_light_nodes():
+            if get_tag(node, UP_RIG).lower() == name and clear_tags(node):
+                n += 1
+    return n

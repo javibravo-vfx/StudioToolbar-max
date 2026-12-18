@@ -438,7 +438,14 @@ check("preview profile: 960 wide (of the plate), threshold, cryptomatte off", pv
       and RR.preview_res(RR.load_project(os.path.join(ROOT, "VFX-ERSO")))[:2] == [960, 540] and pv["renderer"] == {"dmc_earlyTermination_threshold": 0.05}
       and pv["passes_off"] == ["VRayCryptomatte"], pv)
 check("scene counts as Preview now", FakeScene.get_quality() == "preview" and dlg.btn_prev.isChecked())
-check("publish blocked in Preview", dlg._publish() is False)
+_v0 = R.latest(dlg.root, "SEQ107")[0]
+check("publish in Preview works", dlg._publish() is not False)
+_rp = R.load_rig(R.latest(dlg.root, "SEQ107")[1])
+check("…with the Final look (not the preview settings), and the shot stays in Preview",
+      R.latest(dlg.root, "SEQ107")[0] == _v0 + 1 and _rp["render"]["renderer"].get("dmc_earlyTermination_threshold") == 0.005
+      and all(p.get("enabled", True) for p in _rp["render"].get("passes", []))
+      and FakeScene.get_quality() == "preview" and FakeScene.render["renderer"]["dmc_earlyTermination_threshold"] == 0.05,
+      (_rp["render"]["renderer"], FakeScene.get_quality()))
 dlg._set_quality("final")
 check("Final puts the look back", FakeScene.render["resolution"][:2] == [1920, 1080] and
       FakeScene.render["renderer"]["dmc_earlyTermination_threshold"] == 0.005 and dlg.btn_final.isChecked())
@@ -613,7 +620,7 @@ def sel_render(key):
             it.setSelected(k is not None and dlg.rrows[k]["key"] == key)
 sel_render("pass:VRayZDepth")
 dlg._test_menu = []; dlg._render_menu(QtCore.QPoint(5, 5))
-check("render menu: publish to the rig, add to the standard", any(t.startswith("Publish to the rig SEQ107 (v002)") for t in dlg._test_menu)
+check("render menu: publish to the rig, add to the standard", any(t.startswith("Publish to the rig SEQ107 (v") for t in dlg._test_menu)
       and "Add to the project standard…" in dlg._test_menu, dlg._test_menu)
 dlg._test_menu = None
 v_before = R.latest(dlg.root, "SEQ107")[0]

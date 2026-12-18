@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.30.1"
+VERSION = "2.30.2"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -6335,11 +6335,12 @@ class LightRigDialog(StmToolDialog):
         return [sw.value(), sh.value(), float(plate[2] if len(plate) > 2 else 1.0)], get()
 
     def _make_standard(self):
+        return self._as_final(self._make_standard_final)
+
+    def _make_standard_final(self):
         d = self._project_dir()
         if not d:
             return
-        if self._quality() == "preview":
-            QtWidgets.QMessageBox.warning(self, "Light Rig · Project", "The scene is in Preview. Switch to Final first."); return
         sc = self.S.read_render()
         n = len([p for p in sc.get("passes", []) if not self.RR.is_light_pass(p)])
         got = self._standard_dialog(sc.get("resolution"), n)
@@ -6747,10 +6748,8 @@ class LightRigDialog(StmToolDialog):
         scene_lights = {d["id"]: d for d in self.S.read_lights() if d.get("id")}
         picked = [scene_lights[r["scene"]["id"]] for r in lights if r["scene"].get("id") in scene_lights]
         new = self.R.rig_with_lights(base, picked)
-        sc = self.RR.flat(self.S.read_render())
+        sc = self.RR.flat(self.S.read_render()) if not rkeys else self._as_final(lambda: self.RR.flat(self.S.read_render()))
         if rkeys:
-            if self._quality() == "preview":
-                QtWidgets.QMessageBox.warning(self, "Light Rig · Publish", "The scene is in Preview. Switch to Final first."); return
             new["render"] = self.RR.look_with(base.get("render"), sc, rkeys)
             ids = {l["id"] for l in new["lights"]}
             lost = []
@@ -7169,15 +7168,33 @@ class LightRigDialog(StmToolDialog):
         self.cb_rig.setCurrentText(keep)
         return True
 
+    def _as_final(self, fn):
+        """Runs fn with the scene in Final (Preview put back after): what's published or taken as the standard is
+        always the Final look, and you stay in Preview."""
+        if self._quality() != "preview":
+            return fn()
+        try:
+            self.S.to_final()
+        except Exception as e:
+            print(f"[Light Rig] {e}")
+        try:
+            return fn()
+        finally:
+            try:
+                self.S.to_preview(self.project)
+            except Exception as e:
+                print(f"[Light Rig] {e}")
+            self._save_shot(); self._show_quality(); self._refresh_render()
+
     def _publish(self):
+        """Key shot: a new version of the rig (in Preview: with the Final look — you stay in Preview)."""
+        return self._as_final(self._publish_final)
+
+    def _publish_final(self):
         """Key shot: a new version of the rig with this shot's lights, in the sequence shot. True when published."""
         if self.mode != "key":
             QtWidgets.QMessageBox.information(self, "Light Rig · Publish",
                 "This shot is in Shot mode: what you change here is its own. Switch to Key shot to change the rig.")
-            return False
-        if self._quality() == "preview":
-            QtWidgets.QMessageBox.warning(self, "Light Rig · Publish",
-                "The scene is in Preview — the look would be published with the preview settings. Switch to Final first.")
             return False
         if not self.root and self.ctx and not self.ctx.get("master"):
             if not self._ensure_sequence_shot():

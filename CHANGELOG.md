@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.30.2 — Light Rig: Publish in Preview
+- **Publish works in Preview**: the lights go as they are and the look as Final (Preview's resolution, settings and
+  passes are never published) — the scene stays in Preview. Same for *Make these the project standard…* and for
+  render settings / passes published from a shot
+
 ## v2.30.1 — Light Rig: lights on the right layer, global ↔ only this shot
 - Fix: in the key shot, Clean up sent new lights (not published yet) to `LGT_<rig>_shot`, and Publish kept that
   layer in the rig — so every shot put them there too. Now the key shot's Clean up puts them on `LGT_<rig>`, and

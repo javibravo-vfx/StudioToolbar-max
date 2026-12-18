@@ -102,9 +102,9 @@ class FakeScene:
             snap[RR.RES] = sc[RR.RES]; vals[RR.RES] = pres
         for k, v in (pv.get("renderer") or {}).items():
             snap[RR.RP + k] = sc.get(RR.RP + k); vals[RR.RP + k] = v
-        for n in (pv.get("passes_off") or []) if cls.get_preview_passes_off() else []:
-            if RR.PP + n in sc:
-                snap[RR.PP + n] = sc[RR.PP + n]; vals[RR.PP + n] = dict(sc[RR.PP + n], enabled=False)
+        for k in [k for k in sc if k.startswith(RR.PP)] if cls.get_preview_passes_off() else []:
+            if sc[k].get("enabled", True):
+                snap[k] = sc[k]; vals[k] = dict(sc[k], enabled=False)
         cls.fp["snap"] = json.dumps(snap); cls._write(vals); cls.set_quality("preview")
         return ["Preview"]
     @classmethod
@@ -576,9 +576,14 @@ check("quality row shows the preview size", "1920×1080" in dlg.quality_lbl.text
 # passes in Preview
 dlg._set_quality("preview")
 cry = lambda: next(p for p in FakeScene.render["passes"] if p["name"] == "VRayCryptomatte")["enabled"]
-check("preview: cryptomatte off (profile)", cry() is False and dlg.chk_pv_passes.isVisibleTo(dlg) and not dlg.chk_pv_passes.isChecked())
+check("preview: passes off (unticked)", cry() is False and all(not p["enabled"] for p in FakeScene.render["passes"])
+      and dlg.chk_pv_passes.isVisibleTo(dlg) and not dlg.chk_pv_passes.isChecked())
+_pv_keep = dict(dlg.project["preview"]); dlg.project["preview"]["passes_off"] = []; dlg._show_quality()
+check("passes tick there even when the profile turns no pass off", dlg.chk_pv_passes.isVisibleTo(dlg))
+dlg.project["preview"] = _pv_keep; dlg._show_quality()
 dlg.chk_pv_passes.setChecked(True)
-check("passes in Preview on: cryptomatte on right away, still Preview", cry() is True and FakeScene.get_quality() == "preview")
+check("passes in Preview on: every pass on right away, still Preview", cry() is True and FakeScene.get_quality() == "preview"
+      and all(p["enabled"] for p in FakeScene.render["passes"]))
 dlg._set_quality("final"); dlg._set_quality("preview")
 check("remembered: Preview keeps them on", cry() is True)
 dlg.grab().save(PREFIX + "preview_passes.png")

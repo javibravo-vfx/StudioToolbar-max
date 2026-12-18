@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.29.1 — Light Rig: Passes in Preview always there
+- **Passes in Preview** (Quality row) is always shown, not only when the Preview profile turned passes off. Unticked:
+  this shot's Preview renders without passes (every render element off; Final puts them back). Ticked: Preview keeps
+  them on, so comp can try them. Remembered per shot; *Make these settings Preview* sets it from the scene (passes
+  off there → unticked)
+
 ## v2.29.0 — Lookdev Rig: Shading (an asset's materials, tracked like Light Rig) · Library · Turntable
 - **Three tabs**: **Shading** (new) · **Library** (HDRIs and light textures as before: browse, drag, double-click onto
   the selected dome / area lights, Dome · live) · **Turntable** (rig, camera, turntable, references, render queue —

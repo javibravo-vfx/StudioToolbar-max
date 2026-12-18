@@ -901,9 +901,8 @@ def to_preview(project):
         if RR.RP + k in sc:
             snap[RR.RP + k] = sc[RR.RP + k]
             values[RR.RP + k] = v
-    for n in (pv.get("passes_off") or []) if get_preview_passes_off() else []:
-        k = RR.PP + n
-        if k in sc:
+    for k in [k for k in sc if k.startswith(RR.PP)] if get_preview_passes_off() else []:
+        if sc[k].get("enabled", True):
             snap[k] = sc[k]
             values[k] = dict(sc[k], enabled=False)
     _set_file_prop(UP_FINAL_SNAP, json.dumps(snap))

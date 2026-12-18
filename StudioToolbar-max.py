@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.29.0"
+VERSION = "2.29.1"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -6142,9 +6142,8 @@ class LightRigDialog(StmToolDialog):
         except Exception:
             pv_off = True
         self.chk_pv_passes.blockSignals(True); self.chk_pv_passes.setChecked(not pv_off); self.chk_pv_passes.blockSignals(False)
-        self.chk_pv_passes.setVisible(bool(pv.get("passes_off")))
-        self.chk_pv_passes.setToolTip("On: Preview keeps the passes (" + ", ".join(pv.get("passes_off") or []) +
-                                      ") so comp can try them. Off: the first renders go without them. Remembered per shot")
+        self.chk_pv_passes.setToolTip("Ticked: Preview keeps every pass on, so comp can try them. Unticked: Preview "
+                                      "renders without passes (the first renders). Remembered per shot")
         fdesc = f"Final {self.RR.describe_size(prj.get('final'))} → {fr[0]}×{fr[1]}" if fr else ""
         pdesc = f"Preview {self.RR.describe_size(pv.get('size'))} → {pr[0]}×{pr[1]}" if pr else ""
         if self.ctx:
@@ -6161,8 +6160,7 @@ class LightRigDialog(StmToolDialog):
         elif pv:
             bits = [f"{pr[0]}×{pr[1]}" + (f" ({self.RR.describe_size(pv.get('size'))})" if pv.get("size", {}).get("by") == "pct" else "")] if pr else []
             bits += [f"{len(pv.get('renderer') or {})} setting(s)"] if pv.get("renderer") else []
-            if pv.get("passes_off"):
-                bits += ["passes on" if not pv_off else f"{len(pv['passes_off'])} pass(es) off"]
+            bits += ["with passes" if not pv_off else "without passes"]
             self.quality_lbl.setText("Preview: " + ", ".join(bits) if bits else "Preview profile empty")
         else:
             self.quality_lbl.setText("No Preview profile yet — Project › Make these settings Preview")
@@ -6170,7 +6168,7 @@ class LightRigDialog(StmToolDialog):
         pvs = []
         if pr: pvs.append(f"{self.RR.describe_size(pv.get('size'))} of the plate → {pr[0]}×{pr[1]}")
         if pv.get("renderer"): pvs.append(", ".join(f"{k} {self._short(v)}" for k, v in list(pv["renderer"].items())[:4]))
-        if pv.get("passes_off"): pvs.append("off: " + ", ".join(pv["passes_off"][:6]))
+        pvs.append("passes: each shot chooses (Quality › Passes in Preview)")
         self.proj_lbl.setText(
             (f"Plate  {plate[0]} × {plate[1]}" + (f"   ·   pixel aspect {plate[2]:g}" if len(plate) > 2 else "") +
              f"\nFinal  {self.RR.describe_size(prj.get('final'))}  →  {fr[0]} × {fr[1]}" if plate else "Plate  — not set") +
@@ -6388,6 +6386,10 @@ class LightRigDialog(StmToolDialog):
         self.project["preview"] = pv
         self.RR.save_project(d, self.project)
         self.project = self.RR.load_project(d)
+        try:
+            self.S.set_preview_passes_off(bool(pv.get("passes_off")))   # passes turned off here: this shot's Preview goes without
+        except Exception:
+            pass
         # the scene is the Preview now: keep what Final puts back, and set the Preview size
         fin = self.RR.expected(self.project, self._rig_render(), self.RR.FINAL)
         snap = {k: fin[k] for k in [self.RR.RP + k for k in pv.get("renderer", {})] +

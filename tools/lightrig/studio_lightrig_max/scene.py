@@ -453,8 +453,9 @@ def sync(rig, ids=None, revert=False, shot=None):
     return created, updated, log
 
 
-def save_shot(path, rig, shot=""):
-    """Writes the shot setup file (overrides with their values + this shot's own lights).
+def save_shot(path, rig, shot="", mode=R.SHOT):
+    """Writes the shot setup file (overrides with their values + this shot's own lights + its mode:
+    key shot or shot, and the rig version it is pinned to).
     The shot's own lights get an id so they can be found again. Returns (path, data)."""
     lights = read_lights()
     for d in lights:
@@ -464,7 +465,7 @@ def save_shot(path, rig, shot=""):
             if d.pop("duplicate", None):                # a copy still carries its original's rig tags
                 set_tag(d["_node"], UP_RIG, "")
                 set_overrides(d["_node"], [])
-    data = R.make_shot_setup(rig, lights, shot)
+    data = R.make_shot_setup(rig, lights, shot, mode)
     return R.save_shot_setup(path, data), data
 
 

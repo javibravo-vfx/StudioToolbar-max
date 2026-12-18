@@ -527,13 +527,13 @@ check("paths / output / system settings don't travel", "output_width" not in rd[
       and "system_numThreads" not in rd["renderer"] and rd["renderer"]["dmc_earlyTermination_threshold"] == 0.005)
 lsp = next(p for p in rd["passes"] if p["name"] == "LS_key")
 check("Light Select by the light's id", lsp["props"]["lights"] == {"light_ids": ["kid"]}, lsp["props"])
-proj = RR.project_from_scene(rd, plate=[3840, 2160, 1.0], final_pct=50)
+proj = RR.project_from_scene(rd, plate=[3840, 2160, 1.0], final={"by": "pct", "value": 50})
 check("project standard: UHD plate, Final 50% = 1920×1080, passes but the Light Select",
       proj["plate"] == [3840, 2160, 1.0] and RR.final_res(proj) == [1920, 1080, 1.0]
       and [p["name"] for p in proj["passes"]] == ["VRayDiffuseFilter", "VRayCryptomatte"])
 look = RR.rig_render_from_scene(rd, proj)
 check("rig look: renderer + the Light Select", [p["name"] for p in look["passes"]] == ["LS_key"] and look["renderer"]["gi_on"] is True)
-proj["preview"] = {"res_pct": 50, "renderer": {"dmc_earlyTermination_threshold": 0.05}, "passes_off": ["VRayCryptomatte"]}
+proj["preview"] = {"size": {"by": "width", "value": 960}, "renderer": {"dmc_earlyTermination_threshold": 0.05}, "passes_off": ["VRayCryptomatte"]}
 # an empty shot: the light renamed, no passes, another resolution
 EMGR.els.clear(); rt.renderWidth, rt.renderHeight = 1280, 720
 rt.renderers.current._p["dmc_earlyTermination_threshold"] = 0.01
@@ -556,6 +556,11 @@ check("preview: 50%, sampling, cryptomatte off", (rt.renderWidth, rt.renderHeigh
       and next(e for e in EMGR.els if S._element_name(e) == "VRayCryptomatte")._p["enabled"] is False and S.get_quality() == "preview")
 check("preview matches the expected Preview", all(r["status"] == "ok" for r in RR.diff(RR.expected(proj, look, "preview"), RR.flat(S.read_render()))))
 S.to_final()
+S.set_preview_passes_off(False)
+S.to_preview(proj)
+check("passes on in Preview: cryptomatte stays on", next(e for e in EMGR.els if S._element_name(e) == "VRayCryptomatte")._p["enabled"] is True
+      and (rt.renderWidth, rt.renderHeight) == (960, 540))
+S.to_final(); S.set_preview_passes_off(True)
 check("final puts it back", (rt.renderWidth, rt.renderHeight) == (1920, 1080) and rt.renderers.current._p["dmc_earlyTermination_threshold"] == 0.005
       and next(e for e in EMGR.els if S._element_name(e) == "VRayCryptomatte")._p["enabled"] is True and S.get_quality() == "final")
 # a shot's render override survives sync
@@ -578,8 +583,21 @@ os.makedirs(os.path.join(tmp, "PRJ", ".lightrig"), exist_ok=True)
 with open(RR.project_file(os.path.join(tmp, "PRJ")), "w") as f:
     json.dump({"schema": RR.PROJECT_SCHEMA, "resolution": [1920, 1080, 1.0], "passes": []}, f)
 op = RR.load_project(os.path.join(tmp, "PRJ"))
-check("draft project file: plate = its resolution at 100%", op["plate"] == [1920, 1080, 1.0] and op["final_pct"] == 100
+check("draft project file: plate = its resolution at 100%", op["plate"] == [1920, 1080, 1.0] and op["final"] == {"by": "pct", "value": 100}
       and "resolution" not in op)
+# sizes against the plate: %, width, height — the plate's aspect
+check("size: 2500 wide of UHD", RR.size_from([3840, 2160, 1.0], {"by": "width", "value": 2500})[:2] == [2500, 1406])
+check("size: 1080 high of UHD", RR.size_from([3840, 2160, 1.0], {"by": "height", "value": 1080})[:2] == [1920, 1080])
+check("size: 50% of UHD", RR.size_from([3840, 2160, 1.0], {"by": "pct", "value": 50})[:2] == [1920, 1080])
+with open(RR.project_file(os.path.join(tmp, "PRJ")), "w") as f:
+    json.dump({"schema": RR.PROJECT_SCHEMA, "plate": [3840, 2160, 1.0], "final_pct": 50, "passes": [],
+               "preview": {"res_pct": 50}}, f)
+op = RR.load_project(os.path.join(tmp, "PRJ"))
+check("0.5 file: Final 50%, Preview 50% of the Final = 25% of the plate", op["final"] == {"by": "pct", "value": 50}
+      and RR.preview_res(op)[:2] == [960, 540], op)
+p2 = dict(proj, final={"by": "width", "value": 2500}, preview=dict(proj["preview"], size={"by": "width", "value": 1920}))
+check("preview of the plate, not of the Final: 1920 when the Final is 2500", RR.preview_for(p2, [2500, 1406, 1.0])[:2] == [1920, 1080])
+check("own size at the same ratio", RR.preview_for(p2, [2750, 1546, 1.0])[:2] == [2112, 1186])
 # Sync asks before changing what the shot has: would_change lists it, not the passes it creates
 rt.renderWidth, rt.renderHeight = 3000, 1500
 rt.renderers.current._p["dmc_earlyTermination_threshold"] = 0.02

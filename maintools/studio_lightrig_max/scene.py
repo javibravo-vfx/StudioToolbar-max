@@ -846,8 +846,46 @@ def render_override_values(keys=None):
 UP_FINAL_SNAP = "lightrig_final_snapshot"     # file property: what Preview replaced (Final restores it)
 
 
+UP_PV_PASSES = "lightrig_preview_passes"      # file property: "off" (Preview turns the profile's passes off) / "on"
+
+
+def get_preview_passes_off():
+    return (_file_prop(UP_PV_PASSES, "off") or "off") != "on"
+
+
+def set_preview_passes_off(off=True):
+    _set_file_prop(UP_PV_PASSES, "off" if off else "on")
+
+
+def import_light(item, rig_name, log):
+    """A light from the inbox (Copy to… from another shot). A rig light this shot has gets its values as overrides;
+    anything else becomes a light of this shot (its own id when the shot doesn't have it). Returns the node."""
+    sl = item["light"]
+    node = node_by_id(sl.get("id")) if sl.get("id") else None
+    vals = R.light_values(sl)
+    if node is not None and (item.get("values_only") or get_tag(node, UP_RIG)):
+        vals.pop("name", None); vals.pop("layer", None)
+        write_light(node, vals, log)                    # Shot mode turns what differs into overrides
+        log.append("  %s: values from %s" % (node.name, item.get("from", "?")))
+        return node
+    own = dict(sl, id=sl.get("id") if node is None and not item.get("values_only") else new_id())
+    node = create_light(own, rig_name, log)
+    if node is None:
+        return None
+    write_light(node, vals, log)
+    set_tag(node, UP_RIG, ""); set_overrides(node, [])
+    log.append("  %s: imported from %s (a light of this shot)" % (node.name, item.get("from", "?")))
+    return node
+
+
+def tag_published(node, rig_name, ver):
+    """A shot's light published to the rig on its own: it's the rig's now."""
+    set_tag(node, UP_RIG, rig_name); set_tag(node, UP_VER, ver); set_overrides(node, [])
+
+
 def to_preview(project):
-    """Final → Preview: the Preview profile on top of what the scene has now (resolution as a % of the current one).
+    """Final → Preview: the Preview profile on top of what the scene has now — the project's Preview size (a shot of
+    its own size or with an Overscan Modifier: at the same ratio), settings, passes off unless this shot keeps them.
     What it replaces is kept in the scene, so Final puts back exactly what was there. Returns log."""
     log = []
     if get_quality() == RR.PREVIEW:
@@ -855,15 +893,15 @@ def to_preview(project):
     pv = (project or {}).get("preview") or {}
     sc = RR.flat(read_render())
     snap, values = {}, {}
-    if pv.get("res_pct") and sc.get(RR.RES):
-        w, h, a = (sc[RR.RES] + [1.0])[:3]
+    pres = RR.preview_for(project, sc.get(RR.RES))
+    if pres and sc.get(RR.RES) and list(pres)[:2] != list(sc[RR.RES])[:2]:
         snap[RR.RES] = sc[RR.RES]
-        values[RR.RES] = [RR._even(w * pv["res_pct"] / 100.0), RR._even(h * pv["res_pct"] / 100.0), a]
+        values[RR.RES] = pres
     for k, v in (pv.get("renderer") or {}).items():
         if RR.RP + k in sc:
             snap[RR.RP + k] = sc[RR.RP + k]
             values[RR.RP + k] = v
-    for n in pv.get("passes_off") or []:
+    for n in (pv.get("passes_off") or []) if get_preview_passes_off() else []:
         k = RR.PP + n
         if k in sc:
             snap[k] = sc[k]

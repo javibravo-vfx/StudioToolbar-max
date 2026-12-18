@@ -1,5 +1,24 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.28.0 — Light Rig 0.6.0: sizes by width / height, Preview of the plate, passes in Preview, a shot's pieces to the rig, Copy to…
+- **Sizes against the plate, by %, width or height** (the plate's aspect): Final 2500 wide → 2500×1406, Preview 1920
+  wide → 1920×1080. The three *Make these…* (standard, Preview, Final) ask for the size, with **presets** (1920 / 2048
+  / 2500 wide, 100 / 50 / 25%) and *Save as preset* (kept in the project)
+- **Preview is a size of the plate**, not a % of the Final (a 0.5 project file is converted: 50% of a 50% Final → 25%
+  of the plate). A shot of its own size (undistort, Overscan Modifier) gets it at the same ratio Preview / Final.
+  The Preview size shows in the project line and in the Quality row
+- **Passes in Preview** (Quality row, per shot): on — Preview keeps the passes so comp can try them; off — the first
+  renders go without them. Applies right away when the shot is in Preview
+- **A shot's pieces to the rig** (right-click): in Shot mode, selected passes / render settings (Render tab) or lights
+  (Lights tab: a light of the shot, a light with overrides) → *Publish to the rig (v00N)…* — a new version from the
+  latest with only those; nothing else of the shot goes. A Light Select that points at lights the rig doesn't have is
+  flagged. Passes → *Add to the project standard…* (every sequence)
+- **Update à la carte**: Update lists what the new version brings — lights (changes, new lights) and render
+  settings / passes — with ticks; what you untick stays as this shot has it (an override; a new light isn't created)
+- **Copy to shots…** (right-click on lights): pick the shots of the sequence; when one opens, Light Rig shows what
+  came (from which shot) with Import / Dismiss. A light of the shot comes as that shot's own; a rig light brings its
+  values (overrides in Shot mode). Kept in `<shot>/3D/8_lighting/1_projects/lightrig/inbox/`
+
 ## v2.27.0 — Light Rig 0.5.0: render (resolution, V-Ray settings, passes), Preview / Final, Check
 - **Tabs Lights · Render · Project** in the Light Rig window; the render travels between shots like the lights
 - **Project line** at the top of the window: the project (from the shot's path), its plate, Final scale, Preview %,

@@ -97,12 +97,12 @@ class FakeScene:
     def to_preview(cls, project):
         pv = project.get("preview") or {}
         sc = RR.flat(cls.render); snap = {}; vals = {}
-        if pv.get("res_pct"):
-            snap[RR.RES] = sc[RR.RES]; w, h, a = sc[RR.RES]
-            vals[RR.RES] = [RR._even(w * pv["res_pct"] / 100), RR._even(h * pv["res_pct"] / 100), a]
+        pres = RR.preview_for(project, sc.get(RR.RES))
+        if pres and list(pres)[:2] != list(sc[RR.RES])[:2]:
+            snap[RR.RES] = sc[RR.RES]; vals[RR.RES] = pres
         for k, v in (pv.get("renderer") or {}).items():
             snap[RR.RP + k] = sc.get(RR.RP + k); vals[RR.RP + k] = v
-        for n in pv.get("passes_off") or []:
+        for n in (pv.get("passes_off") or []) if cls.get_preview_passes_off() else []:
             if RR.PP + n in sc:
                 snap[RR.PP + n] = sc[RR.PP + n]; vals[RR.PP + n] = dict(sc[RR.PP + n], enabled=False)
         cls.fp["snap"] = json.dumps(snap); cls._write(vals); cls.set_quality("preview")
@@ -148,8 +148,42 @@ class FakeScene:
                 else: d["params"][k] = v
             d.update(rig=rig["name"], version=str(rig["version"]))
         return c, u, ["Synced %s v%03d — %d created, %d updated" % (rig["name"], rig["version"], c, u)]
+    UP_VER = "version"
+    @classmethod
+    def set_tag(cls, node, key, v): node[key] = str(v)
+    @classmethod
+    def get_overrides(cls, node): return list(node["overrides"])
+    @classmethod
+    def set_overrides(cls, node, keys): node["overrides"] = sorted(set(keys))
+    @classmethod
+    def tag_published(cls, node, rig, ver): node.update(rig=rig, version=str(ver), overrides=[])
+    @classmethod
+    def get_preview_passes_off(cls): return cls.fp.get("pvp", "off") != "on"
+    @classmethod
+    def set_preview_passes_off(cls, off=True): cls.fp["pvp"] = "off" if off else "on"
+    @classmethod
+    def write_render(cls, values, log, renderer_class=""):
+        cls._write(values); return 0, len(values)
+    @classmethod
+    def import_light(cls, item, rig_name, log):
+        sl = item["light"]
+        d = next((x for x in cls.lights if sl.get("id") and x["id"] == sl["id"]), None)
+        if d is not None and (item.get("values_only") or d["rig"]):
+            for k, v in R.light_values(sl).items():
+                if k in ("name", "layer"): continue
+                if k in R.NODE_KEYS: d[k] = v
+                else: d["params"][k] = v
+            log.append("  %s: values" % d["name"]); return d
+        nd = copy.deepcopy(sl); nd.update(rig="", version="", overrides=[])
+        if d is not None or item.get("values_only"):
+            cls.n += 1; nd["id"] = "imp%04d" % cls.n
+        nd.setdefault("layer", "0"); cls.lights.append(nd)
+        log.append("  %s: imported" % nd["name"]); return nd
     @classmethod
     def save_shot(cls, path, rig, shot="", mode="shot"):
+        for d in cls.lights:
+            if not d["id"] and not d["rig"]:
+                cls.n += 1; d["id"] = "own%04d" % cls.n
         sc = RR.flat(cls.render)
         data = R.make_shot_setup(rig, cls.read_lights(), shot, mode,
                                  render_overrides={k: sc[k] for k in cls.get_render_overrides() if k in sc}, quality=cls.get_quality())
@@ -205,8 +239,11 @@ def open_shot(shot, seq="105"):
     os.makedirs(d, exist_ok=True)
     rt.maxFilePath = d + "/"; rt.maxFileName = f"{shot}_lighting_v001.max"
     w = mgr._open_lightrig()
+    if w is None:
+        import traceback; stm.LightRigDialog(mgr)
     w._test_standard = ([3840, 2160, 1.0], 50)
     w._test_confirm = "apply"
+    w._test_update_skip = []
     w.refresh()
     return w
 
@@ -285,11 +322,12 @@ check("still pinned to v001 (compared with it)", dlg.pinned == 1 and dlg.rig["ve
 check("v002 available shown", dlg.btn_update.isVisibleTo(dlg) and "v002 available" in dlg.update_lbl.text(), dlg.update_lbl.text())
 check("pinned version marked in the list", any("pinned" in dlg.cb_ver.itemText(i) for i in range(dlg.cb_ver.count())))
 dlg.grab().save(PREFIX + "update.png")
-msgs = []
-QtWidgets.QMessageBox.question = staticmethod(lambda *a, **k: msgs.append(a[2]) or QtWidgets.QMessageBox.Ok)
+_items = []
+_orig_pick = dlg._pick_update
+dlg._pick_update = lambda title, items: (_items.extend(items), set())[1]
 dlg._update()
-QtWidgets.QMessageBox.question = staticmethod(lambda *a, **k: QtWidgets.QMessageBox.Ok)
-check("update says what changes", msgs and "LGT_key: multiplier" in msgs[0] and "LGT_dome: multiplier" in msgs[0], msgs)
+check("update says what changes", any(t.startswith("LGT_key: multiplier") for _, t, _ in _items)
+      and any(t.startswith("LGT_dome: multiplier") for _, t, _ in _items), _items)
 check("updated: key 22 from v002, own fill kept", dlg.pinned == 2 and light("LGT_key")["params"]["multiplier"] == 22.0
       and light("LGT_fill")["params"]["multiplier"] == 2.0 and not dlg.btn_update.isVisibleTo(dlg))
 dlg.grab().save(PREFIX + "shot.png")
@@ -378,9 +416,12 @@ check("rig keeps the look: renderer + Light Select, not the standard passes", ri
 FakeScene.render["resolution"] = [960, 540, 1.0]
 FakeScene.render["renderer"]["dmc_earlyTermination_threshold"] = 0.05
 next(p for p in FakeScene.render["passes"] if p["name"] == "VRayCryptomatte")["enabled"] = False
+dlg._test_size = {"by": "width", "value": 960}
 dlg._make_preview()
+dlg._test_size = None
 pv = RR.load_project(os.path.join(ROOT, "VFX-ERSO"))["preview"]
-check("preview profile: 50%, threshold, cryptomatte off", pv.get("res_pct") == 50 and pv["renderer"] == {"dmc_earlyTermination_threshold": 0.05}
+check("preview profile: 960 wide (of the plate), threshold, cryptomatte off", pv.get("size") == {"by": "width", "value": 960}
+      and RR.preview_res(RR.load_project(os.path.join(ROOT, "VFX-ERSO")))[:2] == [960, 540] and pv["renderer"] == {"dmc_earlyTermination_threshold": 0.05}
       and pv["passes_off"] == ["VRayCryptomatte"], pv)
 check("scene counts as Preview now", FakeScene.get_quality() == "preview" and dlg.btn_prev.isChecked())
 check("publish blocked in Preview", dlg._publish() is False)
@@ -509,6 +550,114 @@ check("sync with overscan: resolution untouched, not asked", FakeScene.render["r
       and not any("Resolution" in l for l in dlg._asked))
 check("check with overscan: no resolution issue", not any("Resolution" in i for i in dlg._check() or []))
 FakeScene.osc = None
+dlg.close()
+
+# ── 12 · sizes by width, passes in Preview, a shot's pieces to the rig / standard, Copy to…, Update à la carte ──
+FakeScene.lights = []; FakeScene.fp = {}; FakeScene.render = fresh_render(1920, 1080)
+dlg = open_shot("ERSO_5027_0500_WAN", seq="107")
+dlg._sync()
+dlg._test_size = {"by": "width", "value": 2500}
+dlg._make_final()
+prj = RR.load_project(os.path.join(ROOT, "VFX-ERSO"))
+check("Make these settings Final: 2500 wide", prj["final"] == {"by": "width", "value": 2500}
+      and FakeScene.render["resolution"][:2] == [2500, 1406], (prj["final"], FakeScene.render["resolution"]))
+check("project line: Final 2500 wide, Preview", "Final 2500 wide → 2500×1406" in dlg.proj_line.text()
+      and "Preview 960 wide → 960×540" in dlg.proj_line.text(), dlg.proj_line.text())
+next(p for p in FakeScene.render["passes"] if p["name"] == "VRayCryptomatte")["enabled"] = False
+dlg._test_size = {"by": "width", "value": 1920}
+dlg._make_preview()
+prj = RR.load_project(os.path.join(ROOT, "VFX-ERSO"))
+check("Make these settings Preview: 1920 of the plate (not % of the Final)", RR.preview_res(prj)[:2] == [1920, 1080]
+      and FakeScene.render["resolution"][:2] == [1920, 1080] and FakeScene.get_quality() == "preview", FakeScene.render["resolution"])
+dlg._set_quality("final")
+check("final: 2500 back", FakeScene.render["resolution"][:2] == [2500, 1406])
+dlg._test_size = None
+check("quality row shows the preview size", "1920×1080" in dlg.quality_lbl.text(), dlg.quality_lbl.text())
+# passes in Preview
+dlg._set_quality("preview")
+cry = lambda: next(p for p in FakeScene.render["passes"] if p["name"] == "VRayCryptomatte")["enabled"]
+check("preview: cryptomatte off (profile)", cry() is False and dlg.chk_pv_passes.isVisibleTo(dlg) and not dlg.chk_pv_passes.isChecked())
+dlg.chk_pv_passes.setChecked(True)
+check("passes in Preview on: cryptomatte on right away, still Preview", cry() is True and FakeScene.get_quality() == "preview")
+dlg._set_quality("final"); dlg._set_quality("preview")
+check("remembered: Preview keeps them on", cry() is True)
+dlg.grab().save(PREFIX + "preview_passes.png")
+dlg._set_quality("final")
+# a pass added in this shot → published to the rig on its own
+FakeScene.render["passes"].append({"name": "VRayZDepth", "class": "VRayZDepth", "enabled": True, "props": {"zdepth_max": 500.0}})
+dlg._refresh_diff(); dlg.tabs.setCurrentIndex(1)
+def sel_render(key):
+    for i in range(dlg.rtree.topLevelItemCount()):
+        g = dlg.rtree.topLevelItem(i)
+        for j in range(g.childCount()):
+            it = g.child(j); k = it.data(0, QtCore.Qt.UserRole)
+            it.setSelected(k is not None and dlg.rrows[k]["key"] == key)
+sel_render("pass:VRayZDepth")
+dlg._test_menu = []; dlg._render_menu(QtCore.QPoint(5, 5))
+check("render menu: publish to the rig, add to the standard", any(t.startswith("Publish to the rig SEQ107 (v002)") for t in dlg._test_menu)
+      and "Add to the project standard…" in dlg._test_menu, dlg._test_menu)
+dlg._test_menu = None
+v_before = R.latest(dlg.root, "SEQ107")[0]
+dlg._publish_piece(rkeys=["pass:VRayZDepth"])
+rig_new = R.load_rig(R.latest(dlg.root, "SEQ107")[1])
+check("pass published alone: new version with ZDepth, pinned to it", rig_new["version"] == v_before + 1 and dlg.pinned == rig_new["version"]
+      and "VRayZDepth" in [p["name"] for p in rig_new["render"]["passes"]] and "from ERSO_5027_0500_WAN" in rig_new["note"], rig_new.get("note"))
+check("…the rest of the rig as it was", rig_new["render"]["renderer"] == R.load_rig(R.version_path(dlg.root, "SEQ107", v_before))["render"]["renderer"])
+# a light of this shot → Copy to 0300, published to the rig
+FakeScene.lights.append(L("LGT_kick_window", 4.0, (5, 0, 0)))
+dlg._refresh_diff(); dlg.tabs.setCurrentIndex(0)
+for i in range(dlg.tree.topLevelItemCount()):
+    it = dlg.tree.topLevelItem(i); it.setSelected(it.text(0) == "LGT_kick_window")
+dlg._test_menu = []; dlg._lights_menu(QtCore.QPoint(5, 5))
+check("lights menu: publish, copy to", any(t.startswith("Publish to the rig") for t in dlg._test_menu) and "Copy to shots…" in dlg._test_menu, dlg._test_menu)
+dlg._test_menu = None
+dlg._test_shots = ["ERSO_5027_0300_WAN"]
+dlg._copy_to(dlg._selected_rows())
+inbox = R.read_inbox(dlg.ctx["projects_of"]("ERSO_5027_0300_WAN"))
+check("copy to 0300: in its inbox", len(inbox) == 1 and inbox[0]["light"]["name"] == "LGT_kick_window" and inbox[0]["from"] == "ERSO_5027_0500_WAN")
+kick = light("LGT_kick_window")
+dlg._publish_piece(lights=[r for r in dlg.rows if r["name"] == "LGT_kick_window"])
+rig_l = R.load_rig(R.latest(dlg.root, "SEQ107")[1])
+check("light published alone: it's the rig's", "LGT_kick_window" in [l["name"] for l in rig_l["lights"]] and kick["rig"] == "SEQ107"
+      and dlg.pinned == rig_l["version"])
+dlg.close()
+# 0300 opens: the inbox offers it; it's on an older version — Update à la carte
+lights_0300 = [L("LGT_key", 10.0, (0, 0, 0))]
+FakeScene.lights = lights_0300; FakeScene.fp = {}; FakeScene.render = fresh_render(1920, 1080)
+dlg = open_shot("ERSO_5027_0300_WAN", seq="107")
+check("inbox shown", dlg.inbox_box.isVisibleTo(dlg) and "LGT_kick_window" in dlg.inbox_lbl.text(), dlg.inbox_lbl.text())
+dlg.grab().save(PREFIX + "inbox.png")
+dlg._inbox_import()
+check("imported as this shot's light, inbox empty", any(d["name"] == "LGT_kick_window" for d in FakeScene.lights) and
+      not dlg.inbox_box.isVisibleTo(dlg) and R.read_inbox(dlg.ctx["projects"]) == [])
+FakeScene.lights = [d for d in FakeScene.lights if d["name"] != "LGT_kick_window"]
+dlg.close()
+# pin 0300 to the version before the pieces, then Update leaving the ZDepth out
+sf = R.shot_file(os.path.join(ROOT, "VFX-ERSO", "107", "ERSO_5027_0300_WAN", "3D", "8_lighting", "1_projects"), "SEQ107")
+d300 = R.load_shot_setup(sf); d300["based_on"] = v_before; R.save_shot_setup(sf, d300)
+dlg = open_shot("ERSO_5027_0300_WAN", seq="107")
+dlg._sync()
+check("0300 on the old version", dlg.pinned == v_before and dlg.btn_update.isVisibleTo(dlg), dlg.pinned)
+_items = []
+dlg._pick_update = lambda title, items: (_items.extend(items), {"K:pass:VRayZDepth"})[1]
+dlg._update()
+check("update lists the pass and the light", any(i == "K:pass:VRayZDepth" for i, _, _ in _items) and
+      any(t.startswith("LGT_kick_window: new light") for _, t, _ in _items), _items)
+check("update à la carte: the light comes, the ZDepth doesn't", any(d["name"] == "LGT_kick_window" for d in FakeScene.lights)
+      and not any(p["name"] == "VRayZDepth" for p in FakeScene.render["passes"]) and dlg.pinned == R.latest(dlg.root, "SEQ107")[0])
+dlg.close()
+
+# pictures of the size dialogs
+dlg = open_shot("ERSO_5027_0500_WAN", seq="107")
+dlg._test_standard = None
+_shots = iter(["dlg_standard", "dlg_preview"])
+def _grab(self):
+    self.resize(660, self.sizeHint().height()); self.show(); app.processEvents()
+    self.grab().save(PREFIX + next(_shots) + ".png"); return 0
+QtWidgets.QDialog.exec = _grab
+dlg._standard_dialog([2500, 1406, 1.0], 2)
+dlg._size_dialog("Light Rig · Preview size", "Preview size of project ERSO", {"by": "width", "value": 1920},
+                 "Against the plate — 1920 wide, 50%… A shot of its own size (undistort, Overscan Modifier) gets it at the same ratio.")
 dlg.close()
 
 print("\n%d failures %s" % (len(fails), fails))

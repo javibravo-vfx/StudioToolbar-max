@@ -1,5 +1,13 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.29.2 — Lookdev Rig · Shading: materials ↔ objects ↔ viewport, Material Editor
+- **Materials**: double-click a material → selects its objects in the viewport; right-click › *Select in the viewport*
+  / *Open in the Material Editor*. **Drag a material out of the window and drop it over Max** → it opens in the
+  Material Editor you use (Slate: a node in the active view, in its parameter editor · Compact: the active slot).
+  Several rows: Ctrl / Shift + click (dragging on the rows drags the material)
+- **Viewport → list**: selecting the asset's objects in the viewport selects their rows in Objects and their
+  materials in Materials (and the other way round, as before)
+
 ## v2.29.1 — Light Rig: Passes in Preview always there
 - **Passes in Preview** (Quality row) is always shown, not only when the Preview profile turned passes off. Unticked:
   this shot's Preview renders without passes (every render element off; Final puts them back). Ticked: Preview keeps

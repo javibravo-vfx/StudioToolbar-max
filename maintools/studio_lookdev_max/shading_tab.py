@@ -53,6 +53,28 @@ def _label(text="", name=None, wrap=False):
     return l
 
 
+class _MatTree(QtWidgets.QTreeWidget):
+    """Materials: drag one out of the window and drop it over Max — it opens in the Material Editor."""
+    dropped_outside = QtCore.Signal(list)
+
+    def startDrag(self, actions):
+        names = [it.text(0) for it in self.selectedItems()]
+        if not names:
+            return
+        drag = QtGui.QDrag(self)
+        md = QtCore.QMimeData(); md.setText("\n".join(names))
+        drag.setMimeData(md)
+        pm = QtGui.QPixmap(220, 24); pm.fill(QtGui.QColor("#2f5560"))
+        p = QtGui.QPainter(pm); p.setPen(QtGui.QColor("#ffffff"))
+        p.drawText(pm.rect().adjusted(8, 0, 0, 0), QtCore.Qt.AlignVCenter, names[0] + (f"  +{len(names) - 1}" if len(names) > 1 else ""))
+        p.end()
+        drag.setPixmap(pm)
+        drag.exec(QtCore.Qt.CopyAction)
+        win = self.window()
+        if win is not None and not win.frameGeometry().contains(QtGui.QCursor.pos()):
+            self.dropped_outside.emit(names)
+
+
 class ShadingTab(QtWidgets.QWidget):
     def __init__(self, dialog):
         super().__init__(dialog)
@@ -132,12 +154,22 @@ class ShadingTab(QtWidgets.QWidget):
                                 "QTabBar::tab:selected { color: #e8e8e8; border-bottom: 2px solid #4ec9c9; } "
                                 "QTabBar::tab:hover:!selected { color: #d0d0d0; }")
         self.t_obj = self._tree(["Object", "Status", "Material  (this shot → the asset)"])
-        self.t_mat = self._tree(["Material", "Status", "Differs from the asset"])
+        self.t_mat = self._tree(["Material", "Status", "Differs from the asset"], _MatTree)
+        self.t_mat.setDragEnabled(True)
+        self.t_mat.setDragDropMode(QtWidgets.QAbstractItemView.DragOnly)
+        self.t_mat.setToolTip("Double-click: selects its objects · drag it out onto Max: opens it in the Material Editor "
+                              "· Ctrl / Shift + click: several")
+        self.t_mat.dropped_outside.connect(lambda names: self._edit_materials(names[:1]))
+        self.t_mat.itemDoubleClicked.connect(lambda *_: self._select_material_objects())
         self.t_obj.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.t_obj.customContextMenuRequested.connect(lambda pos: self._menu(self.t_obj, pos))
         self.t_mat.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.t_mat.customContextMenuRequested.connect(lambda pos: self._menu(self.t_mat, pos))
         self.t_obj.itemSelectionChanged.connect(self._select_in_scene)
+        self._last_sel = None
+        self._sel_timer = QtCore.QTimer(self); self._sel_timer.setInterval(400)
+        self._sel_timer.timeout.connect(self._from_viewport)
+        self._sel_timer.start()
         self.tabs.addTab(self.t_mat, "Materials")
         self.tabs.addTab(self.t_obj, "Objects")
         v.addWidget(self.tabs, 1)
@@ -153,8 +185,8 @@ class ShadingTab(QtWidgets.QWidget):
         foot.addWidget(self.b_main)
         v.addLayout(foot)
 
-    def _tree(self, headers):
-        t = QtWidgets.QTreeWidget()
+    def _tree(self, headers, cls=None):
+        t = (cls or QtWidgets.QTreeWidget)()
         t.setHeaderLabels(headers); t.setRootIsDecorated(False); t.setUniformRowHeights(True)
         t.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         t.setColumnWidth(0, 220); t.setColumnWidth(1, 100)
@@ -462,11 +494,67 @@ class ShadingTab(QtWidgets.QWidget):
             except Exception:  # noqa: BLE001
                 pass
 
+    def _select_material_objects(self):
+        a = self._asset()
+        names = [r["name"] for r in self._sel_rows(self.t_mat, self.d["materials"])]
+        if not (a and names):
+            return
+        n = S.select_material_objects(a, names)
+        self._last_sel = None
+        try:
+            rt.redrawViews()
+        except Exception:  # noqa: BLE001
+            pass
+        self.sum_lbl.setText(f"{n} object(s) with {', '.join(names[:3])}{' …' if len(names) > 3 else ''}"
+                             if n else f"No object of the asset has {names[0]} in this shot")
+
+    def _edit_materials(self, names):
+        a = self._asset()
+        if not (a and names):
+            return
+        ok = self._run("Material Editor", lambda: S.edit_material(a, names[0]))
+        if ok:
+            self.sum_lbl.setText(f"{names[0]} in the Material Editor")
+        elif ok is False:
+            self.sum_lbl.setText(f"{names[0]} isn't in this shot — Sync brings it")
+
+    def _from_viewport(self):
+        """Selecting the asset's objects in the viewport selects their rows (and their materials)."""
+        if self._busy or not self.isVisible():
+            return
+        a = self._asset()
+        if not a:
+            return
+        try:
+            ids = S.selected_ids(a)
+        except Exception:  # noqa: BLE001
+            return
+        key = tuple(sorted(ids))
+        if key == self._last_sel:
+            return
+        self._last_sel = key
+        want = set(ids)
+        mats = {r["have"] for r in self.d["objects"] if r.get("id") in want and r.get("have")}
+        for tree, rows, pick in ((self.t_obj, self.d["objects"], lambda r: r.get("id") in want),
+                                 (self.t_mat, self.d["materials"], lambda r: r["name"] in mats)):
+            tree.blockSignals(True)
+            first = None
+            for i in range(tree.topLevelItemCount()):
+                it = tree.topLevelItem(i)
+                on = pick(rows[it.data(0, QtCore.Qt.UserRole)])
+                it.setSelected(on)
+                if on and first is None:
+                    first = it
+            if first is not None:
+                tree.scrollToItem(first)
+            tree.blockSignals(False)
+
     def _select_in_scene(self):
         a = self._asset()
         ids = [r["id"] for r in self._sel_rows(self.t_obj, self.d["objects"]) if r.get("id")]
         if a and ids:
             S.select_ids(a, ids)
+            self._last_sel = tuple(sorted(ids))
 
     # ── mode ──
     def _switch_mode(self, mode):
@@ -572,9 +660,13 @@ class ShadingTab(QtWidgets.QWidget):
                           lambda: self._publish_piece(materials=[r["name"] for r in pub] if tree is self.t_mat else None,
                                                       objects=[r["id"] for r in pub] if tree is self.t_obj else None))
         act.setEnabled(bool(pub) and self.rig is not None and self.mode == "shot")
+        m.addSeparator()
         if tree is self.t_obj:
-            m.addSeparator()
             m.addAction("Select in the viewport", self._select_in_scene)
+        else:
+            a1 = m.addAction("Select in the viewport", self._select_material_objects); a1.setEnabled(bool(rows))
+            a2 = m.addAction("Open in the Material Editor", lambda: self._edit_materials([r["name"] for r in rows][:1]))
+            a2.setEnabled(bool(rows) and all(r["status"] != "missing" for r in rows[:1]))
         if getattr(self, "_test_menu", None) is not None:
             self._test_menu = [x.text() for x in m.actions() if x.isEnabled() and x.text()]
             return

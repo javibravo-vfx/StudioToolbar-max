@@ -151,7 +151,22 @@ rt = types.SimpleNamespace(
     materialLibrary=lambda: Array(), saveTempMaterialLibrary=save_lib,
     loadTempMaterialLibrary=lambda p: Array(copy.deepcopy(MATLIBS[p])),
     replaceInstances=replace_instances, fileProperties=FileProps(), maxFileName="ERSO_5027_0200_WAN_shaders_v001.max",
-    select=lambda nodes: None, clearSelection=lambda: None)
+    select=lambda nodes: setattr(rt, "selection", list(nodes)), clearSelection=lambda: setattr(rt, "selection", []),
+    selection=[])
+EDITED = []
+
+
+class _View:
+    def GetNodeByRef(self, m): return None
+    def CreateNode(self, m, pos): EDITED.append(("slate", m.name))
+
+
+rt.MatEditor = types.SimpleNamespace(mode=Name("advanced"), Open=lambda: EDITED.append(("compact-open", None)))
+rt.sme = types.SimpleNamespace(Open=lambda: None, activeView=1, GetView=lambda i: _View(),
+                               SetMtlInParamEditor=lambda m: EDITED.append(("param", m.name)))
+rt.Point2 = lambda x, y: (x, y)
+rt.activeMeditSlot = 1
+rt.setMeditMaterial = lambda slot, m: EDITED.append(("compact", m.name))
 pymxs = types.ModuleType("pymxs")
 pymxs.runtime = rt
 pymxs.undo = lambda *a: contextlib.nullcontext()
@@ -281,6 +296,19 @@ R.move_asset("Ambulancia_1940", root, seq_root)
 check("moved to the sequence: versions + .mat there", R.find_asset("Ambulancia_1940", {"project": root, "sequence": seq_root})
       == ("sequence", seq_root) and os.path.isfile(R.matlib_path(R.version_path(seq_root, "Ambulancia_1940", 2))))
 check("all assets: listed with their scope", R.all_assets({"project": root, "sequence": seq_root}) == [("Ambulancia_1940", "sequence")])
+
+# ── materials ↔ objects, Material Editor ──
+rt.objects = key_scene
+check("objects with a material", [o.name for o in S.nodes_with_material("Ambulancia_1940", ["AMB_wheel_MTL"])] ==
+      ["amb_wheel_FL", "amb_wheel_FR"])
+S.select_material_objects("Ambulancia_1940", ["AMB_body_MTL"])
+check("select a material's objects", [o.name for o in rt.selection] == ["amb_body", "amb_door_L"])
+check("selected ids of the asset", len(S.selected_ids("Ambulancia_1940")) == 2)
+EDITED.clear(); S.edit_material("Ambulancia_1940", "AMB_glass_MTL")
+check("Slate: node in the active view + parameter editor", ("slate", "AMB_glass_MTL") in EDITED and ("param", "AMB_glass_MTL") in EDITED, EDITED)
+rt.MatEditor.mode = Name("basic"); EDITED.clear(); S.edit_material("Ambulancia_1940", "AMB_glass_MTL")
+check("Compact: active slot + open", ("compact", "AMB_glass_MTL") in EDITED and ("compact-open", None) in EDITED, EDITED)
+rt.MatEditor.mode = Name("advanced")
 
 # ── 7 · untag ──
 S.untag_nodes(S.asset_nodes("Ambulancia_1940"))

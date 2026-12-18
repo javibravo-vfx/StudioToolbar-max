@@ -148,6 +148,73 @@ def select_ids(asset, ids=None):
     rt.select(nodes) if nodes else rt.clearSelection()
 
 
+def nodes_with_material(asset, names):
+    """The asset's objects that have one of these materials."""
+    names = set(names)
+    out = []
+    for o in asset_nodes(asset):
+        m = _get(o, "material")
+        if not _undef(m) and str(m.name) in names:
+            out.append(o)
+    return out
+
+
+def select_material_objects(asset, names):
+    nodes = nodes_with_material(asset, names)
+    rt.select(nodes) if nodes else rt.clearSelection()
+    return len(nodes)
+
+
+def selected_ids(asset):
+    """Ids of the asset's objects selected in the viewport."""
+    a = R.safe_name(asset).lower()
+    out = []
+    try:
+        sel = list(rt.selection)
+    except Exception:  # noqa: BLE001
+        return out
+    for o in sel:
+        if get_tag(o, UP_ASSET).lower() == a and get_tag(o, UP_ID):
+            out.append(get_tag(o, UP_ID))
+    return out
+
+
+def edit_material(asset, name):
+    """Opens a material of the asset in the Material Editor the user works with: Slate (a node in the active view,
+    shown in its parameter editor) or Compact (the active slot)."""
+    nodes = nodes_with_material(asset, [name])
+    m = _get(nodes[0], "material") if nodes else None
+    if _undef(m):
+        try:
+            m = next((x for x in rt.sceneMaterials if str(x.name) == name), None)
+        except Exception:  # noqa: BLE001
+            m = None
+    if _undef(m):
+        return False
+    slate = True
+    try:
+        slate = str(rt.MatEditor.mode).lstrip("#").lower() == "advanced"
+    except Exception:  # noqa: BLE001
+        pass
+    if slate:
+        rt.sme.Open()
+        view = rt.sme.GetView(rt.sme.activeView)
+        try:
+            node = view.GetNodeByRef(m)
+        except Exception:  # noqa: BLE001
+            node = None
+        if _undef(node):
+            view.CreateNode(m, rt.Point2(0, 0))
+        try:
+            rt.sme.SetMtlInParamEditor(m)
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        rt.setMeditMaterial(rt.activeMeditSlot, m)
+        rt.MatEditor.Open()
+    return True
+
+
 # ── materials as paths → values ──────────────────────────────────────────────
 def to_json(v):
     if isinstance(v, bool) or isinstance(v, (int, float)) or isinstance(v, str):

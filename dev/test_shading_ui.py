@@ -77,6 +77,21 @@ check("kept in the sequence's master shot", t.scope == R.SEQUENCE and "SEQUENCE 
       and os.path.isfile(R.version_path(ctx_for("x")["seq_root"], "Ambulancia_1940", 1)))
 check("key shot: in step after publish", all(r["status"] == "ok" for r in t.d["objects"] + t.d["materials"]), t.d)
 t._host.grab().save(PREFIX + "key.png")
+# materials: double-click selects its objects; menu: select / Material Editor; viewport → rows
+it = t.t_mat.findItems("AMB_wheel_MTL", QtCore.Qt.MatchExactly)[0]
+t.t_mat.clearSelection(); it.setSelected(True)
+t._select_material_objects()
+check("double-click a material: its objects selected", [o.name for o in rt.selection] == ["amb_wheel_FL", "amb_wheel_FR"])
+t._test_menu = []; t._menu(t.t_mat, QtCore.QPoint(3, 3))
+check("materials menu: select, Material Editor", "Select in the viewport" in t._test_menu and "Open in the Material Editor" in t._test_menu, t._test_menu)
+t._test_menu = None
+g["EDITED"].clear(); t._edit_materials(["AMB_wheel_MTL"])
+check("dropped outside → in the Material Editor", ("slate", "AMB_wheel_MTL") in g["EDITED"], g["EDITED"])
+check("materials tree drags", t.t_mat.dragEnabled())
+rt.selection = [key[2]]                    # the glass picked in the viewport
+t._last_sel = None; t._from_viewport()
+sel_o = [i.text(0) for i in t.t_obj.selectedItems()]; sel_m = [i.text(0) for i in t.t_mat.selectedItems()]
+check("viewport → rows: the object and its material", sel_o == ["amb_glass"] and sel_m == ["AMB_glass_MTL"], (sel_o, sel_m))
 # move to the project (the car comes back in other sequences)
 t._move_scope()
 check("moved to the project", t.scope == R.PROJECT and t.scope_lbl.text() == "PROJECT")

@@ -22,7 +22,7 @@ def check(name, cond, info=""):
 
 # ── fake engine: lights as dicts ─────────────────────────────────────────────
 def L(name, mult, pos, **params):
-    return {"id": "", "name": name, "class": "VRayLight", "transform": [1, 0, 0, 0, 1, 0, 0, 0, 1] + list(pos),
+    return {"id": "", "name": name, "layer": "0", "class": "VRayLight", "transform": [1, 0, 0, 0, 1, 0, 0, 0, 1] + list(pos),
             "target": None, "parent": None, "params": dict(multiplier=mult, **params),
             "rig": "", "version": "", "overrides": []}
 
@@ -67,6 +67,22 @@ class FakeScene:
     def save_shot(cls, path, rig, shot=""):
         data = R.make_shot_setup(rig, cls.read_lights(), shot)
         return R.save_shot_setup(path, data), data
+    @classmethod
+    def cleanup_plan(cls, rig_name, rig=None, roles=None):
+        lights = cls.read_lights()
+        rows = R.plan_cleanup(lights, rig_name, roles=roles)
+        for r in rows:
+            r["_node"] = lights[r["index"]]
+        return rows
+    @classmethod
+    def apply_cleanup(cls, rows, rename_on=True, layer_on=True):
+        n = m = 0
+        for r in rows:
+            if rename_on and r["_node"]["name"] != r["new_name"]:
+                r["_node"]["name"] = r["new_name"]; n += 1
+            if layer_on and r["_node"].get("layer") != r["new_layer"]:
+                r["_node"]["layer"] = r["new_layer"]; m += 1
+        return n, m, ["Clean up — %d renamed, %d moved" % (n, m)]
     @classmethod
     def keep_overrides(cls, rows):
         for r in rows:
@@ -158,6 +174,34 @@ for i in range(dlg.tree.topLevelItemCount()):
     it = dlg.tree.topLevelItem(i); it.setSelected(it.text(0) == "LGT_key")
 dlg._revert()
 check("revert key → 30", key["params"]["multiplier"] == 30.0 and key["transform"][9] == 100)
+
+# ── make this shot (0010, not the 0000) the master ───────────────────────────
+check("button shows in a shot that isn't the master", dlg.btn_master.isVisibleTo(dlg))
+old_root = dlg.root
+dlg._make_master()
+check("0010 is now the master", dlg.ctx["is_master"] and dlg.ctx["master"] == "ERSO_5027_0010_WAN" and dlg.badge.text() == "MASTER")
+check("rigs copied to the new master", dlg.root != old_root and dlg.root.replace("\\", "/").endswith("ERSO_5027_0010_WAN/3D/8_lighting/3_publish/lightrig")
+      and dlg.cb_ver.count() >= 1, dlg.root)
+check("master label says chosen", "(chosen)" in dlg.master_lbl.text(), dlg.master_lbl.text())
+check("button hidden in the master", not dlg.btn_master.isVisibleTo(dlg))
+
+# ── clean up ─────────────────────────────────────────────────────────────────
+FakeScene.lights.append(L("VRayLight007", 3.0, (0, 0, 0)))
+FakeScene.lights.append(L("fill copy", 3.0, (0, 0, 0)))
+cl = stm.LightRigCleanupDialog(dlg, "SEQ105_INT_noche")
+cl.show(); app.processEvents()
+names = [cl.tree.topLevelItem(i).text(2) for i in range(cl.tree.topLevelItemCount())]
+check("clean-up preview", "LGT_light" in names and "LGT_fill_02" in names and all(n.startswith("LGT_") for n in names), names)
+cl.grab().save(PREFIX + "cleanup.png")
+# role by hand: VRayLight007 → kick
+i7 = next(i for i in range(cl.tree.topLevelItemCount()) if cl.tree.topLevelItem(i).text(0) == "VRayLight007")
+cl.tree.itemWidget(cl.tree.topLevelItem(i7), 1).setCurrentText("kick")
+names = [cl.tree.topLevelItem(i).text(2) for i in range(cl.tree.topLevelItemCount())]
+check("role changed by hand", "LGT_kick" in names, names)
+cl._apply()
+check("clean-up applied", sorted(d["name"] for d in FakeScene.lights) == sorted(names) and
+      all(d["layer"] == "LGT_SEQ105_INT_noche" for d in FakeScene.lights), [d["name"] for d in FakeScene.lights])
+check("window says to publish", "Publish" in dlg.sum_lbl.text(), dlg.sum_lbl.text())
 dlg.close()
 
 print("\n%d failures %s" % (len(fails), fails))

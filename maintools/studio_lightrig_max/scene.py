@@ -212,9 +212,14 @@ def read_light(node):
             params[p] = j
     tgt = _get(node, "target")
     parent = node.parent
+    try:
+        layer = str(node.layer.name)
+    except Exception:  # noqa: BLE001
+        layer = ""
     return {
         "id": get_tag(node, UP_ID),
         "name": str(node.name),
+        "layer": layer,
         "class": str(rt.classOf(node)),
         R.TRANSFORM: _matrix(node.transform),
         R.TARGET: None if _undef(tgt) else [float(tgt.pos.x), float(tgt.pos.y), float(tgt.pos.z)],
@@ -252,7 +257,10 @@ def node_by_id(light_id):
 
 # ── write ────────────────────────────────────────────────────────────────────
 def _layer(rig_name):
-    name = LAYER_PREFIX + rig_name
+    return _layer_named(LAYER_PREFIX + rig_name)
+
+
+def _layer_named(name):
     lyr = rt.LayerManager.getLayerFromName(name)
     if _undef(lyr):
         lyr = rt.LayerManager.newLayerFromName(name)
@@ -267,16 +275,53 @@ def create_light(rig_light, rig_name, log):
     node = cls()
     node.name = rig_light.get("name") or "LGT_light"
     try:
-        _layer(rig_name).addNode(node)
+        _layer_named(rig_light.get("layer") or LAYER_PREFIX + rig_name).addNode(node)
     except Exception:  # noqa: BLE001
         pass
     set_tag(node, UP_ID, rig_light["id"])
     return node
 
 
+def rename(node, name):
+    """Renames a light and its target (<name>.Target)."""
+    if not name or str(node.name) == name:
+        return False
+    node.name = name
+    tgt = _get(node, "target")
+    if not _undef(tgt):
+        try:
+            tgt.name = name + ".Target"
+        except Exception:  # noqa: BLE001
+            pass
+    return True
+
+
+def move_to_layer(node, layer_name):
+    if not layer_name:
+        return False
+    try:
+        if str(node.layer.name) == layer_name:
+            return False
+    except Exception:  # noqa: BLE001
+        pass
+    lyr = _layer_named(layer_name)
+    lyr.addNode(node)
+    tgt = _get(node, "target")
+    if not _undef(tgt):
+        try:
+            lyr.addNode(tgt)
+        except Exception:  # noqa: BLE001
+            pass
+    return True
+
+
 def write_light(node, values, log):
     """Writes the keys of a sync plan (see rig.plan) on a light."""
     params = {k: v for k, v in values.items() if k not in R.NODE_KEYS}
+    if values.get(R.NAME):
+        rename(node, values[R.NAME])
+    if values.get(R.LAYER):
+        move_to_layer(node, values[R.LAYER])
     order = [p for p in FIRST_PROPS if p in params] + [p for p in params if p not in FIRST_PROPS]
     for p in order:
         _set(node, p, from_json(params[p], _get(node, p), log), log)
@@ -442,3 +487,45 @@ def select_ids(ids):
     nodes = [n for n in scene_light_nodes() if get_tag(n, UP_ID) in ids]
     rt.select(nodes) if nodes else rt.clearSelection()
     return len(nodes)
+
+
+# ── clean-up ─────────────────────────────────────────────────────────────────
+def cleanup_plan(rig_name, rig=None, roles=None):
+    """Lights of the scene + the name and layer rig.plan_cleanup gives each (see rig.py). Shift-copies
+    and lights of other rigs are included: the clean-up is for the whole scene."""
+    lights = read_lights()
+    in_rig = {l["id"] for l in (rig or {}).get("lights", [])} if rig else None
+    if in_rig is not None:
+        # on the master, every light of the scene is (or will be) the rig's
+        in_rig |= {d["id"] for d in lights if d["id"] and (not d["rig"] or d["rig"].lower() == R.safe_name(rig_name).lower())}
+    rows = R.plan_cleanup(lights, rig_name, roles=roles, in_rig=in_rig)
+    for r in rows:
+        r["_node"] = lights[r["index"]]["_node"]
+    return rows
+
+
+def apply_cleanup(rows, rename_on=True, layer_on=True):
+    """Renames the lights and moves them to their layer (one undo). Returns (renamed, moved, log)."""
+    renamed = moved = 0
+    log = []
+    with pymxs.undo(True, "Light Rig · Clean up"):
+        # two passes, so two lights can swap names
+        tmp = {}
+        if rename_on:
+            for r in rows:
+                n = r["_node"]
+                if str(n.name) != r["new_name"]:
+                    tmp[id(n)] = str(n.name)
+                    n.name = "__lightrig_tmp_%d" % len(tmp)
+            for r in rows:
+                n = r["_node"]
+                if id(n) in tmp:
+                    rename(n, r["new_name"])
+                    renamed += 1
+                    log.append("  %s → %s" % (tmp[id(n)], r["new_name"]))
+        if layer_on:
+            for r in rows:
+                if move_to_layer(r["_node"], r["new_layer"]):
+                    moved += 1
+    log.insert(0, "Clean up — %d renamed, %d moved to their layer" % (renamed, moved))
+    return renamed, moved, log

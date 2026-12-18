@@ -97,6 +97,7 @@ class Node(Obj):
         object.__setattr__(self, "transform", Matrix3())
         object.__setattr__(self, "userprops", {})
         object.__setattr__(self, "target", None)
+        object.__setattr__(self, "layer", DEFAULT_LAYER)
         SCENE.append(self)
 
     @property
@@ -147,7 +148,14 @@ def superClassOf(v):
 
 class _Layer:
     def __init__(self, name): self.name, self.nodes = name, []
-    def addNode(self, n): self.nodes.append(n)
+    def addNode(self, n):
+        old = getattr(n, "layer", None)
+        if old is not None and n in old.nodes:
+            old.nodes.remove(n)
+        self.nodes.append(n); object.__setattr__(n, "layer", self)
+
+
+DEFAULT_LAYER = _Layer("0")
 
 
 class LM:
@@ -263,7 +271,8 @@ check("sync creates 3", c == 3 and u == 0, log)
 k2 = rt.getNodeByName("LGT_key")
 check("key values", k2._p["multiplier"] == 30.0 and k2._p["color"].g == 230 and k2.transform.row4.z == 150)
 check("same id as master", S.get_tag(k2, S.UP_ID) == master_ids["LGT_key"])
-check("new lights on layer", "LGT_SEQ105_INT_noche" in LM.layers and len(LM.layers["LGT_SEQ105_INT_noche"].nodes) == 3)
+check("new lights on the layer they have in the master", all(rt.getNodeByName(x).layer.name == "0" for x in ("LGT_key", "LGT_dome", "LGT_rim"))
+      and "LGT_SEQ105_INT_noche" not in LM.layers)
 r2 = rt.getNodeByName("LGT_rim")
 check("exclude resolved in this shot", list(r2._p["excludeList"]) == [wall2])
 d2 = rt.getNodeByName("LGT_dome")
@@ -345,6 +354,72 @@ check("revert puts key back", k2._p["multiplier"] == 30.0 and k2.transform.row4.
 check("dome untouched (only key synced)", d2._p["multiplier"] == 0.6)
 check("versions listed", [v for v, _ in R.list_versions(root, "SEQ105_INT_noche")] == [1, 2])
 check("rigs listed", R.list_rigs(root) == ["SEQ105_INT_noche"])
+
+# ── 5 · master shot chosen by hand (not the 0000) ────────────────────────────
+seq = os.path.join(tmp, "seq105")
+def root_of(shot): return R.rig_root(os.path.join(seq, shot, "3D", "8_lighting", "3_publish"))
+shots = ["ERSO_5027_0000_WAN", "ERSO_5027_2500_WAN", "ERSO_5027_2600_WAN"]
+check("no mark → the 0000", R.find_master_shot(shots, root_of=root_of) == "ERSO_5027_0000_WAN")
+R.save_rig(root_of("ERSO_5027_0000_WAN"), R.new_rig("SEQ105_INT_noche", []))
+copied = R.set_master(root_of("ERSO_5027_2500_WAN"), "ERSO_5027_2500_WAN", root_of("ERSO_5027_0000_WAN"), "ERSO_5027_0000_WAN")
+check("set master copies the old master's rigs", copied == ["SEQ105_INT_noche_v001.json"], copied)
+check("chosen master wins over the 0000", R.find_master_shot(shots, root_of=root_of) == "ERSO_5027_2500_WAN")
+check("old master keeps its files", os.path.isfile(R.version_path(root_of("ERSO_5027_0000_WAN"), "SEQ105_INT_noche", 1)))
+check("old master has no mark", R.read_master_mark(root_of("ERSO_5027_0000_WAN")) is None)
+R.set_master(root_of("ERSO_5027_2600_WAN"), "ERSO_5027_2600_WAN", root_of("ERSO_5027_2500_WAN"), "ERSO_5027_2500_WAN")
+check("master moved again", R.find_master_shot(shots, root_of=root_of) == "ERSO_5027_2600_WAN"
+      and R.latest(root_of("ERSO_5027_2600_WAN"), "SEQ105_INT_noche") is not None)
+check("no master and no 0000 → None", R.find_master_shot(["A_0100", "A_0200"], root_of=lambda s: os.path.join(tmp, "none", s)) is None)
+
+# ── 6 · clean up on the master, publish, the names reach the other shot ──────
+SCENE.clear(); LM.layers.clear()
+d1 = rt.VRayLight(); d1.name = "VRayLight001"; d1._p["type"] = 1
+k1 = rt.VRayLight(); k1.name = "KeyLight_window"
+f1 = rt.VRayLight(); f1.name = "Fill"
+f2 = rt.VRayLight(); f2.name = "fill copy"
+t1 = rt.Targetobject(); t1.name = "Fill.Target"; f1.target = t1
+rows = S.cleanup_plan("SEQ105 INT noche")
+names = {r["old_name"]: r["new_name"] for r in rows}
+check("clean-up names", names == {"VRayLight001": "LGT_env", "KeyLight_window": "LGT_key_window",
+                                  "Fill": "LGT_fill_01", "fill copy": "LGT_fill_02"}, names)
+for r in rows:
+    if r["old_name"] == "KeyLight_window":
+        idx = r["index"]
+rows = S.cleanup_plan("SEQ105_INT_noche", roles={idx: "rim"})
+check("role chosen by hand", any(r["new_name"] == "LGT_rim_window" for r in rows))
+rows = S.cleanup_plan("SEQ105_INT_noche")
+ren, mov, log = S.apply_cleanup(rows)
+check("clean-up applied", ren == 4 and mov == 4 and f1.name == "LGT_fill_01" and t1.name == "LGT_fill_01.Target", log)
+check("all on LGT_<rig>", all(n.layer.name == "LGT_SEQ105_INT_noche" for n in (d1, k1, f1, f2)) and t1.layer.name == "LGT_SEQ105_INT_noche")
+ren2, mov2, _ = S.apply_cleanup(S.cleanup_plan("SEQ105_INT_noche"))
+check("clean-up twice changes nothing", ren2 == 0 and mov2 == 0)
+# names swap without clashing
+f1.name, f2.name = "LGT_fill_02", "LGT_fill_01"
+S.apply_cleanup(S.cleanup_plan("SEQ105_INT_noche"))
+check("two lights swap names", sorted(n.name for n in (f1, f2)) == ["LGT_fill_01", "LGT_fill_02"])
+root6 = os.path.join(tmp, "r6")
+ver6, p6, _ = S.publish(root6, "SEQ105_INT_noche")
+rig6 = R.load_rig(p6)
+check("rig keeps names and layers", all(l.get("layer") == "LGT_SEQ105_INT_noche" for l in rig6["lights"]))
+ids6 = {n.name: S.get_tag(n, S.UP_ID) for n in (d1, k1, f1, f2)}
+# another shot that synced before the clean-up: old names, layer 0
+SCENE.clear(); LM.layers.clear()
+o1 = rt.VRayLight(); o1.name = "KeyLight_window"; S.set_tag(o1, S.UP_ID, ids6["LGT_key_window"]); S.set_tag(o1, S.UP_RIG, "SEQ105_INT_noche")
+rows = R.diff(rig6, S.read_lights())
+rk = next(r for r in rows if r["id"] == ids6["LGT_key_window"])
+check("old name shows as changed", rk["status"] == R.CHANGED and "name" in rk["changed"] and "layer" in rk["changed"], rk["changed"])
+S.sync(rig6)
+check("sync gives the shot the master's names and layers", o1.name == "LGT_key_window" and o1.layer.name == "LGT_SEQ105_INT_noche"
+      and sorted(n.name for n in SCENE if S.is_light(n)) == ["LGT_env", "LGT_fill_01", "LGT_fill_02", "LGT_key_window"])
+# a rig from before 0.3 (no layer) doesn't move lights between layers
+old_rig = dict(rig6, lights=[dict(l) for l in rig6["lights"]])
+for l in old_rig["lights"]:
+    l.pop("layer", None)
+other = _Layer("MY_LAYER"); other.addNode(o1)
+rows = R.diff(old_rig, S.read_lights())
+check("old rig: layer not compared", "layer" not in next(r for r in rows if r["id"] == ids6["LGT_key_window"])["changed"])
+S.sync(old_rig)
+check("old rig: layer kept", o1.layer.name == "MY_LAYER")
 
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n%d failed" % len(fails) if fails else "\nall passed")

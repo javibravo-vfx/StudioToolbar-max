@@ -1,5 +1,21 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.25.0 — Light Rig 0.3.0
+- **Choose the master shot**: *Make this shot the master* (in the Shot card of any shot that isn't it) makes the open
+  shot the sequence's master, whatever its number. It writes `MASTER.json` in the shot's
+  `3D/8_lighting/3_publish/lightrig/` and copies the old master's rig versions there (nothing overwritten, the old files
+  stay), so every shot finds them. The other shots find the master by that mark; with no mark, the `*_0000*` shot as before.
+  The Shot card says whether the master was *chosen* or *matches *_0000**
+- **Clean up…** (new): one name and one layer for every light of the scene — `LGT_<role>_<what>` (`LGT_key_window`,
+  `LGT_fill_01`, `LGT_env_dome`, `LGT_practical_lamp_desk`), on the layer `LGT_<rig>` (lights only a shot has on
+  `LGT_<rig>_shot`). The role comes from the name (key, fill, rim/back, kick, bounce, spec, env/dome/hdri, sun, sky,
+  practical/lamp) or from the light (dome → env, VRaySun → sun, IES → practical), and can be changed per light in the
+  list. Repeated names get `_01`, `_02`; targets follow (`<name>.Target`). Preview before applying, one undo, running it
+  twice changes nothing
+- **Names and layers travel with the rig**: a published rig stores each light's layer; Sync gives every shot the
+  master's names and layers (a renamed light shows *Changed: name*; Keep as override if a shot must keep its own).
+  Lights created by Sync go straight to their layer. Rigs published before 0.3 have no layer: lights stay where they are
+
 ## v2.24.2
 - **Lighting tasks get a `lightrig` folder**: `8_lighting/1_projects/` is now created with `textures, hdri, lightrig,
   import, refs, cache` — Light Rig keeps each shot's lighting setup there, so it stays with the shot.

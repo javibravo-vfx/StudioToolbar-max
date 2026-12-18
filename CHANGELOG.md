@@ -1,5 +1,23 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.26.0 — Light Rig 0.4.0: key shot, sequence shot, pinned versions
+- **Sequence shot** — the shot that keeps the sequence's rigs (`3D/8_lighting/3_publish/lightrig`): pick it in the
+  *Sequence shot* list of any shot (the `*_0000*` shot by default). Nobody needs to open it. When the sequence has none,
+  the list and Publish… offer to **create it as a shot of the pipeline** (`ERSO_5027_0000_WAN` worked out from the open
+  shot: the shot number becomes zeros; editable) with its lighting task and folders, like the toolbar's + button — or to
+  keep the rigs in the open shot. Changing it copies the rig versions (nothing overwritten)
+- **Working as: Key shot / Shot** (Shot card). *Key shot*: light the base in any shot; what you change is the rig —
+  *Unpublished* in the list, **Publish…** is the main button and sends it to the sequence shot (the rig says which key
+  shot it came from). *Shot*: the shot is pinned to a rig version and **what you change becomes an override on its own**
+  (no Keep as override), saved with the shot; **Sync** is the main button. The mode is saved with the shot
+- **This is the base**: switching a key shot to Shot offers to Publish first, or to keep the unpublished changes as that
+  shot's overrides. Switching back to Key shot keeps or drops the overrides
+- **Pinned versions**: a shot stays on the version it was synced to. When a newer one is published it shows
+  *v004 available — this shot is pinned to v003* and **Update…** lists what changes light by light (and what stays because
+  the shot overrides it) before bringing it in. The version list marks *latest* and *pinned*
+- Opening another .max with the window open reloads it for that shot (mode, version) when the window comes back
+- *Make this shot the master* is replaced by the Sequence shot list; Keep as override is automatic in Shot mode
+
 ## v2.25.0 — Light Rig 0.3.0
 - **Choose the master shot**: *Make this shot the master* (in the Shot card of any shot that isn't it) makes the open
   shot the sequence's master, whatever its number. It writes `MASTER.json` in the shot's

@@ -1,5 +1,17 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.30.1 — Light Rig: lights on the right layer, global ↔ only this shot
+- Fix: in the key shot, Clean up sent new lights (not published yet) to `LGT_<rig>_shot`, and Publish kept that
+  layer in the rig — so every shot put them there too. Now the key shot's Clean up puts them on `LGT_<rig>`, and
+  Publish moves any light it publishes off the `_shot` layer onto the rig's (scene and rig). Publish once more to fix
+  a version that has them on `_shot`
+- **Right-click a light › Only in this shot / Move to the rig · Back to the rig**:
+  key shot — *Only in this shot*: Publish leaves it out (it leaves the rig; other shots see it in Update) · *Move to
+  the rig*: in the next Publish. Shot — *Only in this shot*: a rig light leaves the rig for this shot only, as its
+  own light on the `_shot` layer; Sync doesn't bring the rig's back and it isn't Missing (kept in the shot file) ·
+  *Back to the rig*: the rig's light again, what it changed as overrides. A light of the shot published to the rig
+  moves to the rig's layer. Shown as *Only this shot*
+
 ## v2.30.0 — The sequence's library: HDRIs and light textures kept with the sequence's rigs
 - **Lookdev Rig › Library** has three levels: **Sequence 107 · hdri / lights** (first, and where a shot opens when it
   has files) — kept with the sequence's rigs in `<sequence shot>/3D/8_lighting/3_publish/lightrig/_library/hdri ·

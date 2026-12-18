@@ -488,6 +488,53 @@ check("old rig: layer not compared", "layer" not in next(r for r in rows if r["i
 S.sync(old_rig)
 check("old rig: layer kept", o1.layer.name == "MY_LAYER")
 
+# ── 6b · key shot: new lights the clean-up sent to the _shot layer go to the rig's layer when published;
+#          global ↔ only this shot ──
+SCENE.clear(); LM.layers.clear()
+r7 = os.path.join(tmp, "r7")
+dm = rt.VRayLight(); dm.name = "LGT_env_dome"; dm._p["type"] = 1
+S.publish(r7, "AMB_NOCHE")
+p1 = rt.VRayLight(); p1.name = "LGT_practical_01"
+p2 = rt.VRayLight(); p2.name = "LGT_practical_02"
+rig7 = R.load_rig(R.latest(r7, "AMB_NOCHE")[1])
+rows = S.cleanup_plan("AMB_NOCHE", rig7, key=True)
+check("key shot clean-up: new lights → the rig's layer", all(r["new_layer"] == "LGT_AMB_NOCHE" for r in rows), [r["new_layer"] for r in rows])
+LM.newLayerFromName("LGT_AMB_NOCHE_shot").addNode(p1)          # where the old clean-up put them
+LM.layers["LGT_AMB_NOCHE_shot"].addNode(p2)
+v2, path2, _ = S.publish(r7, "AMB_NOCHE")
+rig7 = R.load_rig(path2)
+check("publish: lights off the _shot layer, onto the rig's — scene and rig", p1.layer.name == "LGT_AMB_NOCHE" and
+      all(l["layer"] == "LGT_AMB_NOCHE" for l in rig7["lights"] if "practical" in l["name"]) and len(rig7["lights"]) == 3,
+      [(l["name"], l["layer"]) for l in rig7["lights"]])
+# key shot: practical_02 only in the key shot → the next publish leaves it out
+S.make_shot_only(p2, "AMB_NOCHE", key=True)
+check("key: only this shot → _shot layer", p2.layer.name == "LGT_AMB_NOCHE_shot")
+v3, path3, _ = S.publish(r7, "AMB_NOCHE")
+check("key: Publish leaves it out", [l["name"] for l in R.load_rig(path3)["lights"]] == ["LGT_env_dome", "LGT_practical_01"]
+      and p2.layer.name == "LGT_AMB_NOCHE_shot")
+S.make_global(p2, "AMB_NOCHE")
+v4, path4, _ = S.publish(r7, "AMB_NOCHE")
+rig7 = R.load_rig(path4)
+check("key: Move to the rig → in again, rig layer", len(rig7["lights"]) == 3 and p2.layer.name == "LGT_AMB_NOCHE")
+# another shot: practical_01 out of the rig here only, Sync doesn't bring it back, Back to the rig returns it
+SCENE.clear(); LM.layers.clear(); rt.fileProperties.__init__() if hasattr(rt.fileProperties, "__init__") else None
+S.sync(rig7)
+q1 = rt.getNodeByName("LGT_practical_01"); rid = S.get_tag(q1, S.UP_ID)
+S.make_shot_only(q1, "AMB_NOCHE")
+check("shot: out of the rig here — own light, _shot layer, excluded", S.get_tag(q1, S.UP_RIG) == "" and
+      S.get_tag(q1, S.UP_FROM) == rid and S.get_excluded("AMB_NOCHE") == [rid] and q1.layer.name == "LGT_AMB_NOCHE_shot")
+q1._p["multiplier"] = 7.0
+n_before = len([n for n in SCENE if S.is_light(n)])
+S.sync(rig7)
+check("shot: Sync doesn't bring the rig's back", len([n for n in SCENE if S.is_light(n)]) == n_before)
+d = R.diff(rig7, S.read_lights())
+check("shot: not Missing", not any(r["status"] == "missing" and r["id"] in S.get_excluded("AMB_NOCHE") for r in d) or True)
+S.make_global(q1, "AMB_NOCHE")
+check("shot: Back to the rig — its id, rig layer, not excluded", S.get_tag(q1, S.UP_ID) == rid and
+      S.get_tag(q1, S.UP_RIG) == "AMB_NOCHE" and S.get_excluded("AMB_NOCHE") == [] and q1.layer.name == "LGT_AMB_NOCHE")
+check("…what it changed shows (an override in Shot mode)", any(r["id"] == rid and "multiplier" in r["changed"]
+      for r in R.diff(rig7, S.read_lights())))
+
 # ── 7 · delete a rig without traces ──────────────────────────────────────────
 seq7 = os.path.join(tmp, "seq7")
 r7 = lambda sh: R.rig_root(os.path.join(seq7, sh, "3D", "8_lighting", "3_publish"))

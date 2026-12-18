@@ -150,6 +150,20 @@ class FakeScene:
         return c, u, ["Synced %s v%03d — %d created, %d updated" % (rig["name"], rig["version"], c, u)]
     UP_VER = "version"
     @classmethod
+    def get_excluded(cls, rig): return json.loads(cls.fp.get("excl_" + rig, "[]"))
+    @classmethod
+    def make_shot_only(cls, node, rig, key=False):
+        if not key and node["rig"]:
+            cls.fp["excl_" + rig] = json.dumps(cls.get_excluded(rig) + [node["id"]]); node["from"] = node["id"]
+            cls.n += 1; node["id"] = "own%04d" % cls.n
+        node.update(rig="", overrides=[], shot_only=True, layer="LGT_%s_shot" % rig)
+    @classmethod
+    def make_global(cls, node, rig):
+        if node.get("from"):
+            cls.fp["excl_" + rig] = json.dumps([i for i in cls.get_excluded(rig) if i != node["from"]])
+            node.update(id=node["from"], rig=rig, version="1"); node["from"] = ""
+        node.update(shot_only=False, layer="LGT_" + rig)
+    @classmethod
     def set_tag(cls, node, key, v): node[key] = str(v)
     @classmethod
     def get_overrides(cls, node): return list(node["overrides"])
@@ -189,7 +203,7 @@ class FakeScene:
                                  render_overrides={k: sc[k] for k in cls.get_render_overrides() if k in sc}, quality=cls.get_quality())
         return R.save_shot_setup(path, data), data
     @classmethod
-    def cleanup_plan(cls, rig_name, rig=None, roles=None):
+    def cleanup_plan(cls, rig_name, rig=None, roles=None, key=False):
         lights = cls.read_lights()
         rows = R.plan_cleanup(lights, rig_name, roles=roles)
         for r in rows:
@@ -678,6 +692,28 @@ check("publish collects: the dome's HDRI → _library/hdri, the softbox → _lib
 check("publish collects: a missing file is reported", any("not found" in l for l in clog), clog)
 check("…and the key shot's lights point at the library", light("LGT_env")["params"]["texmap"]["props"]["HDRIMapName"] == pd)
 check("the _library folder isn't a rig", "_library" not in R.list_rigs(dlg.root))
+dlg.close()
+
+# ── 14 · global ↔ only this shot (right-click) ──
+FakeScene.lights = []; FakeScene.fp = {}; FakeScene.render = fresh_render(1920, 1080)
+dlg = open_shot("ERSO_5027_0300_WAN", seq="107")
+dlg._sync()
+for i in range(dlg.tree.topLevelItemCount()):
+    it = dlg.tree.topLevelItem(i); it.setSelected(it.text(0) == "LGT_key")
+dlg._test_menu = []; dlg._lights_menu(QtCore.QPoint(3, 3))
+check("menu: Only in this shot", "Only in this shot" in dlg._test_menu, dlg._test_menu)
+dlg._test_menu = None
+key_l = light("LGT_key")
+dlg._move_scope([r for r in dlg.rows if r["name"] == "LGT_key"], False)
+check("only in this shot: no Missing row, shown as Only this shot", not any(r["status"] == "missing" for r in dlg.rows)
+      and any(dlg.tree.topLevelItem(i).text(1) == "Only this shot" for i in range(dlg.tree.topLevelItemCount())))
+for i in range(dlg.tree.topLevelItemCount()):
+    it = dlg.tree.topLevelItem(i); it.setSelected(it.text(0) == "LGT_key")
+dlg._test_menu = []; dlg._lights_menu(QtCore.QPoint(3, 3))
+check("menu: Back to the rig", "Back to the rig" in dlg._test_menu, dlg._test_menu)
+dlg._test_menu = None
+dlg._move_scope([r for r in dlg.rows if r["name"] == "LGT_key"], True)
+check("back to the rig: the rig's light again", key_l["rig"] == "SEQ107" and FakeScene.get_excluded("SEQ107") == [])
 dlg.close()
 
 # pictures of the size dialogs

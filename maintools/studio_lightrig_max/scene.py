@@ -34,6 +34,8 @@ if _SHARED not in sys.path:
 from studio_lighting import rig as R      # noqa: E402
 
 UP_ID, UP_RIG, UP_VER, UP_OVR = "lightrig_id", "lightrig_rig", "lightrig_version", "lightrig_overrides"
+UP_ONLY = "lightrig_shot_only"       # "1": a light only this shot has (the key shot doesn't publish it)
+UP_FROM = "lightrig_from"            # the rig light's id a shot took out of the rig for itself
 
 # never stored: follow from other values, or are the node's business
 SKIP_PROPS = {"targetdistance", "target_distance", "nodes", "baseobject"}
@@ -228,6 +230,8 @@ def read_light(node):
         "rig": get_tag(node, UP_RIG),
         "version": get_tag(node, UP_VER),
         "overrides": get_overrides(node),
+        "shot_only": get_tag(node, UP_ONLY) == "1",
+        "from": get_tag(node, UP_FROM),
     }
 
 
@@ -369,9 +373,14 @@ def publish(root, rig_name, nodes=None, source=None, note="", render=None):
     name = R.safe_name(rig_name)
     if nodes is None:
         nodes = [d["_node"] for d in read_lights()
-                 if not d["rig"] or d["rig"].lower() == name.lower()]
+                 if (not d["rig"] or d["rig"].lower() == name.lower()) and not d.get("shot_only")]
     lights = read_lights(nodes)
     log = []
+    shot_layer = R.LAYER_PREFIX + name + "_shot"
+    for d in lights:                     # a light going into the rig lives on the rig's layer, not the shot's
+        if (d.get("layer") or "").lower() == shot_layer.lower():
+            move_to_layer(d["_node"], R.LAYER_PREFIX + name)
+            d["layer"] = R.LAYER_PREFIX + name
     for d in lights:
         if not d["id"]:
             d["id"] = new_id()
@@ -389,6 +398,52 @@ def publish(root, rig_name, nodes=None, source=None, note="", render=None):
         set_render_overrides([k for k in get_render_overrides() if k == RR.RES])   # the rest is the rig now; its own size stays
     log.append("Published %s v%03d — %d lights" % (name, ver, len(lights)))
     return ver, path, log
+
+
+def _excl_key(rig_name):
+    return "lightrig_excluded_" + R.safe_name(rig_name)
+
+
+def get_excluded(rig_name):
+    """Ids of the rig's lights this shot took out of the rig for itself (Only in this shot)."""
+    try:
+        return list(json.loads(_file_prop(_excl_key(rig_name), "[]") or "[]"))
+    except ValueError:
+        return []
+
+
+def set_excluded(rig_name, ids):
+    _set_file_prop(_excl_key(rig_name), json.dumps(sorted(set(ids))))
+
+
+def make_shot_only(node, rig_name, key=False):
+    """A light only this shot has. Key shot: it won't be published (it leaves the rig on the next Publish).
+    Shot: a rig light is taken out of the rig for this shot — a light of its own (Sync doesn't bring the rig's
+    back); Back to the rig returns it."""
+    name = R.safe_name(rig_name)
+    if not key and get_tag(node, UP_RIG).lower() == name.lower() and get_tag(node, UP_ID):
+        rid = get_tag(node, UP_ID)
+        set_excluded(name, get_excluded(name) + [rid])
+        set_tag(node, UP_FROM, rid)
+        set_tag(node, UP_ID, new_id())
+    set_tag(node, UP_RIG, "")
+    set_overrides(node, [])
+    set_tag(node, UP_ONLY, "1")
+    move_to_layer(node, R.LAYER_PREFIX + name + "_shot")
+
+
+def make_global(node, rig_name):
+    """Back to the rig. A light a shot took out of the rig gets its id back (what it changed becomes overrides in
+    Shot mode); in the key shot, a light only it had goes into the next Publish."""
+    name = R.safe_name(rig_name)
+    rid = get_tag(node, UP_FROM)
+    if rid:
+        set_excluded(name, [i for i in get_excluded(name) if i != rid])
+        set_tag(node, UP_ID, rid)
+        set_tag(node, UP_RIG, name)
+        set_tag(node, UP_FROM, "")
+    set_tag(node, UP_ONLY, "")
+    move_to_layer(node, R.LAYER_PREFIX + name)
 
 
 def sync(rig, ids=None, revert=False, shot=None):
@@ -409,10 +464,15 @@ def sync(rig, ids=None, revert=False, shot=None):
         log.append("  ! system units differ from the rig's (%s ×%s) — positions may be off"
                    % (rig["units"].get("type"), rig["units"].get("scale")))
     name, ver = rig["name"], rig.get("version", 0)
+    excl = set(get_excluded(name))
+    if not excl and shot and (shot.get("excluded") or []):
+        excl = set(shot["excluded"]); set_excluded(name, excl)
     with pymxs.undo(True, "Light Rig · Sync %s v%03d" % (name, ver)):
         for rl in rig.get("lights", []):
             if ids is not None and rl["id"] not in ids:
                 continue
+            if rl["id"] in excl:
+                continue                     # this shot has it as its own (Only in this shot)
             node = node_by_id(rl["id"])
             if node is None:
                 cand = rt.getNodeByName(rl.get("name", ""))
@@ -472,6 +532,7 @@ def save_shot(path, rig, shot="", mode=R.SHOT):
     except Exception:  # noqa: BLE001
         rovr, quality = {}, "final"
     data = R.make_shot_setup(rig, lights, shot, mode, render_overrides=rovr, quality=quality)
+    data["excluded"] = get_excluded(rig.get("name", ""))
     return R.save_shot_setup(path, data), data
 
 
@@ -502,7 +563,7 @@ def select_ids(ids):
 
 
 # ── clean-up ─────────────────────────────────────────────────────────────────
-def cleanup_plan(rig_name, rig=None, roles=None):
+def cleanup_plan(rig_name, rig=None, roles=None, key=False):
     """Lights of the scene + the name and layer rig.plan_cleanup gives each (see rig.py). Shift-copies
     and lights of other rigs are included: the clean-up is for the whole scene."""
     lights = read_lights()
@@ -511,8 +572,14 @@ def cleanup_plan(rig_name, rig=None, roles=None):
         # on the master, every light of the scene is (or will be) the rig's
         in_rig |= {d["id"] for d in lights if d["id"] and (not d["rig"] or d["rig"].lower() == R.safe_name(rig_name).lower())}
     rows = R.plan_cleanup(lights, rig_name, roles=roles, in_rig=in_rig)
+    base = R.LAYER_PREFIX + (R.safe_name(rig_name) if rig_name else "rig")
     for r in rows:
-        r["_node"] = lights[r["index"]]["_node"]
+        d = lights[r["index"]]
+        r["_node"] = d["_node"]
+        if d.get("shot_only"):
+            r["new_layer"] = base + "_shot"
+        elif key or in_rig is None:
+            r["new_layer"] = base            # the key shot: everything it publishes is the rig's
     return rows
 
 

@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.30.0"
+VERSION = "2.30.1"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -5942,6 +5942,7 @@ class LightRigDialog(StmToolDialog):
             self.rows = self.R.diff({"name": name, "lights": []}, lights)
         else:
             self.rows = self.R.diff(self.rig, lights)
+        self._drop_excluded()
         # Shot mode, compared with the pinned version: what differs is this shot's — an override on its own
         if self.mode == "shot" and self.rig and self.pinned and int(self.rig.get("version", 0)) == self.pinned:
             auto = [r for r in self.rows if r["status"] == "changed"]
@@ -5949,6 +5950,7 @@ class LightRigDialog(StmToolDialog):
                 try:
                     self.S.keep_overrides(auto)
                     self.rows = self.R.diff(self.rig, self.S.read_lights())
+                    self._drop_excluded()
                     self._save_shot()
                 except Exception as e:
                     print(f"[Light Rig] could not keep the overrides: {e}")
@@ -5976,6 +5978,12 @@ class LightRigDialog(StmToolDialog):
                     diffs = "only in this shot — saved in the shot file"
                 else:
                     diffs = "only in this shot — kept as this shot's own light"
+            sc_ = r.get("scene") or {}
+            if sc_.get("shot_only"):
+                text, col = "Only this shot", "#9a8cc8"
+                diffs = ("from the rig — right-click › Back to the rig returns it" if sc_.get("from") else
+                         "the key shot keeps it, Publish leaves it out — right-click › Move to the rig" if key else
+                         "a light of this shot — right-click › Move to the rig")
             it = QtWidgets.QTreeWidgetItem([r["name"] or "(unnamed)", text, diffs])
             it.setData(0, QtCore.Qt.UserRole, i)
             it.setForeground(1, QtGui.QColor(col))
@@ -6658,6 +6666,41 @@ class LightRigDialog(StmToolDialog):
         c = m.addAction("Keep as this shot's", self._keep_render); c.setEnabled(bool(self._render_keys_selected()))
         self._exec_menu(m, self.rtree, pos)
 
+    def _drop_excluded(self):
+        """Rig lights this shot took for itself aren't Missing."""
+        try:
+            excl = set(self.S.get_excluded(self.cb_rig.currentText().strip()))
+        except Exception:
+            excl = set()
+        if excl:
+            self.rows = [r for r in self.rows if not (r["status"] == "missing" and r["id"] in excl)]
+
+    def _move_scope(self, rows, to_rig):
+        """Global ↔ only this shot (see scene.make_shot_only / make_global)."""
+        name = self.cb_rig.currentText().strip()
+        if not name or not rows:
+            return
+        key = self.mode == "key"
+        if not to_rig and not key and any(r.get("rig") for r in rows):
+            if not getattr(self, "_test_confirm", None) and QtWidgets.QMessageBox.question(self, "Light Rig",
+                    f"Take {', '.join(r['name'] for r in rows[:4])} out of the rig for this shot only?\n\n"
+                    "It stays here as this shot's own light (on the _shot layer); Sync doesn't bring the rig's back. "
+                    "Right-click › Back to the rig returns it.",
+                    QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
+                return
+        with pymxs.undo(True, "Light Rig · " + ("to the rig" if to_rig else "only this shot")):
+            for r in rows:
+                nd = r["scene"]["_node"]
+                if to_rig:
+                    self.S.make_global(nd, name)
+                else:
+                    self.S.make_shot_only(nd, name, key=key)
+        self._save_shot()
+        self._refresh_diff()
+        self.sum_lbl.setText(f"{len(rows)} light(s) " + (
+            ("back to the rig" if not key else "go into the next Publish, on the rig's layer") if to_rig else
+            ("only in the key shot — Publish leaves them out" if key else "only in this shot now")))
+
     def _lights_menu(self, pos):
         rows = [r for r in self._selected_rows() if r.get("scene")]
         m = self._menu()
@@ -6668,6 +6711,19 @@ class LightRigDialog(StmToolDialog):
         a.setEnabled(bool(pub) and self.rig is not None and self.mode == "shot")
         b = m.addAction("Copy to shots…", lambda: self._copy_to(rows))
         b.setEnabled(bool(rows) and bool(self.ctx))
+        m.addSeparator()
+        only = [r for r in rows if r["scene"].get("shot_only")]
+        glob = [r for r in rows if not r["scene"].get("shot_only")]
+        key = self.mode == "key"
+        back = [r for r in only if key or r["scene"].get("from")]
+        c = m.addAction("Back to the rig" if any(r["scene"].get("from") for r in back) else "Move to the rig",
+                        lambda: self._move_scope(back, True))
+        c.setEnabled(bool(back))
+        c.setToolTip("Key shot: it goes into the next Publish, on the rig's layer. Shot: the rig's light again")
+        d = m.addAction("Only in this shot", lambda: self._move_scope(glob, False))
+        d.setEnabled(bool(glob) and self.rig is not None or (key and bool(glob)))
+        d.setToolTip("Key shot: Publish leaves it out (it leaves the rig). Shot: out of the rig here only — "
+                     "this shot's own light, on the _shot layer")
         self._exec_menu(m, self.tree, pos)
 
     def _publish_piece(self, lights=None, rkeys=None):
@@ -6721,6 +6777,7 @@ class LightRigDialog(StmToolDialog):
             for d in self.S.read_lights():
                 if d.get("id") in {x["id"] for x in picked}:
                     self.S.tag_published(d["_node"], name, ver)
+                    self.S.make_global(d["_node"], name)          # the rig's now: off the _shot layer
                 elif (d.get("rig") or "").lower() == name.lower():
                     self.S.set_tag(d["_node"], self.S.UP_VER, ver)
             if rkeys:
@@ -7134,9 +7191,11 @@ class LightRigDialog(StmToolDialog):
                 return False
             name = self.R.safe_name(text)
         rows = self._selected_rows()
-        nodes = [r["scene"]["_node"] for r in rows if r.get("scene") and r["scene"].get("_node")] if rows else None
+        nodes = [r["scene"]["_node"] for r in rows if r.get("scene") and r["scene"].get("_node")
+                 and not r["scene"].get("shot_only")] if rows else None
         count = len(nodes) if nodes is not None else sum(
-            1 for r in self.rows if r.get("scene") and (not r["scene"].get("rig") or r["scene"]["rig"].lower() == name.lower()))
+            1 for r in self.rows if r.get("scene") and not r["scene"].get("shot_only")
+            and (not r["scene"].get("rig") or r["scene"]["rig"].lower() == name.lower()))
         if nodes is not None and not nodes:
             QtWidgets.QMessageBox.warning(self, "Light Rig · Publish", "The selected rows have no light in this shot."); return False
         last = self.R.latest(self.root, name)
@@ -7267,7 +7326,7 @@ class LightRigCleanupDialog(StmToolDialog):
 
     def _plan(self):
         try:
-            self.rows = self.S.cleanup_plan(self.rig_name, self.lr.rig, self.roles)
+            self.rows = self.S.cleanup_plan(self.rig_name, self.lr.rig, self.roles, key=self.lr.mode == "key")
         except Exception as e:
             self.rows = []
             self.sum.setText(f"Could not read the lights: {e}")

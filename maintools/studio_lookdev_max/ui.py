@@ -496,6 +496,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         if self._mode not in (MODE_HDRI, MODE_LIGHTS):
             self._mode = MODE_HDRI
         self._project = _project_hdri_dir()
+        self._seq_ctx = self._seq_context()
         if self._lights():
             self._ensure_lights_dir()
         self._root = self._default_root()
@@ -536,9 +537,52 @@ class LookdevRigDialog(QtWidgets.QDialog):
         return "light textures" if self._lights() else "HDRIs"
 
     def _default_root(self):
+        """The sequence's library when it has files, else the shot's folder, else the last library picked."""
+        seq = self._seq_dir()
+        if seq and os.path.isdir(seq) and any(not f.startswith("_") for f in os.listdir(seq)):
+            return seq
         if not self._lights() and self._project:
             return self._project
+        if self._lights() and self._shot_dir():
+            return self._shot_dir()
         return self._chosen_library()
+
+    # -- the sequence's library (with its rigs) and the shot's folders ------
+
+    def _seq_context(self):
+        try:
+            from . import seqlib
+            return seqlib.context()
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _seq_dir(self):
+        if not self._seq_ctx:
+            return None
+        from . import seqlib
+        return seqlib.sequence_dir("lights" if self._lights() else "hdri", self._seq_ctx)
+
+    def _is_seq(self, folder):
+        d = self._seq_dir()
+        return bool(d) and _same_path(folder, d)
+
+    def _shot_dir(self, create=False):
+        """This shot's folder of the mode: <folder of the .max>\\hdri or \\lights."""
+        if not self._lights():
+            return self._project or (_project_hdri_dir(create=True) if create else None)
+        from . import seqlib
+        return seqlib.shot_lights_dir(_scene_dir(), create=create)
+
+    def _is_shot(self, folder):
+        d = self._shot_dir()
+        return bool(d) and _same_path(folder, d)
+
+    def _used_files(self):
+        try:
+            from . import seqlib
+            return seqlib.used_files(self._seq_ctx) if self._seq_ctx else set()
+        except Exception:  # noqa: BLE001
+            return set()
 
     def _load_recent(self):
         try:
@@ -605,6 +649,17 @@ class LookdevRigDialog(QtWidgets.QDialog):
         follows it, and becomes the current one when it exists.
         Returns True when the current library changed.
         """
+        ctx = self._seq_context()
+        if (ctx or {}).get("rig_root") != (self._seq_ctx or {}).get("rig_root"):
+            was_seq = self._is_seq(self._root) or self._is_shot(self._root)
+            self._seq_ctx = ctx
+            self._project = _project_hdri_dir()
+            before = self._root
+            if was_seq or self._seq_dir():
+                self._root = self._default_root()
+            if not os.path.isdir(self._root):
+                self._root = self._studio_dir()
+            return not _same_path(before, self._root)
         proj = _project_hdri_dir()
         if _same_path(proj or "", self._project or ""):
             return False
@@ -626,7 +681,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         if e.type() == QtCore.QEvent.ActivationChange and self.isActiveWindow() \
                 and not self._loading and self._sync_project():
             self.refresh()
-            self._status("Library: project hdri  ·  %s" % self._root, C_OK)
+            self._status("Library: %s  ·  %s" % (self._library_name(self._root), self._root), C_OK)
 
     # -- UI -----------------------------------------------------------------
 
@@ -1398,6 +1453,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
                        "Drag it onto a Bitmap / VRayBitmap map slot · right-click › Apply on selected light")
             self._fill_sidebar()
             self.grid.clear()
+            used = self._used_files()
             for h in self._hdris:
                 pm = QtGui.QPixmap(h.thumb) if h.thumb else QtGui.QPixmap()
                 if pm.isNull():
@@ -1406,6 +1462,9 @@ class LookdevRigDialog(QtWidgets.QDialog):
                 it.setData(QtCore.Qt.UserRole, h.name)
                 it.setData(_HdriGrid.PATH_ROLE, h.path)
                 it.setToolTip(tip % (h.label, h.path))
+                if os.path.normcase(os.path.normpath(h.path)) in used:
+                    it.setText("● " + h.label)
+                    it.setToolTip("Used by the sequence's rig\n" + it.toolTip())
                 it.setTextAlignment(QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop)
                 self.grid.addItem(it)
             if not self._hdris:
@@ -1696,48 +1755,49 @@ class LookdevRigDialog(QtWidgets.QDialog):
                          "(V-Ray Plane / Disc / Sphere / Mesh, Arnold Quad / Disk / Cylinder / Mesh…)")
             m.addAction("Copy path", lambda: (QtWidgets.QApplication.clipboard().setText(os.path.normpath(h.path)),
                                               self._status("Path copied: %s" % h.path)))
+        else:
+            m.addAction("Build rig with this HDRI", self.on_build)
+            a = m.addAction("Use on the rig", lambda: self.on_hdri_changed(force=True))
+            a.setEnabled(builder.hdri_state() is not None)
             m.addSeparator()
-            m.addAction("Show in folder", lambda: self._reveal(h.path))
-            m.exec(self.grid.viewport().mapToGlobal(pos))
-            return
-        m.addAction("Build rig with this HDRI", self.on_build)
-        a = m.addAction("Use on the rig", lambda: self.on_hdri_changed(force=True))
-        a.setEnabled(builder.hdri_state() is not None)
+            # the library as a collection for any dome in the scene, rig or not
+            a = m.addAction("Apply on selected light", lambda: self.on_apply_to_selection(h))
+            a.setEnabled(any(builder._dome_kind(n) for n in rt.selection))
+            a.setToolTip("Puts this HDRI on the selected dome lights (V-Ray, Arnold, or any light with a texture)")
+            m.addAction("Copy path", lambda: (QtWidgets.QApplication.clipboard().setText(os.path.normpath(h.path)),
+                                              self._status("Path copied: %s" % h.path)))
         m.addSeparator()
-        # the library as a collection for any dome in the scene, rig or not
-        a = m.addAction("Apply on selected light", lambda: self.on_apply_to_selection(h))
-        a.setEnabled(any(builder._dome_kind(n) for n in rt.selection))
-        a.setToolTip("Puts this HDRI on the selected dome lights (V-Ray, Arnold, or any light with a texture)")
-        m.addAction("Copy path", lambda: (QtWidgets.QApplication.clipboard().setText(os.path.normpath(h.path)),
-                                          self._status("Path copied: %s" % h.path)))
-        if not self._is_project(self._root):
-            # keep the HDRI with the shot: copy it into <folder of the .max>\hdri
-            m.addSeparator()
-            saved = bool(_scene_dir())
-            dest = self._project or (os.path.join(_scene_dir(), core.PROJECT_HDRI_DIRNAME)
-                                     if saved else "")
-            tip = ("Copies it to %s" % dest) if saved else "Save the scene first: the copy goes next to the .max"
-            a = m.addAction("Copy to project hdri", lambda: self.on_copy_to_project(h))
-            a.setEnabled(saved)
-            a.setToolTip(tip)
-            a = m.addAction("Copy to project and use on the rig",
-                            lambda: self.on_copy_to_project(h, use=True))
-            a.setEnabled(saved and builder.hdri_state() is not None)
-            a.setToolTip(tip + "\nand points the rig's dome at the copy (rotation and EV stay)")
+        # the sequence keeps what matters for it; a shot gets a copy only when it wants its own
+        seq = self._seq_dir()
+        a = m.addAction("Add to the sequence", lambda: self.on_copy_to(h, "seq"))
+        a.setEnabled(bool(seq) and not self._is_seq(self._root))
+        a.setToolTip(("Copies it to the sequence's library (with its rigs), for every shot:\n%s" % seq) if seq else
+                     "Save the scene in a shot of the pipeline with a sequence shot (Light Rig)")
+        saved = bool(_scene_dir())
+        a = m.addAction("Copy into this shot", lambda: self.on_copy_to(h, "shot"))
+        a.setEnabled(saved and not self._is_shot(self._root))
+        a.setToolTip("Only when this shot wants its own variant: copies it next to the .max (%s)" %
+                     ("hdri" if not self._lights() else "lights") if saved else "Save the scene first")
+        if not self._lights():
+            a = m.addAction("Copy into this shot and use on the rig", lambda: self.on_copy_to(h, "shot", use=True))
+            a.setEnabled(saved and not self._is_shot(self._root) and builder.hdri_state() is not None)
         m.addSeparator()
         m.addAction("Show in folder", lambda: self._reveal(h.path))
         m.exec(self.grid.viewport().mapToGlobal(pos))
 
-    def on_copy_to_project(self, h, use=False):
-        """Copies the HDRI (+ preview, sidecar, .tx) into the shot's hdri folder."""
+    def on_copy_to(self, h, where, use=False):
+        """Copies an HDRI / light texture (+ preview, sidecar, .tx) to the sequence's library or into the shot."""
         try:
-            dest = self._project or _project_hdri_dir(create=True)
+            dest = self._seq_dir() if where == "seq" else self._shot_dir(create=True)
+            if dest and where == "seq":
+                os.makedirs(dest, exist_ok=True)
         except OSError as exc:
-            self._status("Copy to project: %s" % exc, C_ERR)
+            self._status("Copy: %s" % exc, C_ERR)
             return
         if not dest:
-            self._status("Save the scene first: the copy goes next to the .max", C_WARN)
+            self._status("Save the scene in a shot of the pipeline first", C_WARN)
             return
+        name = "the sequence" if where == "seq" else "this shot"
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
             try:
@@ -1745,22 +1805,22 @@ class LookdevRigDialog(QtWidgets.QDialog):
             except FileExistsError as exc:
                 QtWidgets.QApplication.restoreOverrideCursor()
                 r = QtWidgets.QMessageBox.question(
-                    self, "Copy to project",
-                    "There is already a different %s in\n%s\n\nReplace it?"
-                    % (os.path.basename(str(exc)), dest))
+                    self, "Copy to %s" % name,
+                    "There is already a different %s in\n%s\n\nReplace it?" % (os.path.basename(str(exc)), dest))
                 QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
                 if r != QtWidgets.QMessageBox.Yes:
-                    self._status("Copy to project: cancelled", C_WARN)
+                    self._status("Copy: cancelled", C_WARN)
                     return
                 copy, done = core.copy_hdri(h, dest, overwrite=True)
         except Exception as exc:  # noqa: BLE001
-            self._status("Copy to project: %s" % exc, C_ERR)
+            self._status("Copy: %s" % exc, C_ERR)
             return
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-        self._project = dest
+        if where == "shot" and not self._lights():
+            self._project = dest
         self._fill_library_combo()
-        msg = ("%s copied to project hdri" if done else "%s is already in project hdri") % h.label
+        msg = ("%s copied to %s" if done else "%s is already in %s") % (h.label, name)
         if use:
             try:
                 builder.set_hdri(copy, keep_adjustments=True)
@@ -1771,6 +1831,10 @@ class LookdevRigDialog(QtWidgets.QDialog):
                 self._status("%s  ·  rig: %s" % (msg, exc), C_ERR)
                 return
         self._status("%s  ·  %s" % (msg, copy.path), C_OK)
+
+    def on_copy_to_project(self, h, use=False):
+        """Copies the HDRI (+ preview, sidecar, .tx) into the shot's hdri folder (kept for older callers)."""
+        return self.on_copy_to(h, "shot", use=use)
 
     def _selected_domes(self):
         """Dome lights of the scene in the selection (not the rig's: that one follows the rig's HDRI)."""
@@ -2224,19 +2288,35 @@ class LookdevRigDialog(QtWidgets.QDialog):
 
     # -- libraries ----------------------------------------------------------
 
+    def _library_name(self, folder):
+        if self._is_seq(folder):
+            return "Sequence %s" % self._seq_ctx["seq"]
+        if self._is_shot(folder):
+            return "Shot · %s" % ("lights" if self._lights() else "hdri")
+        if core.is_default_library(folder):
+            return self._studio_label()
+        return folder
+
     def _fill_library_combo(self):
+        """Sequence (its rigs' library) · Shot (next to the .max) · Studio · recent folders · Browse…"""
         cb = self.cmb_library
         cb.blockSignals(True)
         cb.clear()
-        project = self._project and not self._lights()
-        if project:
-            cb.addItem("Project · hdri", self._project)
-            cb.setItemData(0, "HDRIs of this shot (next to the .max):\n%s" % self._project,
-                           QtCore.Qt.ToolTipRole)
+        kind = "lights" if self._lights() else "hdri"
+        seq = self._seq_dir()
+        if seq:
+            cb.addItem("Sequence %s · %s" % (self._seq_ctx["seq"], kind), seq)
+            cb.setItemData(cb.count() - 1, "What matters for the sequence — kept with its rigs in %s\n%s\n"
+                           "Light Rig's Publish collects the files its lights use here"
+                           % (self._seq_ctx["seq_shot"], seq), QtCore.Qt.ToolTipRole)
+        shot = self._shot_dir()
+        if shot:
+            cb.addItem("Shot · %s" % kind, shot)
+            cb.setItemData(cb.count() - 1, "This shot's own (next to the .max):\n%s" % shot, QtCore.Qt.ToolTipRole)
         cb.addItem(self._studio_label(), self._studio_dir())
         cb.setItemData(cb.count() - 1, self._studio_dir(), QtCore.Qt.ToolTipRole)
         for p in self._recent:
-            if not core.is_default_library(p) and not self._is_project(p):
+            if not core.is_default_library(p) and not self._is_project(p) and not self._is_seq(p) and not self._is_shot(p):
                 cb.addItem(_short_path(p), p)
                 cb.setItemData(cb.count() - 1, p, QtCore.Qt.ToolTipRole)
         cb.insertSeparator(cb.count())
@@ -2245,7 +2325,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
             cb.addItem("Clear recent folders", "__clear__")
         i = cb.findData(self._root)
         if i < 0:
-            i = 2 if project else 1
+            i = int(bool(seq)) + int(bool(shot)) + 1
             cb.insertItem(i, _short_path(self._root), self._root)
         cb.setCurrentIndex(i)
         cb.blockSignals(False)
@@ -2276,8 +2356,8 @@ class LookdevRigDialog(QtWidgets.QDialog):
             self._status("Folder not found: %s" % folder, C_ERR)
             return
         self._root = folder
-        if self._is_project(folder) and not self._lights():
-            save_settings(filter=FILTER_ALL)         # the shot's folder is never remembered
+        if (self._is_project(folder) and not self._lights()) or self._is_seq(folder) or self._is_shot(folder):
+            save_settings(filter=FILTER_ALL)         # the sequence's / shot's folders are never remembered
         else:
             if not core.is_default_library(folder):
                 self._recent = [folder] + [p for p in self._recent
@@ -2295,8 +2375,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
             self.refresh()
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-        name = self._studio_label() if core.is_default_library(folder) else \
-            "project hdri  ·  %s" % folder if self._is_project(folder) and not self._lights() else folder
+        name = self._library_name(folder)
         self._status("Library: %s  ·  %d %s" % (name, len(self._hdris), self._noun()), C_OK)
 
     def on_build(self):

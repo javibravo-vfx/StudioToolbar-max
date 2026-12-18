@@ -1,5 +1,19 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.30.0 — The sequence's library: HDRIs and light textures kept with the sequence's rigs
+- **Lookdev Rig › Library** has three levels: **Sequence 107 · hdri / lights** (first, and where a shot opens when it
+  has files) — kept with the sequence's rigs in `<sequence shot>/3D/8_lighting/3_publish/lightrig/_library/hdri ·
+  lights` · **Shot · hdri / lights** (next to the .max; was "Project · hdri"; light textures get `lights`) ·
+  **Studio** and any folder as before
+- **Right-click** any HDRI or light texture: **Add to the sequence** (every shot sees it) · **Copy into this shot**
+  (only when the shot wants its own variant — in Light Rig's Shot mode, using it becomes the shot's override) ·
+  *Copy into this shot and use on the rig*. Previews, sidecar and .tx go with it
+- Files the sequence's rig uses are marked **●** in the grid
+- **Light Rig · Publish collects** the HDRIs (dome lights) and textures (area lights) its lights use into the
+  sequence's library and points the version there — shots don't depend on the NAS or the studio library staying
+  where they were. The key shot's lights follow; a missing file is reported. Shots read from the sequence: nothing
+  is copied into every shot
+
 ## v2.29.4 — Lookdev Rig · Shading: Make materials local keeps the names
 - Fix: the local copies took the source's name in the XRef file (or Max's copy renamed them); they keep the name the
   material has in this scene. If a name can't be set it says so in the Listener

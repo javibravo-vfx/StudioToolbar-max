@@ -652,6 +652,34 @@ check("update à la carte: the light comes, the ZDepth doesn't", any(d["name"] =
       and not any(p["name"] == "VRayZDepth" for p in FakeScene.render["passes"]) and dlg.pinned == R.latest(dlg.root, "SEQ107")[0])
 dlg.close()
 
+# ── 13 · Publish collects the textures its lights use into the sequence's library ──
+FakeScene.lights = []; FakeScene.fp = {}; FakeScene.render = fresh_render(1920, 1080)
+dlg = open_shot("ERSO_5027_0200_WAN", seq="107")
+nas = os.path.join(ROOT, "NAS", "hdri"); os.makedirs(nas, exist_ok=True)
+src_hdri = os.path.join(nas, "night_city_8k.exr"); open(src_hdri, "wb").write(b"exr")
+src_box = os.path.join(nas, "softbox_strip.exr"); open(src_box, "wb").write(b"exr")
+dome = L("LGT_env", 1.0, (0, 0, 0)); dome["class"] = "VRayLight"; dome["params"]["type"] = 1   # V-Ray dome
+dome["params"]["texmap"] = {"map": "VRayBitmap", "mapname": "dome_map", "props": {"HDRIMapName": src_hdri}}
+box = L("LGT_kick", 2.0, (1, 0, 0)); box["params"]["texmap"] = {"map": "Bitmaptexture", "props": {"fileName": src_box}}
+lost = L("LGT_lost", 1.0, (2, 0, 0)); lost["params"]["texmap"] = {"map": "Bitmaptexture", "props": {"fileName": "Z:/gone/x.exr"}}
+for i_, d_ in enumerate((dome, box, lost)):
+    d_["id"] = "tx%d" % i_
+FakeScene.lights = [dome, box, lost]
+rig = R.new_rig("SEQ107", FakeScene.lights)
+ver, path = R.save_rig(dlg.root, rig)
+clog = dlg._collect_library(path)
+newrig = R.load_rig(path)
+lib = os.path.join(dlg.root, "_library")
+pd = next(l for l in newrig["lights"] if l["name"] == "LGT_env")["params"]["texmap"]["props"]["HDRIMapName"]
+pb = next(l for l in newrig["lights"] if l["name"] == "LGT_kick")["params"]["texmap"]["props"]["fileName"]
+check("publish collects: the dome's HDRI → _library/hdri, the softbox → _library/lights",
+      os.path.isfile(os.path.join(lib, "hdri", "night_city_8k.exr")) and os.path.isfile(os.path.join(lib, "lights", "softbox_strip.exr"))
+      and os.path.dirname(pd) == os.path.join(lib, "hdri") and os.path.dirname(pb) == os.path.join(lib, "lights"), clog)
+check("publish collects: a missing file is reported", any("not found" in l for l in clog), clog)
+check("…and the key shot's lights point at the library", light("LGT_env")["params"]["texmap"]["props"]["HDRIMapName"] == pd)
+check("the _library folder isn't a rig", "_library" not in R.list_rigs(dlg.root))
+dlg.close()
+
 # pictures of the size dialogs
 dlg = open_shot("ERSO_5027_0500_WAN", seq="107")
 dlg._test_standard = None

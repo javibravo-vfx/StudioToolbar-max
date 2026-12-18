@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.29.4"
+VERSION = "2.30.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -7159,6 +7159,9 @@ class LightRigDialog(StmToolDialog):
                                                           render=render))
         if not out:
             return False
+        clog = self._collect_library(out[1])
+        if clog:
+            out = (out[0], out[1], out[2] + clog)
         self.cb_rig.blockSignals(True)
         if self.cb_rig.findText(name) < 0:
             self.cb_rig.addItem(name)
@@ -7168,6 +7171,46 @@ class LightRigDialog(StmToolDialog):
         self._save_shot()
         self._report(out[2])
         return True
+
+    def _collect_library(self, path):
+        """The HDRIs and light textures the new version uses go to the sequence's library
+        (lightrig/_library/hdri · lights) and the version points there; the key shot's lights follow."""
+        try:
+            from studio_lighting import library as L
+        except Exception:
+            return []
+        try:
+            from studio_lookdev import core as LDC
+            def copy_file(src, dest):
+                return LDC.copy_hdri(LDC.hdri_from_path(src, os.path.dirname(src)), dest, overwrite=False)[0].path
+        except Exception:
+            copy_file = None
+        rig = self.R.load_rig(path)
+        if not L.texture_refs(rig):
+            return []
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            def safe_copy(src, dest):
+                try:
+                    return copy_file(src, dest) if copy_file else None
+                except FileExistsError:                  # another file of that name is there: keep both
+                    base, ext = os.path.splitext(os.path.basename(src))
+                    alt = os.path.join(dest, f"{base}_{abs(hash(os.path.normcase(src))) % 10000:04d}{ext}")
+                    import shutil
+                    if not os.path.isfile(alt):
+                        shutil.copy2(src, alt)
+                    return alt
+            new, log = L.collect(rig, self.root, copy_file=safe_copy if copy_file else None)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        if new != rig:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(new, f, indent=1, ensure_ascii=False)
+            try:
+                self.S.sync(new)                          # the key shot's lights use the library's files
+            except Exception as e:
+                log.append(f"  ! the key shot's lights still point at the old files: {e}")
+        return log
 
     def _open_folder(self):
         if not self.root:

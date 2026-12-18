@@ -863,7 +863,7 @@ if _QtW is not None:
     cb = dlg.cmb_library
     labels = [cb.itemText(i) for i in range(cb.count())]
     check("dialog: Project · hdri first in the dropdown and current",
-          labels[0] == "Project · hdri" and cb.currentIndex() == 0 and ui._same_path(dlg._root, proj), labels)
+          labels[0] == "Shot · hdri" and cb.currentIndex() == 0 and ui._same_path(dlg._root, proj), labels)
     check("dialog: studio library and the NAS still there",
           "Studio library" in labels and any(cb.itemData(i) == ext for i in range(cb.count())),
           (labels, dlg._recent))
@@ -890,7 +890,7 @@ if _QtW is not None:
     h = next(x for x in dlg._hdris if x.name == "top")
     dlg.on_copy_to_project(h)
     check("dialog: Copy to project creates hdri and copies the file",
-          os.path.isfile(os.path.join(shot3, "hdri", "top.exr")) and cb.itemText(0) == "Project · hdri"
+          os.path.isfile(os.path.join(shot3, "hdri", "top.exr")) and cb.itemText(0) == "Shot · hdri"
           and ui._same_path(dlg._root, ext), dlg._history[-1:] if hasattr(dlg, "_history") else "")
     rt.selection = [asset]
     builder.build(h)
@@ -990,7 +990,7 @@ if _QtW is not None:
     cb = dlg.cmb_library
     check("dialog lights: Studio lights first and current, no project entry",
           cb.itemText(0) == "Studio lights" and ui._same_path(dlg._root, lights_dir)
-          and "Project · hdri" not in [cb.itemText(i) for i in range(cb.count())])
+          and "Shot · hdri" not in [cb.itemText(i) for i in range(cb.count())])
     check("dialog lights: lists the light textures",
           sorted(x.name for x in dlg._hdris) == ["softbox_square", "strip_1x4"]
           and dlg.sidebar.item(0).text().startswith("All lights")
@@ -1020,7 +1020,7 @@ if _QtW is not None:
     check("dialog lights: reopens in Lights mode", dlg2._lights() and ui._same_path(dlg2._root, lights_dir))
     dlg2.set_mode(ui.MODE_HDRI)
     check("dialog lights: back to HDRI → project hdri again",
-          ui._same_path(dlg2._root, os.path.join(shot3, "hdri")) and dlg2.cmb_library.itemText(0) == "Project · hdri")
+          ui._same_path(dlg2._root, os.path.join(shot3, "hdri")) and dlg2.cmb_library.itemText(0) == "Shot · hdri")
     dlg2.close()
     builder.remove_rig()
 
@@ -1106,6 +1106,42 @@ if _QtW is not None:
     dlg3.on_reset()
     check("dialog reset: works with no rig", dlg3.row_orbit.value() == 0 and "next Build" in dlg3._history[-1][1])
     dlg3.close()
+    # the sequence's library: kept with the sequence's rigs, first in the dropdown, files the rig uses marked
+    from studio_lookdev_max import seqlib
+    rig_root = os.path.join(tmp, "VFX-MOR", "101", "000", "3D", "8_lighting", "3_publish", "lightrig")
+    seq_hdri = os.path.join(rig_root, "_library", "hdri")
+    os.makedirs(seq_hdri, exist_ok=True)
+    open(os.path.join(seq_hdri, "night_street.exr"), "wb").close()
+    os.makedirs(os.path.join(rig_root, "SEQ101"), exist_ok=True)
+    with open(os.path.join(rig_root, "SEQ101", "SEQ101_v001.json"), "w") as f:
+        json.dump({"schema": "studio_lightrig/1", "name": "SEQ101", "version": 1, "lights": [
+            {"id": "d1", "name": "LGT_env", "class": "VRayLight",
+             "params": {"texmap": {"map": "VRayBitmap", "props": {"HDRIMapName": os.path.join(seq_hdri, "night_street.exr")}}}}]}, f)
+    _ctx0 = seqlib.context
+    seqlib.context = lambda: {"seq": "101", "shot": "030", "seq_shot": "000", "rig_root": rig_root}
+    rt.maxFilePath = shot3 + os.sep
+    dlg5 = ui.LookdevRigDialog()
+    labels = [dlg5.cmb_library.itemText(i) for i in range(dlg5.cmb_library.count())]
+    check("library: Sequence first and current, then Shot", labels[0] == "Sequence 101 · hdri" and labels[1] == "Shot · hdri"
+          and ui._same_path(dlg5._root, seq_hdri), labels)
+    check("library: the file the rig uses is marked", dlg5.grid.item(0).text() == "● night_street",
+          dlg5.grid.item(0).text())
+    if os.environ.get("LOOKDEV_SHOTS"):
+        dlg5.resize(1180, 600); dlg5.show(); dlg5.tabs.setCurrentIndex(1); app.processEvents()
+        dlg5.grab().save(os.environ["LOOKDEV_SHOTS"] + "seqlib.png")
+    dlg5.set_library(hdri_dir)
+    h = next(x for x in dlg5._hdris if x.name == "studio_a")
+    dlg5.on_copy_to(h, "seq")
+    check("library: Add to the sequence copies it there", os.path.isfile(os.path.join(seq_hdri, "studio_a.exr")))
+    dlg5.set_mode(ui.MODE_LIGHTS)
+    labels = [dlg5.cmb_library.itemText(i) for i in range(dlg5.cmb_library.count())]
+    check("library lights: Sequence entry too", labels[0] == "Sequence 101 · lights", labels)
+    lt = dlg5._hdris[0] if dlg5._hdris else None
+    if lt is not None:
+        dlg5.on_copy_to(lt, "shot")
+        check("library lights: Copy into this shot makes <shot>/lights", os.path.isfile(os.path.join(shot3, "lights", os.path.basename(lt.path))))
+    dlg5.close()
+    seqlib.context = _ctx0
     # the three tabs: Shading · Library · Turntable
     dlg4 = ui.LookdevRigDialog()
     check("tabs: Shading, Library, Turntable", [dlg4.tabs.tabText(i) for i in range(dlg4.tabs.count())] ==

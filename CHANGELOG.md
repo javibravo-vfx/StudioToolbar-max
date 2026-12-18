@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.29.4 — Lookdev Rig · Shading: Make materials local keeps the names
+- Fix: the local copies took the source's name in the XRef file (or Max's copy renamed them); they keep the name the
+  material has in this scene. If a name can't be set it says so in the Listener
+
 ## v2.29.3 — Lookdev Rig · Shading: XRef materials
 - An asset whose materials come from an **XRef** (XRef Material, also inside a Multi/Sub) shows a warning: they're
   read-only, so they can't be compared, published or synced. **Make materials local** turns each into a local copy

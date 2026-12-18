@@ -198,11 +198,17 @@ def make_local(asset):
             log.append("  ! %s: its source can't be read (is the XRef file reachable?)" % xm.name)
             made[k] = None
             return None
+        want = str(xm.name) or str(_get(xm, "srcItemName") or "") or str(src.name)   # the name this scene shows
         loc = rt.copy(src)
-        try:
-            loc.name = str(src.name)
-        except Exception:  # noqa: BLE001
-            pass
+        for setter in (lambda: setattr(loc, "name", want), lambda: rt.setProperty(loc, "name", want)):
+            try:
+                setter()
+                if str(loc.name) == want:
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+        if str(loc.name) != want:
+            log.append("  ! %s: could not keep its name (now %s)" % (want, loc.name))
         made[k] = loc
         log.append("  %s: local now" % loc.name)
         return loc

@@ -336,6 +336,20 @@ check("made local: 2 copies, instances kept, names kept", n == 2 and xs[0].mater
       and xs[0].material.CLASS == "VRayMtl" and xs[0].material.name == "AMB_body_MTL"
       and xs[3].material.materialList[0].CLASS == "VRayMtl" and S.xref_materials("Ambulancia_1940") == [], log)
 check("its values are the source's", xs[0].material.reflection_glossiness == src_body.reflection_glossiness)
+# the source in the XRef file has another name, and Max's copy renames it: the local copy keeps this scene's name
+ys = car()
+for o_src, o in zip(key_scene, ys):
+    o.props = dict(o_src.props)
+other = VRayMtl("Material #25", reflection_glossiness=0.42)
+xg = XRef_Material(other); xg.__dict__["name"] = "AMB_glass_MTL"
+ys[2].material = xg
+rt.objects = ys
+_copy0 = rt.copy
+rt.copy = lambda m: (lambda c: (c.__dict__.__setitem__("name", m.name + "001"), c)[1])(copy.deepcopy(m))
+S.make_local("Ambulancia_1940")
+rt.copy = _copy0
+check("local copy keeps the name this scene shows", ys[2].material.name == "AMB_glass_MTL" and ys[2].material.CLASS == "VRayMtl"
+      and ys[2].material.reflection_glossiness == 0.42, ys[2].material.name)
 rt.objects = key_scene
 
 # ── 7 · untag ──

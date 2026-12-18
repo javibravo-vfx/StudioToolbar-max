@@ -148,6 +148,87 @@ def select_ids(asset, ids=None):
     rt.select(nodes) if nodes else rt.clearSelection()
 
 
+# ── XRef materials: read-only references to another file's material ──────────
+def is_xref_mtl(m):
+    return not _undef(m) and "xref" in str(_cls(m)).lower()
+
+
+def xref_source(m):
+    """The material an XRef Material stands for (its override when it has one)."""
+    ov = _get(m, "overrideMaterial")
+    if _is_mtl(ov) and not is_xref_mtl(ov):
+        return ov
+    for call in (lambda: m.GetSourceMaterial(True), lambda: m.GetSrcItem(), lambda: m.GetSourceMaterial()):
+        try:
+            src = call()
+            if _is_mtl(src):
+                return xref_source(src) if is_xref_mtl(src) else src
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def xref_materials(asset):
+    """[(object name, material name)] of the asset's objects whose material (or a sub-material) is an XRef."""
+    out = []
+    for o in asset_nodes(asset):
+        m = _get(o, "material")
+        if is_xref_mtl(m):
+            out.append((str(o.name), str(m.name)))
+        elif _is_mtl(m):
+            subs = _get(m, "materialList")
+            try:
+                if any(is_xref_mtl(x) for x in list(subs or [])):
+                    out.append((str(o.name), str(m.name)))
+            except Exception:  # noqa: BLE001
+                pass
+    return out
+
+
+def make_local(asset):
+    """XRef materials of the asset → local copies of their source (same name; one copy per XRef material, so
+    instances stay instances). The geometry stays referenced. Returns (made local, log)."""
+    log, made = [], {}
+    def local_of(xm):
+        k = id(xm) if not hasattr(xm, "name") else (str(xm.name), str(_get(xm, "srcFileName") or ""))
+        if k in made:
+            return made[k]
+        src = xref_source(xm)
+        if src is None:
+            log.append("  ! %s: its source can't be read (is the XRef file reachable?)" % xm.name)
+            made[k] = None
+            return None
+        loc = rt.copy(src)
+        try:
+            loc.name = str(src.name)
+        except Exception:  # noqa: BLE001
+            pass
+        made[k] = loc
+        log.append("  %s: local now" % loc.name)
+        return loc
+    with pymxs.undo(True, "Lookdev Rig · Make materials local"):
+        for o in asset_nodes(asset):
+            m = _get(o, "material")
+            if is_xref_mtl(m):
+                loc = local_of(m)
+                if loc is not None:
+                    o.material = loc
+            elif _is_mtl(m):
+                subs = _get(m, "materialList")
+                try:
+                    items = list(subs or [])
+                except Exception:  # noqa: BLE001
+                    items = []
+                for i, x in enumerate(items):
+                    if is_xref_mtl(x):
+                        loc = local_of(x)
+                        if loc is not None:
+                            subs[i] = loc
+    n = len([v for v in made.values() if v is not None])
+    log.insert(0, "%d XRef material(s) made local — the geometry stays referenced" % n)
+    return n, log
+
+
 def nodes_with_material(asset, names):
     """The asset's objects that have one of these materials."""
     names = set(names)

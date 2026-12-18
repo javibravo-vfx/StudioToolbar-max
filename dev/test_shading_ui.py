@@ -158,6 +158,21 @@ check("update à la carte: pinned v004, glass left as this shot has it (override
       shot[2].material.reflection_glossiness == 1.0 and statuses(t)["AMB_glass_MTL"] == "override", statuses(t))
 t._host.close()
 
+# ── XRef materials: banner, publish blocked, Make materials local ──
+xr_scene = car()
+for a_, b_ in zip(key, xr_scene):
+    b_.props = dict(a_.props)
+xr_scene[2].material = g["XRef_Material"](xr_scene[2].material)
+rt.objects = xr_scene
+t = open_tab("ERSO_5027_0200_WAN")
+check("XRef banner shown", t.xref_box.isVisibleTo(t) and "AMB_glass_MTL" in t.xref_lbl.text(), t.xref_lbl.text())
+t._host.grab().save(PREFIX + "xref.png")
+check("publish blocked with XRef materials", t._publish() is False and "XRef" in getattr(t, "_last_warning", ""))
+t._make_local()
+check("made local: banner gone, glass a V-Ray material", not t.xref_box.isVisibleTo(t) and xr_scene[2].material.CLASS == "VRayMtl")
+t._host.close()
+rt.objects = key
+
 # ── 4 · delete the asset ──
 rt.objects = key
 t = open_tab("ERSO_5027_0200_WAN")

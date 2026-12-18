@@ -91,6 +91,14 @@ class Multimaterial(Obj):
         self.__dict__["name"] = name
 
 
+class XRef_Material(Obj):
+    CLASS, SUPER = "XRef_Material", MATERIAL
+    def __init__(self, src, file="T:/VFX-ERSO/assets/amb/amb_model_v012.max"):
+        super().__init__(srcFileName=file, srcItemName=src.name, overrideMaterial=None)
+        self.__dict__["name"] = src.name; self.__dict__["_src"] = src
+    def GetSourceMaterial(self, nested=True): return self._src
+
+
 class Node:
     def __init__(self, name, material=None):
         self.name, self.material, self.props = name, material, {}
@@ -165,6 +173,7 @@ rt.MatEditor = types.SimpleNamespace(mode=Name("advanced"), Open=lambda: EDITED.
 rt.sme = types.SimpleNamespace(Open=lambda: None, activeView=1, GetView=lambda i: _View(),
                                SetMtlInParamEditor=lambda m: EDITED.append(("param", m.name)))
 rt.Point2 = lambda x, y: (x, y)
+rt.copy = lambda m: copy.deepcopy(m)
 rt.activeMeditSlot = 1
 rt.setMeditMaterial = lambda slot, m: EDITED.append(("compact", m.name))
 pymxs = types.ModuleType("pymxs")
@@ -309,6 +318,25 @@ check("Slate: node in the active view + parameter editor", ("slate", "AMB_glass_
 rt.MatEditor.mode = Name("basic"); EDITED.clear(); S.edit_material("Ambulancia_1940", "AMB_glass_MTL")
 check("Compact: active slot + open", ("compact", "AMB_glass_MTL") in EDITED and ("compact-open", None) in EDITED, EDITED)
 rt.MatEditor.mode = Name("advanced")
+
+# ── XRef materials → local ──
+xs = car()
+for o_src, o in zip(key_scene, xs):
+    o.props = dict(o_src.props)
+src_body = xs[0].material
+xb = XRef_Material(src_body)
+xs[0].material = xb; xs[1].material = xb                          # body + door: one XRef material
+xs[3].material.materialList[0] = XRef_Material(xs[3].material.materialList[0])   # a wheel's rubber: XRef inside the Multi
+rt.objects = xs
+xr = S.xref_materials("Ambulancia_1940")
+check("XRef materials found (incl. inside a Multi/Sub)", sorted({m for _, m in xr}) == ["AMB_body_MTL", "AMB_wheel_MTL"]
+      and len(xr) == 4, xr)
+n, log = S.make_local("Ambulancia_1940")
+check("made local: 2 copies, instances kept, names kept", n == 2 and xs[0].material is xs[1].material
+      and xs[0].material.CLASS == "VRayMtl" and xs[0].material.name == "AMB_body_MTL"
+      and xs[3].material.materialList[0].CLASS == "VRayMtl" and S.xref_materials("Ambulancia_1940") == [], log)
+check("its values are the source's", xs[0].material.reflection_glossiness == src_body.reflection_glossiness)
+rt.objects = key_scene
 
 # ── 7 · untag ──
 S.untag_nodes(S.asset_nodes("Ambulancia_1940"))

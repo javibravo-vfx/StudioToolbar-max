@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.29.3 — Lookdev Rig · Shading: XRef materials
+- An asset whose materials come from an **XRef** (XRef Material, also inside a Multi/Sub) shows a warning: they're
+  read-only, so they can't be compared, published or synced. **Make materials local** turns each into a local copy
+  of its source (its override if it has one) — same name, instances kept — and **the geometry stays an XRef**, so
+  modeling updates keep coming. Ctrl+Z undoes it. Their rows read *XRef*; Publish waits until they're local, Sync asks
+
 ## v2.29.2 — Lookdev Rig · Shading: materials ↔ objects ↔ viewport, Material Editor
 - **Materials**: double-click a material → selects its objects in the viewport; right-click › *Select in the viewport*
   / *Open in the Material Editor*. **Drag a material out of the window and drop it over Max** → it opens in the

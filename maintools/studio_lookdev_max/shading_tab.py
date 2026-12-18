@@ -141,6 +141,16 @@ class ShadingTab(QtWidgets.QWidget):
         self.mode_lbl = _label("", "dim", True); row.addWidget(self.mode_lbl, 1)
         v.addLayout(row)
         self.info_lbl = _label("", "dim", True); v.addWidget(self.info_lbl)
+        self.xref_box = QtWidgets.QFrame()
+        self.xref_box.setStyleSheet("QFrame { background: #2b2a20; border: 1px solid #6a5a24; border-radius: 3px; }"
+                                    " QLabel { border: none; background: transparent; }")
+        xb = QtWidgets.QHBoxLayout(self.xref_box); xb.setContentsMargins(8, 5, 8, 5)
+        self.xref_lbl = _label("", None, True); self.xref_lbl.setStyleSheet(f"color: {C_WARN};"); xb.addWidget(self.xref_lbl, 1)
+        b = QtWidgets.QPushButton("Make materials local")
+        b.setToolTip("Each XRef material becomes a local copy of its source (same name, instances kept). The geometry "
+                     "stays an XRef, so modeling updates keep coming")
+        b.clicked.connect(self._make_local); xb.addWidget(b)
+        v.addWidget(self.xref_box); self.xref_box.hide()
         row = QtWidgets.QHBoxLayout()
         self.update_lbl = _label(""); self.update_lbl.setStyleSheet(f"color: {C_ACCENT};"); row.addWidget(self.update_lbl, 1)
         self.b_update = QtWidgets.QPushButton("Update…"); self.b_update.clicked.connect(self._update)
@@ -355,8 +365,32 @@ class ShadingTab(QtWidgets.QWidget):
         self.update_lbl.setText(f"v{latest:03d} available — this shot is pinned to v{self.pinned:03d}" if newer else "")
         self.b_update.setVisible(bool(newer)); self.update_lbl.setVisible(bool(newer))
 
+    def _show_xref(self, a):
+        try:
+            xr = S.xref_materials(a) if a else []
+        except Exception:  # noqa: BLE001
+            xr = []
+        self._xref = xr
+        if xr:
+            mats = sorted({m for _, m in xr})
+            self.xref_lbl.setText(f"{len(mats)} material(s) of {len(xr)} object(s) come from an XRef — read-only, so they "
+                                  "can't be compared, published or synced: " + ", ".join(mats[:4]) + (" …" if len(mats) > 4 else ""))
+        self.xref_box.setVisible(bool(xr))
+
+    def _make_local(self):
+        a = self._asset()
+        if not a:
+            return
+        if not self._ask("Lookdev Rig · XRef materials", "Make the XRef materials of " + a + " local?\n\nEach becomes a "
+                         "copy of its source material (same name). The geometry stays an XRef. Ctrl+Z undoes it."):
+            return
+        out = self._run("Make local", lambda: S.make_local(a))
+        if out:
+            self._report(out[1])
+
     def _refresh_diff(self):
         a = self._asset()
+        self._show_xref(a)
         if not a:
             self.t_obj.clear(); self.t_mat.clear(); self.sum_lbl.setText(""); return
         try:
@@ -385,6 +419,8 @@ class ShadingTab(QtWidgets.QWidget):
                     det = {"missing": "not in this shot", "new": f"{r['have'] or '—'}  ·  not in the asset" + (
                         " — Publish adds it" if key else "")}.get(r["status"]) or (
                         r["have"] or "—") + ("" if r["status"] == "ok" else f"  →  {r['want'] or '—'}")
+                if kind == "m" and r["name"] in {m for _, m in (getattr(self, "_xref", None) or [])}:
+                    text, col, det = "XRef", C_WARN, "comes from an XRef (read-only) — Make materials local"
                 it = QtWidgets.QTreeWidgetItem([r["name"], text, det])
                 it.setForeground(1, QtGui.QColor(col)); it.setToolTip(2, det)
                 it.setData(0, QtCore.Qt.UserRole, i)
@@ -596,6 +632,9 @@ class ShadingTab(QtWidgets.QWidget):
         a = self._asset()
         if not a or not self.ctx:
             self._warn("Save the scene in a shot of the pipeline and pick an asset first."); return False
+        if getattr(self, "_xref", None):
+            self._warn("Some materials come from an XRef (read-only). Make materials local first — the geometry can "
+                       "stay an XRef."); return False
         scope, root = self.scope, self.root
         if not scope:
             scope = self._pick_scope()
@@ -630,6 +669,10 @@ class ShadingTab(QtWidgets.QWidget):
         if self.rig is None:
             self._warn("Nothing to sync: pick a published version first."); return
         a = self._asset()
+        if getattr(self, "_xref", None) and not revert and not self._ask(
+                "Lookdev Rig · Sync", "Some objects have XRef materials (read-only): Sync gives them the asset's "
+                "materials instead. Go on? (Or Make materials local first.)"):
+            return
         on_obj = self.tabs.currentIndex() == 1
         mats = [r["name"] for r in self._sel_rows(self.t_mat, self.d["materials"])] if not on_obj else []
         objs = [r["id"] for r in self._sel_rows(self.t_obj, self.d["objects"])] if on_obj else []

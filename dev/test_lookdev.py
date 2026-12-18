@@ -1106,6 +1106,19 @@ if _QtW is not None:
     dlg3.on_reset()
     check("dialog reset: works with no rig", dlg3.row_orbit.value() == 0 and "next Build" in dlg3._history[-1][1])
     dlg3.close()
+    # the three tabs: Shading · Library · Turntable
+    dlg4 = ui.LookdevRigDialog()
+    check("tabs: Shading, Library, Turntable", [dlg4.tabs.tabText(i) for i in range(dlg4.tabs.count())] ==
+          ["Shading", "Library", "Turntable"], [dlg4.tabs.tabText(i) for i in range(dlg4.tabs.count())])
+    check("Library tab keeps the grid and the dome; Turntable has the rig", dlg4.grid.isVisibleTo(dlg4.tabs.widget(1))
+          and dlg4.row_rot.isVisibleTo(dlg4.tabs.widget(1)) and dlg4.b_build.isVisibleTo(dlg4.tabs.widget(2))
+          and dlg4.b_render.isVisibleTo(dlg4.tabs.widget(2)))
+    out = os.environ.get("LOOKDEV_SHOTS")
+    if out:
+        dlg4.resize(1180, 720); dlg4.show()
+        for i, n in enumerate(("shading", "library", "turntable")):
+            dlg4.tabs.setCurrentIndex(i); app.processEvents(); dlg4.grab().save(out + n + ".png")
+    dlg4.close()
 
 if not os.environ.get("LOOKDEV_TEST_KEEP"):
     shutil.rmtree(tmp, ignore_errors=True)

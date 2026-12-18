@@ -263,6 +263,18 @@ kinds = {(c["kind"], c["status"], c["name"]) for c in ch}
 check("v002 changes: glass value, new material, new object", ("material", "changed", "AMB_glass_MTL") in kinds and
       ("material", "added", "AMB_lightbar_MTL") in kinds and ("object", "added", "amb_light_bar") in kinds, kinds)
 
+# a shot publishes only the dirty body material (piece)
+rt.objects = car()
+for o_src, o in zip(key_scene, rt.objects):
+    o.props = dict(o_src.props)
+rt.objects[0].material.reflection_glossiness = 0.33
+ver3, path3, log = S.publish_piece(root, path2, "Ambulancia_1940", materials=["AMB_body_MTL"], shot="ERSO_5027_0300_WAN")
+rig3 = R.load_rig(path3)
+check("piece: v003 with the body from this shot, the rest from v002", ver3 == 3 and
+      rig3["materials"]["AMB_body_MTL"]["params"]["reflection_glossiness"] == 0.33 and
+      rig3["materials"]["AMB_glass_MTL"]["params"]["reflection_glossiness"] == 0.95 and len(rig3["objects"]) == 6
+      and "AMB_lightbar_MTL" in [m.name for m in MATLIBS[R.matlib_path(path3)]], log)
+
 # ── 6 · scope: move to a sequence ──
 seq_root = os.path.join(tmp, "VFX-ERSO", "107", "ERSO_5027_0000_WAN", "3D", "5_shaders", "3_publish", "lookrig")
 R.move_asset("Ambulancia_1940", root, seq_root)

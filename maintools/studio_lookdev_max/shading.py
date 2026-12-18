@@ -380,6 +380,48 @@ def publish(root, asset, scope=R.PROJECT, note="", shot=""):
     return ver, path, ["Published %s v%03d — %d objects, %d materials (%s)" % (rig["name"], ver, len(objs), len(mats), scope)]
 
 
+def publish_piece(root, base_path, asset, materials=None, objects=None, shot=""):
+    """New version from the latest with only some materials (their values here) and / or objects (their material
+    here; a new object joins the asset) of this shot — the rest of the asset as it was. Returns (version, path, log)."""
+    import copy as _copy
+    base = R.load_rig(base_path)
+    objs, flat, mats = read_asset(asset)
+    by_id = {o["id"]: o for o in objs}
+    new = _copy.deepcopy(base)
+    new["source"] = dict(new.get("source") or {}, user=R._user(), date=R._now(), piece_from=shot)   # key shot stays
+    take = set(materials or [])
+    for i in objects or []:
+        o = by_id.get(i)
+        if o is None:
+            continue
+        new["objects"] = [x for x in new["objects"] if x["id"] != i] + [{"id": i, "name": o["name"], "material": o["material"]}]
+        if o["material"] and o["material"] not in new["materials"]:
+            take.add(o["material"])
+    for m in take:
+        if m in flat:
+            new["materials"][m] = flat[m]
+    used = {o["material"] for o in new["objects"] if o["material"]}
+    new["materials"] = {k: v for k, v in new["materials"].items() if k in used}
+    what = sorted(take) + [by_id[i]["name"] for i in objects or [] if i in by_id]
+    new["note"] = "from %s: %s" % (shot or "?", ", ".join(what[:8]) + (" …" if len(what) > 8 else ""))
+    ver, path = R.save_rig(root, new)
+    lib_old = load_matlib(R.matlib_path(base_path))
+    lib = rt.materialLibrary()
+    for name in new["materials"]:
+        m = mats.get(name) if name in take else lib_old.get(name)
+        if m is None:
+            m = mats.get(name)
+        if m is not None:
+            rt.append(lib, m)
+    rt.saveTempMaterialLibrary(lib, R.matlib_path(path))
+    ovr = get_overrides(asset)
+    ovr["assign"] = [i for i in ovr["assign"] if i not in set(objects or [])]
+    for m in take:
+        ovr["mats"].pop(m, None)
+    set_overrides(asset, ovr)
+    return ver, path, ["Published %s v%03d from this shot — %s" % (new["name"], ver, ", ".join(what[:8]))]
+
+
 def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None):
     """
     Shot ← asset version. materials / objects: only these (names / ids; default all). A material the shot lacks, or

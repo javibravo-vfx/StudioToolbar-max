@@ -1,5 +1,29 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.29.0 — Lookdev Rig: Shading (an asset's materials, tracked like Light Rig) · Library · Turntable
+- **Three tabs**: **Shading** (new) · **Library** (HDRIs and light textures as before: browse, drag, double-click onto
+  the selected dome / area lights, Dome · live) · **Turntable** (rig, camera, turntable, references, render queue —
+  the HDRI picked in Library)
+- **Shading — an asset's materials as versions**: select the parts of an asset (a car: body, glass, wheels…) →
+  *New from selection…* — the objects are tagged (*Add selection* / *Remove selection* / *Select parts*). Every
+  material is read with its maps and sub-materials (Multi/Sub included) as values, so shots compare value by value
+- **Scope per asset**, chosen at its first Publish: **Project** (`<project>/.lookrig/`, the same asset in every
+  sequence) or **Sequence** (kept in the sequence's master shot, `3D/5_shaders/3_publish/lookrig`). *Asset ▾ › Move
+  to the project / this sequence* moves every version
+- **Key shot / Shot** like Light Rig: in the key shot what you change is the asset (Unpublished) — *Publish…* writes
+  `<asset>_v###.json` (values) + `.mat` (the materials). In Shot mode the shot is pinned to a version and what it
+  changes becomes its override on its own: a value of a material (more dirt…) or the material an object has. Saved
+  in `<shot>/3D/5_shaders/1_projects/lookrig/<asset>_shot.json` with their values — a rebuilt scene gets them back
+- **Sync** sets the values that differ (never the overridden ones) and gives each object the asset's material; a
+  material the shot lacks, or whose maps / sub-materials changed, comes from the published `.mat` (its overridden
+  values put back). Objects the shot doesn't have are reported. *Revert* on selected materials / objects
+- **A shot's pieces to the asset** (right-click a material or object, Shot mode): *Publish to the asset (v00N)…* —
+  only those, from the latest version
+- **Update à la carte**: what the newer version brings (materials, objects) with ticks; what you untick stays as the
+  shot has it
+- *Delete the asset…* (Asset ▾): every version, this shot's setup file and the tags of this scene's objects
+- Light Rig: a light / pass published from a shot keeps the rig's key shot (records where the piece came from)
+
 ## v2.28.0 — Light Rig 0.6.0: sizes by width / height, Preview of the plate, passes in Preview, a shot's pieces to the rig, Copy to…
 - **Sizes against the plate, by %, width or height** (the plate's aspect): Final 2500 wide → 2500×1406, Preview 1920
   wide → 1920×1080. The three *Make these…* (standard, Preview, Final) ask for the size, with **presets** (1920 / 2048

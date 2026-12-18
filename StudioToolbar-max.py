@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.28.0"
+VERSION = "2.29.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -6707,7 +6707,7 @@ class LightRigDialog(StmToolDialog):
                 return
         what = [r["name"] for r in lights] + [self.RR.label(k) for k in rkeys]
         new["note"] = f"from {self.ctx.get('shot', '?')}: " + ", ".join(what[:8]) + (" …" if len(what) > 8 else "")
-        new["source"] = dict(new.get("source") or {}, shot=self.ctx.get("shot", ""))
+        new["source"] = dict(new.get("source") or {}, piece_from=self.ctx.get("shot", ""))   # the key shot stays
         if not getattr(self, "_test_confirm", None) and QtWidgets.QMessageBox.question(self, "Light Rig · Publish",
                 f"Publish to {base['name']} as v{latest_v + 1:03d}?\n\n" + "\n".join("  " + w for w in what[:20]) +
                 "\n\nOnly these go (from v{0:03d}); the rest of this shot stays as it is. Other shots get them with Update.".format(latest_v),

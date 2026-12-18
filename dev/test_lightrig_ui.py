@@ -15,6 +15,7 @@ from PySide6 import QtWidgets, QtCore
 
 sys.path.insert(0, os.path.join(SHARED, "python"))
 from studio_lighting import rig as R
+from studio_lighting import render as RR
 
 fails = []
 def check(name, cond, info=""):
@@ -27,21 +28,90 @@ def L(name, mult, pos, **params):
             "target": None, "parent": None, "params": dict(multiplier=mult, **params),
             "rig": "", "version": "", "overrides": []}
 
+def fresh_render(w=1280, h=720):
+    return {"resolution": [w, h, 1.0], "renderer_class": "V_Ray_7",
+            "renderer": {"dmc_earlyTermination_threshold": 0.01, "gi_on": True}, "passes": []}
+
 class FakeScene:
     lights = []
     n = 0
+    render = fresh_render()
+    fp = {}
+    @classmethod
+    def read_render(cls):
+        return copy.deepcopy(cls.render)
+    @classmethod
+    def get_quality(cls): return cls.fp.get("q", "final")
+    @classmethod
+    def set_quality(cls, q): cls.fp["q"] = q
+    @classmethod
+    def get_render_overrides(cls): return list(cls.fp.get("rovr", []))
+    @classmethod
+    def set_render_overrides(cls, k): cls.fp["rovr"] = sorted(set(k))
+    @classmethod
+    def keep_render_overrides(cls, keys): cls.set_render_overrides(cls.get_render_overrides() + list(keys))
+    UP_FINAL_SNAP = "snap"
+    @classmethod
+    def _set_file_prop(cls, k, v): cls.fp[k] = v
+    @classmethod
+    def _write(cls, values):
+        r = cls.render
+        for k, v in values.items():
+            if k == RR.RES: r["resolution"] = list(v)
+            elif k.startswith(RR.RP): r["renderer"][k[2:]] = v
+            elif k.startswith(RR.PP):
+                name = k[5:]
+                p = next((x for x in r["passes"] if x["name"] == name), None)
+                if p is None:
+                    p = {"name": name}; r["passes"].append(p)
+                p.update(copy.deepcopy(v))
+    @classmethod
+    def sync_render(cls, project, rig_render, quality=None, keys=None, revert=False, shot=None):
+        q = quality or cls.get_quality()
+        if revert:
+            cls.set_render_overrides([] if keys is None else [k for k in cls.get_render_overrides() if k not in keys])
+        want = RR.plan(RR.expected(project, rig_render, q), cls.get_render_overrides())
+        if keys is not None:
+            want = {k: v for k, v in want.items() if k in keys}
+        before = {p["name"] for p in cls.render["passes"]}
+        cls._write(want)
+        created = len({p["name"] for p in cls.render["passes"]} - before)
+        return created, len(want), ["Render — %d pass(es) created" % created]
+    @classmethod
+    def to_preview(cls, project):
+        pv = project.get("preview") or {}
+        sc = RR.flat(cls.render); snap = {}; vals = {}
+        if pv.get("res_pct"):
+            snap[RR.RES] = sc[RR.RES]; w, h, a = sc[RR.RES]
+            vals[RR.RES] = [RR._even(w * pv["res_pct"] / 100), RR._even(h * pv["res_pct"] / 100), a]
+        for k, v in (pv.get("renderer") or {}).items():
+            snap[RR.RP + k] = sc.get(RR.RP + k); vals[RR.RP + k] = v
+        for n in pv.get("passes_off") or []:
+            if RR.PP + n in sc:
+                snap[RR.PP + n] = sc[RR.PP + n]; vals[RR.PP + n] = dict(sc[RR.PP + n], enabled=False)
+        cls.fp["snap"] = json.dumps(snap); cls._write(vals); cls.set_quality("preview")
+        return ["Preview"]
+    @classmethod
+    def to_final(cls):
+        cls._write(json.loads(cls.fp.get("snap") or "{}")); cls.fp["snap"] = "{}"; cls.set_quality("final")
+        return ["Final"]
+    @classmethod
+    def mark_final(cls):
+        cls.fp["snap"] = "{}"; cls.set_quality("final")
     @classmethod
     def read_lights(cls, nodes=None):
         for d in cls.lights:
             d["_node"] = d
         return list(cls.lights)
     @classmethod
-    def publish(cls, root, name, nodes=None, source=None, note=""):
+    def publish(cls, root, name, nodes=None, source=None, note="", render=None):
         nodes = nodes if nodes is not None else [d for d in cls.lights if not d["rig"] or d["rig"] == name]
         for d in nodes:
             if not d["id"]:
                 cls.n += 1; d["id"] = "id%04d" % cls.n
-        rig = R.new_rig(name, nodes, source=source, units={"type": "#centimeters", "scale": 1.0}, note=note)
+        rig = R.new_rig(name, nodes, source=source, units={"type": "#centimeters", "scale": 1.0}, note=note, render=render)
+        if render is not None:
+            cls.set_render_overrides([])
         ver, path = R.save_rig(root, rig)
         for d in nodes:
             d.update(rig=name, version=str(ver), overrides=[])
@@ -64,7 +134,9 @@ class FakeScene:
         return c, u, ["Synced %s v%03d — %d created, %d updated" % (rig["name"], rig["version"], c, u)]
     @classmethod
     def save_shot(cls, path, rig, shot="", mode="shot"):
-        data = R.make_shot_setup(rig, cls.read_lights(), shot, mode)
+        sc = RR.flat(cls.render)
+        data = R.make_shot_setup(rig, cls.read_lights(), shot, mode,
+                                 render_overrides={k: sc[k] for k in cls.get_render_overrides() if k in sc}, quality=cls.get_quality())
         return R.save_shot_setup(path, data), data
     @classmethod
     def cleanup_plan(cls, rig_name, rig=None, roles=None):
@@ -254,6 +326,84 @@ CHOICE["text"] = ""
 check("delete: nothing of the rig left in the sequence", traces() == [], traces())
 check("delete: tags off this scene's lights", all(not d["rig"] for d in FakeScene.lights))
 check("delete: sequence shot mark kept", os.path.isfile(os.path.join(dlg.root, "MASTER.json")))
+dlg.close()
+
+# ── 10 · render: project standard from a key shot, look published, empty shot gets the passes ──
+FakeScene.lights = [L("LGT_key", 10.0, (0, 0, 0))]
+FakeScene.fp = {}
+FakeScene.render = fresh_render(1920, 1080)
+FakeScene.render["passes"] = [{"name": "VRayDiffuseFilter", "class": "VRayDiffuseFilter", "enabled": True, "props": {}},
+                              {"name": "VRayCryptomatte", "class": "VRayCryptomatte", "enabled": True, "props": {"mode": 2}}]
+dlg = open_shot("ERSO_5027_0200_WAN", seq="107")
+os.makedirs(os.path.join(ROOT, "VFX-ERSO", "107", "ERSO_5027_0000_WAN", "3D"), exist_ok=True)
+dlg.refresh()
+check("render tab and project tab", dlg.tabs.count() == 3 and dlg.tabs.tabText(2) == "Project")
+check("no project standard yet", "not set" in dlg.proj_lbl.text(), dlg.proj_lbl.text())
+dlg._make_standard()
+pf = RR.project_file(os.path.join(ROOT, "VFX-ERSO"))
+check("project standard saved at the project", os.path.isfile(pf) and RR.load_project(os.path.join(ROOT, "VFX-ERSO"))["resolution"] == [1920, 1080, 1.0])
+check("project tab shows it", "1920 × 1080" in dlg.proj_lbl.text() and "VRayDiffuseFilter" in dlg.proj_lbl.text(), dlg.proj_lbl.text())
+# the look: a Light Select and lower threshold, published from the key shot
+FakeScene.render["passes"].append({"name": "LS_key", "class": "VRayLightSelect", "enabled": True,
+                                   "props": {"lights": {"light_ids": ["idX"]}}})
+FakeScene.render["renderer"]["dmc_earlyTermination_threshold"] = 0.005
+dlg.cb_rig.setCurrentText("SEQ107")
+dlg._refresh_diff()
+pg = dlg.rtree.topLevelItem(2)
+check("key shot: the new Light Select reads New", any(pg.child(i).text(0) == "LS_key" and pg.child(i).text(1) == "New"
+      for i in range(pg.childCount())), [(pg.child(i).text(0), pg.child(i).text(1)) for i in range(pg.childCount())])
+check("publish with render", dlg._publish() is True)
+rig107 = R.load_rig(R.latest(dlg.root, "SEQ107")[1])
+check("rig keeps the look: renderer + Light Select, not the standard passes", rig107["render"]["renderer"]["dmc_earlyTermination_threshold"] == 0.005
+      and [p["name"] for p in rig107["render"]["passes"]] == ["LS_key"])
+# Preview profile from the key shot
+FakeScene.render["resolution"] = [960, 540, 1.0]
+FakeScene.render["renderer"]["dmc_earlyTermination_threshold"] = 0.05
+next(p for p in FakeScene.render["passes"] if p["name"] == "VRayCryptomatte")["enabled"] = False
+dlg._make_preview()
+pv = RR.load_project(os.path.join(ROOT, "VFX-ERSO"))["preview"]
+check("preview profile: 50%, threshold, cryptomatte off", pv.get("res_pct") == 50 and pv["renderer"] == {"dmc_earlyTermination_threshold": 0.05}
+      and pv["passes_off"] == ["VRayCryptomatte"], pv)
+check("scene counts as Preview now", FakeScene.get_quality() == "preview" and dlg.btn_prev.isChecked())
+check("publish blocked in Preview", dlg._publish() is False)
+dlg._set_quality("final")
+check("Final puts the look back", FakeScene.render["resolution"][:2] == [1920, 1080] and
+      FakeScene.render["renderer"]["dmc_earlyTermination_threshold"] == 0.005 and dlg.btn_final.isChecked())
+dlg.grab().save(PREFIX + "render_key.png")
+dlg.close()
+# an empty shot of the sequence: Sync → lights + every pass + resolution
+FakeScene.lights = []; FakeScene.fp = {}; FakeScene.render = fresh_render(1280, 720)
+dlg = open_shot("ERSO_5027_0300_WAN", seq="107")
+dlg.tabs.setCurrentIndex(1)
+rs = RR.summary(dlg.rrows)
+check("empty shot: 3 passes missing, resolution changed", rs["missing"] == 3 and rs["changed"] >= 1, rs)
+dlg.tabs.setCurrentIndex(0)
+dlg._sync()
+names = sorted(p["name"] for p in FakeScene.render["passes"])
+check("sync: passes created, resolution and look set", names == ["LS_key", "VRayCryptomatte", "VRayDiffuseFilter"] and
+      FakeScene.render["resolution"][:2] == [1920, 1080] and FakeScene.render["renderer"]["dmc_earlyTermination_threshold"] == 0.005, names)
+check("render in step", RR.summary(dlg.rrows)["changed"] + RR.summary(dlg.rrows)["missing"] == 0, RR.summary(dlg.rrows))
+dlg.tabs.setCurrentIndex(1); app.processEvents()
+dlg.grab().save(PREFIX + "render_shot.png")
+# a shot's own render change → override (Shot mode), Check
+FakeScene.render["renderer"]["gi_on"] = False
+dlg._refresh_diff()
+check("shot mode: a look setting changed here is an override", FakeScene.get_render_overrides() == ["r:gi_on"])
+FakeScene.render["resolution"] = [1000, 500, 1.0]
+dlg._refresh_diff()
+check("project resolution is not auto-overridden", "res" not in FakeScene.get_render_overrides()
+      and any(r["key"] == "res" and r["status"] == "changed" for r in dlg.rrows))
+dlg._set_quality("preview")
+msgs = []
+QtWidgets.QMessageBox.warning = staticmethod(lambda *a, **k: msgs.append(a[2]))
+issues = dlg._check()
+check("check: preview + resolution", any("Preview" in i for i in issues) and any("Resolution" in i for i in issues), issues)
+dlg._set_quality("final"); dlg._sync()
+QtWidgets.QMessageBox.information = staticmethod(lambda *a, **k: msgs.append(a[2]))
+issues = dlg._check()
+check("check after sync: ready", issues == [], issues)
+sf = R.load_shot_setup(R.shot_file(dlg.ctx["projects"], "SEQ107"))
+check("shot file keeps the render override value", sf["render_overrides"] == {"r:gi_on": False}, sf.get("render_overrides"))
 dlg.close()
 
 print("\n%d failures %s" % (len(fails), fails))

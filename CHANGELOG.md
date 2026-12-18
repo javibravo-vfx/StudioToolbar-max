@@ -1,5 +1,26 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v2.27.0 — Light Rig 0.5.0: render (resolution, V-Ray settings, passes), Preview / Final, Check
+- **Tabs Lights · Render · Project** in the Light Rig window; the render travels between shots like the lights
+- **Project** (the show's standard, `<project>/.lightrig/project.json`): master resolution, the standard passes (every
+  shot has them, same names, so comp's templates work everywhere) and the Preview profile.
+  *Make these the project standard…* takes them from the scene (Light Selects stay with each rig)
+- **Render, in the rig** (the sequence's look): a key shot's Publish… also publishes its V-Ray settings and the passes
+  that aren't the standard (Light Selects, tied to the rig's lights by id — they follow a renamed or re-created light).
+  Paths, frames, camera, output, DR and log settings never travel
+- **Sync** creates the passes a shot is missing, sets the project resolution and the look's settings; a setting the
+  shot changes becomes its override in Shot mode (saved with its value in the shot setup; a rebuilt scene gets it
+  back). The project's own keys (resolution, standard passes) are never auto-overridden: a new standard reaches every
+  shot with Sync. The Render tab shows Resolution / Renderer / Passes with what differs (this shot → should be);
+  Revert there puts back the selected settings or passes. Update brings the newer version's render too
+- **Quality: Preview | Final** (Shot card). Preview applies the project's Preview profile (resolution %, settings,
+  passes off) on top of the scene and keeps what it replaced; Final puts exactly that back — unpublished key-shot
+  changes are never lost. *Make these settings Preview* stores what the scene has compared with Final as the profile
+  (as differences, so it follows the Final); *Make these settings Final* makes the scene count as Final and can give the
+  project its resolution. Publishing in Preview is blocked
+- **Check** (footer): before rendering — Preview on, resolution not the project's, standard passes missing or off,
+  rig passes or lights not in step, a newer rig version, unpublished key-shot changes, no project standard
+
 ## v2.26.0 — Light Rig 0.4.0: key shot, sequence shot, pinned versions
 - **Sequence shot** — the shot that keeps the sequence's rigs (`3D/8_lighting/3_publish/lightrig`): pick it in the
   *Sequence shot* list of any shot (the `*_0000*` shot by default). Nobody needs to open it. When the sequence has none,

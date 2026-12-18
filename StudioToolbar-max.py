@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "2.26.0"
+VERSION = "2.27.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -5477,6 +5477,11 @@ class LightRigDialog(StmToolDialog):
                            font-size: 9pt; border-radius: 0px; }}
         QPushButton#seg:checked {{ background: #24464d; color: #ffffff; border-color: #2f7f8f; }}
         QPushButton#seg:hover:!checked {{ color: #e0e0e0; }}
+        QTabWidget::pane {{ border: none; }}
+        QTabBar::tab {{ background: transparent; color: #9a9a9a; padding: 5px 16px; border: none;
+                        border-bottom: 2px solid transparent; font-size: 9pt; }}
+        QTabBar::tab:selected {{ color: #ffffff; border-bottom: 2px solid {IC_ACCENT}; }}
+        QTabBar::tab:hover:!selected {{ color: #e0e0e0; }}
     """
 
     def __init__(self, parent=None):
@@ -5485,6 +5490,10 @@ class LightRigDialog(StmToolDialog):
                          "shot. What a shot changes stays as its override.", parent)
         self.setStyleSheet(self.styleSheet() + self.EXTRA)
         self.S, self.R = _lightrig_modules()
+        from studio_lighting import render as _RR
+        self.RR = _RR
+        self.project = {}          # the project's render standard (<project>/.lightrig/project.json)
+        self.rrows = []            # render rows
         self.cfg = {}
         try:
             with open(self.CFG, encoding="utf-8") as f:
@@ -5512,6 +5521,15 @@ class LightRigDialog(StmToolDialog):
         self.btn_shotmode.setToolTip("This shot is pinned to a rig version; what you change here stays as its override")
         row.addWidget(self.btn_key); row.addWidget(self.btn_shotmode); row.addSpacing(10)
         self.mode_lbl = self.label("", "hint"); self.mode_lbl.setWordWrap(True); row.addWidget(self.mode_lbl, 1)
+        c.addLayout(row)
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(0)
+        row.addWidget(self.label("Quality", "field_lbl")); row.addSpacing(30)
+        self.btn_prev = QtWidgets.QPushButton("Preview"); self.btn_prev.setObjectName("seg"); self.btn_prev.setCheckable(True)
+        self.btn_prev.setToolTip("The project's Preview profile on top: lower resolution and sampling, some passes off")
+        self.btn_final = QtWidgets.QPushButton("Final"); self.btn_final.setObjectName("seg"); self.btn_final.setCheckable(True)
+        self.btn_final.setToolTip("The render as it goes to comp: project resolution, the look's settings, every pass")
+        row.addWidget(self.btn_prev); row.addWidget(self.btn_final); row.addSpacing(10)
+        self.quality_lbl = self.label("", "hint"); self.quality_lbl.setWordWrap(True); row.addWidget(self.quality_lbl, 1)
         c.addLayout(row)
         row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
         row.addWidget(self.label("Sequence shot", "field_lbl"))
@@ -5549,8 +5567,12 @@ class LightRigDialog(StmToolDialog):
         row.addWidget(self.btn_update)
         c.addLayout(row)
 
-        # ── lights ──
-        c = self.card("Lights")
+        # ── lights · render · project ──
+        c = self.card(None)
+        self.tabs = QtWidgets.QTabWidget(); self.tabs.setDocumentMode(True)
+        c.addWidget(self.tabs, 1)
+        page = QtWidgets.QWidget(); c = QtWidgets.QVBoxLayout(page); c.setContentsMargins(0, 8, 0, 0); c.setSpacing(6)
+        self.tabs.addTab(page, "Lights")
         self.tree = QtWidgets.QTreeWidget()
         self.tree.setHeaderLabels(["Light", "Status", "Differs from the rig"])
         self.tree.setRootIsDecorated(False); self.tree.setUniformRowHeights(True)
@@ -5568,11 +5590,44 @@ class LightRigDialog(StmToolDialog):
         self.lights_hint = self._hint("")
         c.addWidget(self.lights_hint)
 
+        page = QtWidgets.QWidget(); c = QtWidgets.QVBoxLayout(page); c.setContentsMargins(0, 8, 0, 0); c.setSpacing(6)
+        self.tabs.addTab(page, "Render")
+        self.rtree = QtWidgets.QTreeWidget()
+        self.rtree.setHeaderLabels(["Setting", "Status", "This shot → should be"])
+        self.rtree.setUniformRowHeights(True)
+        self.rtree.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        self.rtree.setColumnWidth(0, 230); self.rtree.setColumnWidth(1, 95)
+        self.rtree.header().setStretchLastSection(True)
+        c.addWidget(self.rtree, 1)
+        self.rsum_lbl = self.label("", "result"); c.addWidget(self.rsum_lbl)
+        c.addWidget(self._hint("Resolution and the standard passes come from the project (tab Project); renderer settings "
+                               "and the look's passes (Light Selects…) from the rig. Light Selects follow the rig's lights, "
+                               "whatever their names. Sync creates the missing passes."))
+
+        page = QtWidgets.QWidget(); c = QtWidgets.QVBoxLayout(page); c.setContentsMargins(0, 8, 0, 0); c.setSpacing(6)
+        self.tabs.addTab(page, "Project")
+        self.proj_lbl = self.label("", "value"); self.proj_lbl.setWordWrap(True); c.addWidget(self.proj_lbl)
+        self.proj_file_lbl = self.label("", "hint"); self.proj_file_lbl.setWordWrap(True); c.addWidget(self.proj_file_lbl)
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
+        row.addWidget(self.flat_button("Make these the project standard…", self._make_standard,
+                      "This scene's resolution and passes (Light Selects aside) become the standard of every shot of the project"))
+        row.addWidget(self.flat_button("Make these settings Preview", self._make_preview,
+                      "What this scene has now, compared with Final (resolution %, settings, passes off), becomes the Preview profile"))
+        row.addWidget(self.flat_button("Make these settings Final", self._make_final,
+                      "The scene as it is now counts as Final (and can give the project its resolution)"))
+        row.addStretch()
+        c.addLayout(row)
+        c.addStretch()
+        c.addWidget(self._hint("The project standard is the same for every sequence and shot, so comp's templates work "
+                               "everywhere. The Preview profile is kept as what changes from Final, so it follows the Final."))
+
         # ── footer ──
         self.foot.addWidget(self.flat_button("Clean up…", self._cleanup,
                             "One name and one layer for every light (LGT_key_window on LGT_<rig>…), the same in every shot"))
         self.btn_revert = self.flat_button("Revert", self._revert, "")
         self.foot.addWidget(self.btn_revert)
+        self.foot.addWidget(self.flat_button("Check", self._check,
+                            "What to fix before sending this shot to render: Preview, resolution, passes, rig version"))
         self.foot.addStretch()
         self.foot.addWidget(self.flat_button("Refresh", self.refresh))
         self.foot.addWidget(self.flat_button("Close", self.close))
@@ -5584,10 +5639,12 @@ class LightRigDialog(StmToolDialog):
         self.cb_seq.activated.connect(self._seq_picked)
         self.btn_key.clicked.connect(lambda: self._switch_mode("key"))
         self.btn_shotmode.clicked.connect(lambda: self._switch_mode("shot"))
+        self.btn_prev.clicked.connect(lambda: self._set_quality("preview"))
+        self.btn_final.clicked.connect(lambda: self._set_quality("final"))
         self.tree.itemSelectionChanged.connect(self._select_in_scene)
         self.chk_sel.toggled.connect(lambda v: self._save_cfg(select=v))
         self.refresh()
-        self.resize(700, 760)
+        self.resize(720, 820)
 
     def _hint(self, text):
         l = self.label(text, "hint"); l.setWordWrap(True)
@@ -5634,6 +5691,7 @@ class LightRigDialog(StmToolDialog):
         projects_of = lambda sh: P.scenes_dir(info["project"], info["seq"], sh, task, base)
         master = self.R.find_master_shot(shots, pattern, root_of=root_of)
         return dict(info, master=master, pattern=pattern, own_root=root_of(info["shot"]), base=base, task=task,
+                    project_dir=P.project_dir(info["project"], base),
                     shots=shots, root_of=root_of, projects_of=projects_of,
                     marked=bool(master) and self.R.read_master_mark(root_of(master)) is not None,
                     projects=projects_of(info["shot"]),
@@ -5674,6 +5732,7 @@ class LightRigDialog(StmToolDialog):
             self.master_lbl.show()
         self.cb_seq.setEnabled(bool(self.ctx))
         self.cb_seq.blockSignals(False)
+        self.project = self.RR.load_project((self.ctx or {}).get("project_dir"))
         names = self.R.list_rigs(self.root) if self.root else []
         keep = self.cb_rig.currentText() or self._tagged_rig() or self.cfg.get("rig", "")
         self.cb_rig.blockSignals(True)
@@ -5789,6 +5848,7 @@ class LightRigDialog(StmToolDialog):
         self.update_lbl.setText(f"v{latest:03d} available — this shot is pinned to v{self.pinned:03d}" if newer else "")
         self.btn_update.setVisible(bool(newer))
         self.update_lbl.setVisible(bool(newer))
+        self._show_quality()
 
     # ── shot setup file: <shot>/3D/8_lighting/1_projects/lightrig/<rig>_shot.json ──
     def _shot_path(self):
@@ -5888,11 +5948,258 @@ class LightRigDialog(StmToolDialog):
         else:
             parts = [f"{s[k]} {self.ST[k][0].lower()}" for k in ("ok", "changed", "override", "missing", "removed", "untracked") if s[k]]
             self.sum_lbl.setText("  ·  ".join(parts) if parts else "No lights in the scene")
+        self._refresh_render()
 
     @staticmethod
     def _key_label(k):
         return {"transform": "position", "target": "target", "parent": "parent", "class": "light type",
                 "name": "name", "layer": "layer"}.get(k, k)
+
+    # ── render ──
+    def _rig_render(self):
+        return (self.rig or {}).get("render") or {}
+
+    def _project_keys(self):
+        return set(self.RR.expected(self.project, None, self.RR.FINAL))
+
+    def _quality(self):
+        try:
+            return self.S.get_quality()
+        except Exception:
+            return "final"
+
+    def _refresh_render(self):
+        try:
+            scene = self.RR.flat(self.S.read_render())
+            ovr = self.S.get_render_overrides()
+        except Exception as e:
+            self.rsum_lbl.setText(f"Could not read the render settings: {e}"); self.rrows = []; return
+        q = self._quality()
+        want = self.RR.expected(self.project, self._rig_render(), q)
+        self.rrows = self.RR.diff(want, scene, ovr)
+        proj = self._project_keys()
+        # Shot mode, on its pinned version: a change of the look's settings is this shot's (project keys aren't:
+        # the standard can change for everyone, Sync brings it)
+        if self.mode == "shot" and self.rig and self.pinned and int(self.rig.get("version", 0)) == self.pinned:
+            auto = [r["key"] for r in self.rrows if r["status"] == "changed" and r["key"] not in proj]
+            if auto:
+                self.S.keep_render_overrides(auto)
+                self.rrows = self.RR.diff(want, scene, self.S.get_render_overrides())
+                self._save_shot()
+        key = self.mode == "key"
+        self.rtree.clear()
+        groups = {}
+        for name in ("Resolution", "Renderer", "Passes"):
+            g = QtWidgets.QTreeWidgetItem([name, "", ""])
+            g.setFirstColumnSpanned(True)
+            f = g.font(0); f.setBold(True); g.setFont(0, f)
+            groups[name] = g
+        okc = {"Resolution": 0, "Renderer": 0, "Passes": 0}
+        for i, r in enumerate(self.rrows):
+            st = r["status"]
+            if st == "ok" and r["section"] == "Renderer":
+                okc["Renderer"] += 1
+                continue
+            text = {"ok": "OK", "changed": "Changed", "override": "Override", "missing": "Missing", "extra": "Shot pass"}[st]
+            col = {"ok": "#70aa70", "changed": IC_ACCENT2, "override": IC_ACCENT, "missing": "#e06060", "extra": "#8c8c8c"}[st]
+            if key and st in ("changed", "missing", "extra") and r["key"] not in proj:
+                text, col = ("Unpublished" if st != "extra" else "New"), IC_ACCENT2
+            have, want_v = r["have"], r["want"]
+            if r["key"] == self.RR.RES:
+                val = (f"{have[0]}×{have[1]}" if have else "—") + "  →  " + (f"{want_v[0]}×{want_v[1]}" if want_v else "—")
+            elif r["section"] == "Passes":
+                val = ("not in this shot — Sync creates it" if st == "missing" else
+                       "only in this shot" if st == "extra" else ", ".join(r["changed"]) or "")
+            else:
+                val = f"{self._short(have)}  →  {self._short(want_v)}"
+            it = QtWidgets.QTreeWidgetItem([self.RR.label(r["key"]), text, val])
+            it.setForeground(1, QtGui.QColor(col)); it.setData(0, QtCore.Qt.UserRole, i)
+            it.setToolTip(2, val)
+            groups[r["section"]].addChild(it)
+            if st == "ok":
+                okc[r["section"]] += 1
+        for name, g in groups.items():
+            n = g.childCount()
+            g.setText(0, f"{name}" + (f"   ·   {okc[name]} ok" if okc[name] else "") + (f"   ·   {n - (okc[name] if name != 'Renderer' else 0)} to look at" if n and name == "Renderer" else ""))
+            self.rtree.addTopLevelItem(g)
+            g.setExpanded(True)
+        s = self.RR.summary(self.rrows)
+        parts = [f"{s[k]} {lbl}" for k, lbl in (("changed", "changed"), ("override", "override"), ("missing", "missing"),
+                                               ("extra", "shot pass")) if s[k]]
+        self.rsum_lbl.setText(f"{q.capitalize()}  ·  " + ("  ·  ".join(parts) if parts else "everything in step"))
+        self.tabs.setTabText(1, "Render" + (" ●" if (s["changed"] or s["missing"]) else ""))
+
+    @staticmethod
+    def _short(v):
+        if v is None:
+            return "—"
+        if isinstance(v, dict):
+            if "color" in v:
+                return "(" + ", ".join(f"{x:.0f}" for x in v["color"]) + ")"
+            if "name" in v:
+                return v["name"]
+            return "…"
+        if isinstance(v, float):
+            return f"{v:.4g}"
+        return str(v)
+
+    def _show_quality(self):
+        q = self._quality()
+        self.btn_prev.setChecked(q == "preview"); self.btn_final.setChecked(q == "final")
+        pv = (self.project or {}).get("preview") or {}
+        if q == "preview":
+            self.quality_lbl.setText("Preview profile on — Check reminds you before rendering")
+        elif pv:
+            bits = [f"{pv['res_pct']}% resolution"] if pv.get("res_pct") else []
+            bits += [f"{len(pv.get('renderer') or {})} setting(s)"] if pv.get("renderer") else []
+            bits += [f"{len(pv.get('passes_off') or [])} pass(es) off"] if pv.get("passes_off") else []
+            self.quality_lbl.setText("Preview: " + ", ".join(bits) if bits else "Preview profile empty")
+        else:
+            self.quality_lbl.setText("No Preview profile yet — set the scene up for previews and use Project › Make these settings Preview")
+        res = (self.project or {}).get("resolution")
+        std = (self.project or {}).get("passes") or []
+        pvs = []
+        if pv.get("res_pct"): pvs.append(f"{pv['res_pct']}% resolution")
+        if pv.get("renderer"): pvs.append(", ".join(f"{k} {self._short(v)}" for k, v in list(pv["renderer"].items())[:4]))
+        if pv.get("passes_off"): pvs.append("off: " + ", ".join(pv["passes_off"][:6]))
+        self.proj_lbl.setText(
+            (f"Resolution  {res[0]} × {res[1]}" + (f"   ·   pixel aspect {res[2]:g}" if len(res) > 2 else "") if res else "Resolution  — not set") +
+            f"\nStandard passes  ({len(std)})  " + (", ".join(p["name"] for p in std[:12]) + (" …" if len(std) > 12 else "") if std else "— none") +
+            "\nPreview  " + ("   ·   ".join(pvs) if pvs else "— not set"))
+        pdir = (self.ctx or {}).get("project_dir")
+        if pdir:
+            pf = self.RR.project_file(pdir)
+            saved = (self.project or {}).get("saved")
+            self.proj_file_lbl.setText(f"…\\{self._tail(pf, 3)}" + (f"   ·   saved {str(saved).replace('T', ' ')[:16]} by {(self.project or {}).get('user', '?')}" if saved else "   ·   not saved yet"))
+            self.proj_file_lbl.setToolTip(pf)
+
+    def _set_quality(self, q):
+        cur = self._quality()
+        if q == cur:
+            self._show_quality(); return
+        if q == "preview" and not (self.project or {}).get("preview"):
+            QtWidgets.QMessageBox.information(self, "Light Rig · Preview",
+                "The project has no Preview profile yet.\n\nSet the scene up as you want previews (lower resolution, "
+                "sampling, passes off) and use Project › Make these settings Preview.")
+            self._show_quality(); return
+        out = self._run(q.capitalize(), lambda: self.S.to_preview(self.project) if q == "preview" else self.S.to_final())
+        if out:
+            print("[Light Rig]\n  " + "\n  ".join(out))
+            self.sum_lbl.setText(out[0])
+        self._save_shot()
+        self._show_quality()
+        self._refresh_render()
+
+    def _project_dir(self):
+        d = (self.ctx or {}).get("project_dir")
+        if not d:
+            QtWidgets.QMessageBox.warning(self, "Light Rig · Project", "Save the scene in a shot of the pipeline first.")
+        return d
+
+    def _make_standard(self):
+        d = self._project_dir()
+        if not d:
+            return
+        if self._quality() == "preview":
+            QtWidgets.QMessageBox.warning(self, "Light Rig · Project", "The scene is in Preview. Switch to Final first."); return
+        sc = self.S.read_render()
+        new = self.RR.project_from_scene(sc, self.project)
+        res = new.get("resolution") or [0, 0]
+        msg = (f"Make this scene's render the standard of project {self.ctx['project']}?\n\n"
+               f"Resolution {res[0]} × {res[1]}\nStandard passes ({len(new['passes'])}): " +
+               ", ".join(p["name"] for p in new["passes"][:15]) + (" …" if len(new["passes"]) > 15 else "") +
+               "\n\nEvery sequence and shot of the project gets them with Sync (Light Selects stay with each rig). "
+               "The current standard is kept as project.json.bak.")
+        if QtWidgets.QMessageBox.question(self, "Light Rig · Project standard", msg,
+                                          QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
+            return
+        self.RR.save_project(d, new)
+        self.project = self.RR.load_project(d)
+        self._show_quality(); self._refresh_render()
+        self.sum_lbl.setText(f"Project standard saved — {len(new['passes'])} pass(es), {res[0]}×{res[1]}")
+
+    def _make_preview(self):
+        d = self._project_dir()
+        if not d:
+            return
+        final = self.RR.expected(self.project, self._rig_render() or self.RR.rig_render_from_scene(self.S.read_render(), self.project),
+                                 self.RR.FINAL)
+        if self._quality() == "preview":
+            QtWidgets.QMessageBox.information(self, "Light Rig · Preview", "Already in Preview: the profile is what you see. "
+                                              "Switch to Final, set the scene up for previews, then use this again."); return
+        if not final.get(self.RR.RES):
+            final[self.RR.RES] = list((self.project or {}).get("resolution") or self.S.read_render()["resolution"])
+        pv = self.RR.make_preview(final, self.RR.flat(self.S.read_render()))
+        bits = ([f"{pv['res_pct']}% resolution"] if pv.get("res_pct") else []) + \
+               ([f"{len(pv['renderer'])} setting(s): " + ", ".join(list(pv["renderer"])[:5])] if pv.get("renderer") else []) + \
+               ([f"off: {', '.join(pv['passes_off'][:6])}"] if pv.get("passes_off") else [])
+        if not bits:
+            QtWidgets.QMessageBox.information(self, "Light Rig · Preview",
+                "This scene is the same as Final — nothing for a Preview profile. Lower the resolution or the sampling, "
+                "or turn passes off, and try again."); return
+        if QtWidgets.QMessageBox.question(self, "Light Rig · Preview profile",
+                f"Make this the Preview profile of project {self.ctx['project']}?\n\n" + "\n".join(bits) +
+                "\n\nEvery shot's Preview uses it. This scene stays as it is and counts as Preview.",
+                QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
+            return
+        self.project["preview"] = pv
+        self.RR.save_project(d, self.project)
+        self.project = self.RR.load_project(d)
+        # the scene is the Preview now: keep what Final has to put back
+        snap = {k: final[k] for k in ([self.RR.RES] if pv.get("res_pct") else []) +
+                [self.RR.RP + k for k in pv.get("renderer", {})] + [self.RR.PP + n for n in pv.get("passes_off", [])] if k in final}
+        try:
+            self.S._set_file_prop(self.S.UP_FINAL_SNAP, json.dumps(snap))
+            self.S.set_quality("preview")
+        except Exception:
+            pass
+        self._show_quality(); self._refresh_render()
+        self.sum_lbl.setText("Preview profile saved for the project")
+
+    def _make_final(self):
+        sc = self.S.read_render()
+        try:
+            self.S.mark_final()
+        except Exception:
+            pass
+        res = (self.project or {}).get("resolution")
+        cur = sc.get("resolution")
+        d = (self.ctx or {}).get("project_dir")
+        if d and cur and (not res or list(res)[:2] != list(cur)[:2]):
+            if QtWidgets.QMessageBox.question(self, "Light Rig · Final",
+                    f"Use {cur[0]} × {cur[1]} as the master resolution of project {self.ctx['project']}?"
+                    + (f"\n(now {res[0]} × {res[1]})" if res else "") + "\n\nEvery shot gets it with Sync.",
+                    QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) == QtWidgets.QMessageBox.Ok:
+                self.project["resolution"] = list(cur)
+                self.RR.save_project(d, self.project)
+                self.project = self.RR.load_project(d)
+        self._save_shot()
+        self._show_quality(); self._refresh_render()
+        self.sum_lbl.setText("These settings are Final" + (" — Publish to give them to every shot" if self.mode == "key" else
+                                                          " — in Shot mode they stay as this shot's overrides"))
+
+    def _check(self):
+        try:
+            scene = self.RR.flat(self.S.read_render())
+        except Exception as e:
+            QtWidgets.QMessageBox.warning(self, "Light Rig · Check", f"Could not read the render settings: {e}"); return
+        vers = self._versions()
+        latest = vers[-1][0] if vers else None
+        issues = self.RR.check(self.project, scene, self._quality(), self.rrows, self.pinned, latest, self.mode)
+        s = self.R.summary(self.rows)
+        if self.mode == "shot" and (s["missing"] or s["changed"]):
+            issues.append(f"{s['missing'] + s['changed']} light(s) not in step with the rig — Sync.")
+        if self.mode == "key" and (s["changed"] or s["override"] or s["untracked"] or s["missing"]):
+            issues.append("Key shot with unpublished lights — Publish, or they render only here.")
+        if not (self.project or {}).get("resolution"):
+            issues.append("The project has no render standard yet (tab Project).")
+        if issues:
+            QtWidgets.QMessageBox.warning(self, "Light Rig · Check", "Before rendering:\n\n• " + "\n• ".join(issues))
+            self.sum_lbl.setText(f"Check: {len(issues)} thing(s) to look at")
+        else:
+            QtWidgets.QMessageBox.information(self, "Light Rig · Check", "Ready to render.")
+            self.sum_lbl.setText("Check: ready to render")
+        return issues
 
     # ── Key shot ⇄ Shot ──
     def _switch_mode(self, mode):
@@ -5907,7 +6214,9 @@ class LightRigDialog(StmToolDialog):
                     "The rig has no version yet. Publish… the base first — then switch to Shot.")
                 self._show_mode(); return
             s = self.R.summary(self.rows)
-            unpub = s["changed"] + s["override"] + s["untracked"] + s["missing"]
+            proj = self._project_keys()
+            runpub = [r["key"] for r in self.rrows if r["status"] in ("changed", "missing") and r["key"] not in proj]
+            unpub = s["changed"] + s["override"] + s["untracked"] + s["missing"] + len(runpub)
             if unpub:
                 box = QtWidgets.QMessageBox(self)
                 box.setWindowTitle("Light Rig · This is the base")
@@ -5923,13 +6232,16 @@ class LightRigDialog(StmToolDialog):
                         self._show_mode(); return
                 elif box.clickedButton() != b_keep:
                     self._show_mode(); return
+                else:
+                    self.S.keep_render_overrides([k for k in runpub if any(r["key"] == k and r["status"] == "changed" for r in self.rrows)])
             vers = self._versions()
             self.mode, self.pinned = "shot", vers[-1][0]
             self._save_shot(self.R.load_rig(vers[-1][1]))
             self._rig_changed(self.cb_rig.currentText())
             self.sum_lbl.setText(f"Shot mode — pinned to v{self.pinned:03d}. What you change now is this shot's own.")
         else:
-            s = self.R.summary(self.rows)
+            s = dict(self.R.summary(self.rows))
+            s["override"] += self.RR.summary(self.rrows)["override"]
             src = ((self.rig or {}).get("source") or {}).get("shot")
             msg = f"Make {self.ctx['shot']} the key shot of the rig?\n\nWhat you change here becomes the rig: Publish sends it to every shot."
             if src and src.lower() != self.ctx["shot"].lower():
@@ -5953,6 +6265,7 @@ class LightRigDialog(StmToolDialog):
                 out = self._run("Revert", lambda: self.S.sync(self.rig, revert=True))
                 if out:
                     print("[Light Rig]\n  " + "\n  ".join(out[2]))
+                self._run("Render", lambda: self.S.sync_render(self.project, self._rig_render(), revert=True))
             self.mode = "key"
             self._save_shot()
             self._rig_changed(self.cb_rig.currentText())
@@ -5993,6 +6306,9 @@ class LightRigDialog(StmToolDialog):
         shot = self._load_shot()
         out = self._run("Update", lambda: self.S.sync(new, shot=shot))
         if out:
+            rout = self._run("Render", lambda: self.S.sync_render(self.project, new.get("render") or {}, shot=shot))
+            if rout:
+                out = (out[0], out[1], out[2] + rout[2])
             self.pinned = latest_v
             self._save_shot(new)
             self._rig_changed(self.cb_rig.currentText())
@@ -6158,6 +6474,20 @@ class LightRigDialog(StmToolDialog):
             return
         rows = [r for r in self._selected_rows() if r.get("rig")]
         ids = [r["id"] for r in rows] if rows else None
+        if revert and self.tabs.currentIndex() == 1:
+            keys = [self.rrows[it.data(0, QtCore.Qt.UserRole)]["key"] for it in self.rtree.selectedItems()
+                    if it.data(0, QtCore.Qt.UserRole) is not None]
+            if not keys:
+                QtWidgets.QMessageBox.warning(self, "Light Rig", "Select the render settings or passes to revert."); return
+            if QtWidgets.QMessageBox.question(self, "Light Rig · Revert",
+                    f"Put back what {len(keys)} render setting(s) / pass(es) should have?",
+                    QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
+                return
+            rout = self._run("Render", lambda: self.S.sync_render(self.project, self._rig_render(), keys=keys, revert=True))
+            if rout:
+                self._save_shot()
+                self._report(rout[2])
+            return
         if revert:
             if not rows:
                 QtWidgets.QMessageBox.warning(self, "Light Rig", "Select the lights to revert."); return
@@ -6168,6 +6498,13 @@ class LightRigDialog(StmToolDialog):
                 return
         shot = self._load_shot()
         out = self._run("Sync", lambda: self.S.sync(self.rig, ids=ids, revert=revert, shot=shot))
+        if out and (self.tabs.currentIndex() == 1 or not rows):
+            rsel = [self.rrows[it.data(0, QtCore.Qt.UserRole)]["key"] for it in self.rtree.selectedItems()
+                    if it.data(0, QtCore.Qt.UserRole) is not None] if self.tabs.currentIndex() == 1 else []
+            rout = self._run("Render", lambda: self.S.sync_render(self.project, self._rig_render(), keys=rsel or None,
+                                                                  revert=revert, shot=shot))
+            if rout:
+                out = (out[0], out[1], out[2] + rout[2])
         if out:
             if self.mode == "shot":
                 self.pinned = int(self.rig.get("version", 0)) or self.pinned
@@ -6223,6 +6560,10 @@ class LightRigDialog(StmToolDialog):
             QtWidgets.QMessageBox.information(self, "Light Rig · Publish",
                 "This shot is in Shot mode: what you change here is its own. Switch to Key shot to change the rig.")
             return False
+        if self._quality() == "preview":
+            QtWidgets.QMessageBox.warning(self, "Light Rig · Publish",
+                "The scene is in Preview — the look would be published with the preview settings. Switch to Final first.")
+            return False
         if not self.root and self.ctx and not self.ctx.get("master"):
             if not self._ensure_sequence_shot():
                 return False
@@ -6251,7 +6592,13 @@ class LightRigDialog(StmToolDialog):
         if not ok:
             return False
         src = {"shot": here if self.ctx else ""}
-        out = self._run("Publish", lambda: self.S.publish(self.root, name, nodes=nodes, source=src, note=note.strip()))
+        try:
+            render = self.RR.rig_render_from_scene(self.S.read_render(), self.project)
+        except Exception as e:
+            print(f"[Light Rig] render settings not published: {e}")
+            render = None
+        out = self._run("Publish", lambda: self.S.publish(self.root, name, nodes=nodes, source=src, note=note.strip(),
+                                                          render=render))
         if not out:
             return False
         self.cb_rig.blockSignals(True)

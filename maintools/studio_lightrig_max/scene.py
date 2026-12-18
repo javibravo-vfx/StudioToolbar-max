@@ -359,7 +359,7 @@ def renderer_name():
         return ""
 
 
-def publish(root, rig_name, nodes=None, source=None, note=""):
+def publish(root, rig_name, nodes=None, source=None, note="", render=None):
     """
     Writes a new version of the rig with the given lights (default: every light of the scene
     tagged with this rig + every untracked light). Lights without an id get one. The lights
@@ -378,13 +378,15 @@ def publish(root, rig_name, nodes=None, source=None, note=""):
             set_tag(d["_node"], UP_ID, d["id"])
     src = dict(source or {}, file=os.path.join(str(rt.maxFilePath), str(rt.maxFileName)),
                renderer=renderer_name())
-    rig = R.new_rig(name, lights, source=src, units=units(), note=note)
+    rig = R.new_rig(name, lights, source=src, units=units(), note=note, render=render)
     ver, path = R.save_rig(root, rig)
     for d in lights:
         n = d["_node"]
         set_tag(n, UP_RIG, name)
         set_tag(n, UP_VER, ver)
         set_overrides(n, [])
+    if render is not None:
+        set_render_overrides([])                    # the key shot's render is now the rig's
     log.append("Published %s v%03d — %d lights" % (name, ver, len(lights)))
     return ver, path, log
 
@@ -465,8 +467,17 @@ def save_shot(path, rig, shot="", mode=R.SHOT):
             if d.pop("duplicate", None):                # a copy still carries its original's rig tags
                 set_tag(d["_node"], UP_RIG, "")
                 set_overrides(d["_node"], [])
-    data = R.make_shot_setup(rig, lights, shot, mode)
+    try:
+        rovr, quality = render_override_values(), get_quality()
+    except Exception:  # noqa: BLE001
+        rovr, quality = {}, "final"
+    data = R.make_shot_setup(rig, lights, shot, mode, render_overrides=rovr, quality=quality)
     return R.save_shot_setup(path, data), data
+
+
+def keep_render_overrides(keys):
+    """Render keys whose value in this shot differs from what it should have become overrides."""
+    set_render_overrides(get_render_overrides() + list(keys))
 
 
 def keep_overrides(rows):
@@ -556,3 +567,270 @@ def forget_rig(rig_name):
             if get_tag(node, UP_RIG).lower() == name and clear_tags(node):
                 n += 1
     return n
+
+
+# ── render: resolution, renderer settings, passes (render elements) ──────────
+from studio_lighting import render as RR     # noqa: E402
+
+UP_QUALITY = "lightrig_quality"               # file property: "final" / "preview"
+UP_ROVR = "lightrig_render_overrides"         # file property: JSON list of render keys this shot keeps
+
+
+def _elements_mgr():
+    return rt.maxOps.GetCurRenderElementMgr()
+
+
+def _elements():
+    mgr = _elements_mgr()
+    out = []
+    try:
+        n = int(mgr.NumRenderElements())
+    except Exception:  # noqa: BLE001
+        return out
+    for i in range(n):
+        el = mgr.GetRenderElement(i)
+        if not _undef(el):
+            out.append(el)
+    return out
+
+
+def _element_name(el):
+    try:
+        return str(el.elementName)
+    except Exception:  # noqa: BLE001
+        return str(rt.classOf(el))
+
+
+def _ids_of(nodes_json):
+    """{"nodes": [names]} of a Light Select → {"light_ids": [...]} (lights without an id keep their name)."""
+    ids, names = [], []
+    for n in nodes_json.get("nodes", []):
+        node = rt.getNodeByName(n)
+        lid = get_tag(node, UP_ID) if not _undef(node) else ""
+        (ids if lid else names).append(lid or n)
+    out = {"light_ids": ids}
+    if names:
+        out["names"] = names
+    return out
+
+
+def read_render():
+    """The scene's render (see studio_lighting/render.py)."""
+    r = rt.renderers.current
+    props = {}
+    for p in _prop_names(r):
+        if not RR.renderer_prop_travels(p):
+            continue
+        j = to_json(_get(r, p), p)
+        if j is not None and not (isinstance(j, dict) and ("map" in j or "nodes" in j)):
+            props[p] = j
+    passes = []
+    for el in _elements():
+        pp = {}
+        for p in _prop_names(el):
+            if p.lower() in ("elementname", "enabled", "filtersOn".lower(), "bitmap"):
+                continue
+            j = to_json(_get(el, p), p)
+            if j is None:
+                continue
+            if isinstance(j, dict) and "nodes" in j:
+                j = _ids_of(j)
+            if isinstance(j, dict) and "map" in j:
+                continue
+            pp[p] = j
+        enabled = _get(el, "enabled")
+        passes.append({"name": _element_name(el), "class": str(rt.classOf(el)),
+                       "enabled": True if _undef(enabled) else bool(enabled), "props": pp})
+    return {"resolution": [int(rt.renderWidth), int(rt.renderHeight), float(rt.renderPixelAspect)],
+            "renderer_class": str(rt.classOf(r)), "renderer": props, "passes": passes}
+
+
+def _light_nodes(j, log):
+    arr = rt.Array()
+    for lid in j.get("light_ids", []):
+        n = node_by_id(lid)
+        if n is None:
+            log.append("  ! Light Select: a light of the rig is not in this shot (%s)" % lid)
+            continue
+        rt.append(arr, n)
+    for name in j.get("names", []):
+        n = rt.getNodeByName(name)
+        if not _undef(n):
+            rt.append(arr, n)
+    return arr
+
+
+def write_render(values, log, renderer_class=""):
+    """Writes the keys of a render plan (render.plan). Missing passes are created. Returns (created, set)."""
+    created = changed = 0
+    if renderer_class and str(rt.classOf(rt.renderers.current)) != renderer_class:
+        log.append("  ! the renderer is %s, the rig's is %s — settings of the rig's renderer skipped"
+                   % (rt.classOf(rt.renderers.current), renderer_class))
+        values = {k: v for k, v in values.items() if not k.startswith(RR.RP)}
+    if RR.RES in values:
+        w, h, a = (list(values[RR.RES]) + [1.0])[:3]
+        rt.renderWidth, rt.renderHeight = int(w), int(h)
+        try:
+            rt.renderPixelAspect = float(a)
+        except Exception:  # noqa: BLE001
+            pass
+        changed += 1
+    r = rt.renderers.current
+    for k, v in values.items():
+        if k.startswith(RR.RP):
+            if _set(r, k[len(RR.RP):], from_json(v, _get(r, k[len(RR.RP):]), log), log):
+                changed += 1
+    by_name = {_element_name(el).lower(): el for el in _elements()}
+    mgr = _elements_mgr()
+    for k, v in values.items():
+        if not k.startswith(RR.PP):
+            continue
+        name = k[len(RR.PP):]
+        el = by_name.get(name.lower())
+        if el is None:
+            cls = getattr(rt, v.get("class") or "", None)
+            if cls is None:
+                log.append("  ! pass %s: class %s not available" % (name, v.get("class")))
+                continue
+            el = cls()
+            try:
+                el.elementName = name
+            except Exception:  # noqa: BLE001
+                pass
+            mgr.AddRenderElement(el)
+            created += 1
+        _set(el, "enabled", bool(v.get("enabled", True)), log)
+        for p, pv in (v.get("props") or {}).items():
+            if isinstance(pv, dict) and "light_ids" in pv:
+                _set(el, p, _light_nodes(pv, log), log)
+            else:
+                _set(el, p, from_json(pv, _get(el, p), log), log)
+        changed += 1
+    return created, changed
+
+
+def _file_prop(key, default=""):
+    try:
+        i = rt.fileProperties.findProperty(rt.Name("custom"), key)
+        if i and int(i) > 0:
+            return str(rt.fileProperties.getPropertyValue(rt.Name("custom"), i))
+    except Exception:  # noqa: BLE001
+        pass
+    return default
+
+
+def _set_file_prop(key, value):
+    try:
+        rt.fileProperties.addProperty(rt.Name("custom"), key, str(value))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def get_quality():
+    q = _file_prop(UP_QUALITY, RR.FINAL)
+    return q if q in (RR.FINAL, RR.PREVIEW) else RR.FINAL
+
+
+def set_quality(q):
+    _set_file_prop(UP_QUALITY, q)
+
+
+def get_render_overrides():
+    try:
+        v = json.loads(_file_prop(UP_ROVR, "[]") or "[]")
+        return [str(x) for x in v] if isinstance(v, list) else []
+    except ValueError:
+        return []
+
+
+def set_render_overrides(keys):
+    _set_file_prop(UP_ROVR, json.dumps(sorted(set(keys))))
+
+
+def sync_render(project, rig_render, quality=None, keys=None, revert=False, shot=None):
+    """Shot ← project standard + rig look, in Final or Preview. keys: only these (default all).
+    shot: the shot setup — its render override values come back when the scene has none (new scene).
+    Returns (created, changed, log)."""
+    log = []
+    q = quality or get_quality()
+    want = RR.expected(project, rig_render, q)
+    if revert:
+        set_render_overrides([] if keys is None else [k for k in get_render_overrides() if k not in keys])
+    ovr = get_render_overrides()
+    saved = (shot or {}).get("render_overrides") or {}
+    restore = {}
+    if not ovr and saved and not revert:          # new / rebuilt scene: the shot's render overrides come back
+        ovr = list(saved)
+        set_render_overrides(ovr)
+        restore = dict(saved)
+        log.append("  restored %d render override(s) from the shot file" % len(restore))
+    values = RR.plan(want, ovr)
+    if keys is not None:
+        values = {k: v for k, v in values.items() if k in keys}
+    with pymxs.undo(True, "Light Rig · Render %s" % q):
+        created, changed = write_render(values, log, (rig_render or {}).get("renderer_class", ""))
+        if restore:
+            write_render(restore, log)
+    set_quality(q)
+    log.insert(0, "Render %s — %d pass(es) created, %d setting(s) set" % (q.capitalize(), created, changed))
+    return created, changed, log
+
+
+def render_override_values(keys=None):
+    """The values of this shot's render overrides, from the scene (saved in the shot setup)."""
+    sc = RR.flat(read_render())
+    return {k: sc[k] for k in (keys if keys is not None else get_render_overrides()) if k in sc}
+
+
+UP_FINAL_SNAP = "lightrig_final_snapshot"     # file property: what Preview replaced (Final restores it)
+
+
+def to_preview(project):
+    """Final → Preview: the Preview profile on top of what the scene has now (resolution as a % of the current one).
+    What it replaces is kept in the scene, so Final puts back exactly what was there. Returns log."""
+    log = []
+    if get_quality() == RR.PREVIEW:
+        return ["Already in Preview"]
+    pv = (project or {}).get("preview") or {}
+    sc = RR.flat(read_render())
+    snap, values = {}, {}
+    if pv.get("res_pct") and sc.get(RR.RES):
+        w, h, a = (sc[RR.RES] + [1.0])[:3]
+        snap[RR.RES] = sc[RR.RES]
+        values[RR.RES] = [RR._even(w * pv["res_pct"] / 100.0), RR._even(h * pv["res_pct"] / 100.0), a]
+    for k, v in (pv.get("renderer") or {}).items():
+        if RR.RP + k in sc:
+            snap[RR.RP + k] = sc[RR.RP + k]
+            values[RR.RP + k] = v
+    for n in pv.get("passes_off") or []:
+        k = RR.PP + n
+        if k in sc:
+            snap[k] = sc[k]
+            values[k] = dict(sc[k], enabled=False)
+    _set_file_prop(UP_FINAL_SNAP, json.dumps(snap))
+    with pymxs.undo(True, "Light Rig · Preview"):
+        write_render(values, log)
+    set_quality(RR.PREVIEW)
+    log.insert(0, "Preview — %d setting(s) changed (Final puts them back)" % len(values))
+    return log
+
+
+def to_final():
+    """Preview → Final: puts back what Preview replaced. Returns log."""
+    log = []
+    try:
+        snap = json.loads(_file_prop(UP_FINAL_SNAP, "{}") or "{}")
+    except ValueError:
+        snap = {}
+    with pymxs.undo(True, "Light Rig · Final"):
+        write_render(snap, log)
+    _set_file_prop(UP_FINAL_SNAP, "{}")
+    set_quality(RR.FINAL)
+    log.insert(0, "Final — %d setting(s) put back" % len(snap))
+    return log
+
+
+def mark_final():
+    """Make these settings Final: the scene as it is now counts as Final (nothing is written)."""
+    _set_file_prop(UP_FINAL_SNAP, "{}")
+    set_quality(RR.FINAL)

@@ -126,8 +126,66 @@ class GeoCls(Node):
     PROPS = ("radius",)
 
 
+class VRayRendererCls(Obj):
+    PROPS = ("dmc_earlyTermination_threshold", "gi_on", "imageSampler_type", "output_width", "output_saveFile",
+             "system_numThreads", "colorMapping_type")
+
+    def __init__(self):
+        super().__init__()
+        self._p.update(dmc_earlyTermination_threshold=0.01, gi_on=True, imageSampler_type=1, output_width=1920,
+                       output_saveFile=True, system_numThreads=0, colorMapping_type=6)
+
+
+class ElementCls(Obj):
+    PROPS = ("elementName", "enabled", "filterOn")
+
+    def __init__(self):
+        super().__init__()
+        self._p.update(elementName="", enabled=True, filterOn=True)
+
+    @property
+    def elementName(self): return self._p["elementName"]
+
+    @elementName.setter
+    def elementName(self, v): self._p["elementName"] = v
+
+
+class DiffuseCls(ElementCls):
+    pass
+
+
+class CryptoCls(ElementCls):
+    PROPS = ElementCls.PROPS + ("mode",)
+
+    def __init__(self):
+        super().__init__(); self._p["mode"] = 0
+
+
+class LightSelectCls(ElementCls):
+    PROPS = ElementCls.PROPS + ("lights", "mode")
+
+    def __init__(self):
+        super().__init__(); self._p.update(lights=Array(), mode=0)
+
+
+class ElementMgr:
+    def __init__(self): self.els = []
+    def NumRenderElements(self): return len(self.els)
+    def GetRenderElement(self, i): return self.els[i]
+    def AddRenderElement(self, el): self.els.append(el); return True
+
+
+class FileProps:
+    def __init__(self): self.d = {}
+    def findProperty(self, cat, key): return list(self.d).index(key) + 1 if key in self.d else 0
+    def getPropertyValue(self, cat, i): return list(self.d.values())[i - 1]
+    def addProperty(self, cat, key, v): self.d[key] = v
+
+
 CLS = {}
-for nm, cls, sup in (("VRayLight", VRayLightCls, "light"), ("VRayBitmap", VRayBitmapCls, "textureMap"),
+for nm, cls, sup in (("V_Ray_7", VRayRendererCls, "RendererClass"), ("VRayDiffuseFilter", DiffuseCls, "RenderElement"),
+                     ("VRayCryptomatte", CryptoCls, "RenderElement"), ("VRayLightSelect", LightSelectCls, "RenderElement"),
+                     ("VRayLight", VRayLightCls, "light"), ("VRayBitmap", VRayBitmapCls, "textureMap"),
                      ("Targetobject", TargetCls, "GeometryClass"), ("Sphere", GeoCls, "GeometryClass")):
     CLS[cls] = _Cls(nm, sup)
 
@@ -205,6 +263,12 @@ rt = types.SimpleNamespace(
     renderers=types.SimpleNamespace(current=types.SimpleNamespace()),
     select=lambda nodes: None, clearSelection=lambda: None,
 )
+EMGR = ElementMgr()
+rt.renderers.current = VRayRendererCls()
+rt.maxOps = types.SimpleNamespace(GetCurRenderElementMgr=lambda: EMGR)
+rt.fileProperties = FileProps()
+rt.renderWidth, rt.renderHeight, rt.renderPixelAspect = 1920, 1080, 1.0
+rt.VRayDiffuseFilter, rt.VRayCryptomatte, rt.VRayLightSelect = DiffuseCls, CryptoCls, LightSelectCls
 # classOf of plain classes returns strings above; make comparisons with rt.Color etc. work
 _TYPE_NAME = {"Color": Color, "Point3": Point3, "Name": Name, "Array": Array}
 rt.classOf = lambda v: _TYPE_NAME.get(classOf(v), classOf(v)) if isinstance(classOf(v), str) else classOf(v)
@@ -447,6 +511,67 @@ g1.userprops["other_tool"] = "keep"
 g2 = rt.VRayLight(); g2.name = "LGT_b"; S.set_tag(g2, S.UP_ID, "x2"); S.set_tag(g2, S.UP_RIG, "DIA")
 check("forget: only the rig's lights", S.forget_rig("NOCHE") == 1)
 check("forget: tags gone, other props kept", g1.userprops == {"other_tool": "keep"} and S.get_tag(g2, S.UP_RIG) == "DIA", g1.userprops)
+
+# ── 8 · render: read, project standard, rig look, sync into an empty shot, Preview / Final ─────────
+from studio_lighting import render as RR
+SCENE.clear(); EMGR.els.clear(); rt.fileProperties.d.clear()
+kk = rt.VRayLight(); kk.name = "LGT_key"; S.set_tag(kk, S.UP_ID, "kid")
+dif = rt.VRayDiffuseFilter(); dif.elementName = "VRayDiffuseFilter"; EMGR.AddRenderElement(dif)
+cry = rt.VRayCryptomatte(); cry.elementName = "VRayCryptomatte"; cry._p["mode"] = 2; EMGR.AddRenderElement(cry)
+ls = rt.VRayLightSelect(); ls.elementName = "LS_key"; ls._p["lights"] = Array([kk]); EMGR.AddRenderElement(ls)
+rt.renderers.current._p["dmc_earlyTermination_threshold"] = 0.005
+rd = S.read_render()
+check("render read: resolution, renderer, 3 passes", rd["resolution"] == [1920, 1080, 1.0] and len(rd["passes"]) == 3
+      and rd["renderer_class"] == "V_Ray_7", rd["renderer_class"])
+check("paths / output / system settings don't travel", "output_width" not in rd["renderer"] and "output_saveFile" not in rd["renderer"]
+      and "system_numThreads" not in rd["renderer"] and rd["renderer"]["dmc_earlyTermination_threshold"] == 0.005)
+lsp = next(p for p in rd["passes"] if p["name"] == "LS_key")
+check("Light Select by the light's id", lsp["props"]["lights"] == {"light_ids": ["kid"]}, lsp["props"])
+proj = RR.project_from_scene(rd)
+check("project standard: resolution + passes but the Light Select", proj["resolution"] == [1920, 1080, 1.0]
+      and [p["name"] for p in proj["passes"]] == ["VRayDiffuseFilter", "VRayCryptomatte"])
+look = RR.rig_render_from_scene(rd, proj)
+check("rig look: renderer + the Light Select", [p["name"] for p in look["passes"]] == ["LS_key"] and look["renderer"]["gi_on"] is True)
+proj["preview"] = {"res_pct": 50, "renderer": {"dmc_earlyTermination_threshold": 0.05}, "passes_off": ["VRayCryptomatte"]}
+# an empty shot: the light renamed, no passes, another resolution
+EMGR.els.clear(); rt.renderWidth, rt.renderHeight = 1280, 720
+rt.renderers.current._p["dmc_earlyTermination_threshold"] = 0.01
+kk.name = "LGT_key_renamed"
+rows = RR.diff(RR.expected(proj, look), RR.flat(S.read_render()))
+st = {RR.label(r["key"]): r["status"] for r in rows}
+check("empty shot: passes missing, resolution changed", st.get("VRayDiffuseFilter") == "missing" and st.get("LS_key") == "missing"
+      and st.get("Resolution") == "changed", st)
+c, n, log = S.sync_render(proj, look)
+check("sync creates the 3 passes", c == 3 and sorted(S._element_name(e) for e in EMGR.els) == ["LS_key", "VRayCryptomatte", "VRayDiffuseFilter"], log)
+ls2 = next(e for e in EMGR.els if S._element_name(e) == "LS_key")
+check("Light Select points at the renamed light", list(ls2._p["lights"]) == [kk])
+check("resolution + look settings applied", (rt.renderWidth, rt.renderHeight) == (1920, 1080)
+      and rt.renderers.current._p["dmc_earlyTermination_threshold"] == 0.005)
+check("all in step after sync", all(r["status"] == "ok" for r in RR.diff(RR.expected(proj, look), RR.flat(S.read_render()))))
+# Preview and back
+S.to_preview(proj)
+check("preview: 50%, sampling, cryptomatte off", (rt.renderWidth, rt.renderHeight) == (960, 540)
+      and rt.renderers.current._p["dmc_earlyTermination_threshold"] == 0.05
+      and next(e for e in EMGR.els if S._element_name(e) == "VRayCryptomatte")._p["enabled"] is False and S.get_quality() == "preview")
+check("preview matches the expected Preview", all(r["status"] == "ok" for r in RR.diff(RR.expected(proj, look, "preview"), RR.flat(S.read_render()))))
+S.to_final()
+check("final puts it back", (rt.renderWidth, rt.renderHeight) == (1920, 1080) and rt.renderers.current._p["dmc_earlyTermination_threshold"] == 0.005
+      and next(e for e in EMGR.els if S._element_name(e) == "VRayCryptomatte")._p["enabled"] is True and S.get_quality() == "final")
+# a shot's render override survives sync
+rt.renderers.current._p["gi_on"] = False
+S.keep_render_overrides([RR.RP + "gi_on"])
+S.sync_render(proj, look)
+check("render override kept by sync", rt.renderers.current._p["gi_on"] is False)
+vals = S.render_override_values()
+check("render override value for the shot file", vals == {RR.RP + "gi_on": False}, vals)
+# rebuilt scene: override comes back from the shot file
+rt.fileProperties.d.clear(); rt.renderers.current._p["gi_on"] = True
+S.sync_render(proj, look, shot={"render_overrides": vals})
+check("rebuilt scene gets the render override back", rt.renderers.current._p["gi_on"] is False and S.get_render_overrides() == [RR.RP + "gi_on"])
+S.sync_render(proj, look, keys=[RR.RP + "gi_on"], revert=True)
+check("revert drops the render override", rt.renderers.current._p["gi_on"] is True and S.get_render_overrides() == [])
+issues = RR.check(proj, RR.flat(S.read_render()), "final", RR.diff(RR.expected(proj, look), RR.flat(S.read_render())))
+check("check: ready", issues == [], issues)
 
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n%d failed" % len(fails) if fails else "\nall passed")

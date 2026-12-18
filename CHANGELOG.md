@@ -2,28 +2,37 @@
 
 ## v2.27.0 — Light Rig 0.5.0: render (resolution, V-Ray settings, passes), Preview / Final, Check
 - **Tabs Lights · Render · Project** in the Light Rig window; the render travels between shots like the lights
-- **Project** (the show's standard, `<project>/.lightrig/project.json`): master resolution, the standard passes (every
+- **Project line** at the top of the window: the project (from the shot's path), its plate, Final scale, Preview %,
+  and the camera with an Overscan Modifier when there's one
+- **Project** (the show's standard, `<project>/.lightrig/project.json`): the **plate** (how the footage arrives — UHD…)
+  and the **Final render scale** (e.g. 50% → 1920×1080: nobody renders the plate size), the standard passes (every
   shot has them, same names, so comp's templates work everywhere) and the Preview profile.
-  *Make these the project standard…* takes them from the scene (Light Selects stay with each rig)
+  *Make these the project standard…* asks for plate + Final scale and takes the passes from the scene
 - **Render, in the rig** (the sequence's look): a key shot's Publish… also publishes its V-Ray settings and the passes
   that aren't the standard (Light Selects, tied to the rig's lights by id — they follow a renamed or re-created light).
   Paths, frames, camera, output, DR and log settings never travel
-- **Sync** creates the passes a shot is missing, sets the project resolution and the look's settings; a setting the
-  shot changes becomes its override in Shot mode (saved with its value in the shot setup; a rebuilt scene gets it
-  back). The project's own keys (resolution, standard passes) are never auto-overridden: a new standard reaches every
-  shot with Sync. The Render tab shows Resolution / Renderer / Passes with what differs (this shot → should be);
-  Revert there puts back the selected settings or passes. Update brings the newer version's render too
-- **What Sync takes**: nothing selected → everything (lights + render). Something selected → only that, in the tab
-  you're on (lights in Lights, settings / passes in Render). Overrides are never touched by Sync — Revert drops them
-- **Sync in Preview** syncs as Final and applies Preview again, so going back to Final gives the synced values
-  (never the ones from before the Sync)
-- **Quality: Preview | Final** (Shot card). Preview applies the project's Preview profile (resolution %, settings,
-  passes off) on top of the scene and keeps what it replaced; Final puts exactly that back — unpublished key-shot
-  changes are never lost. *Make these settings Preview* stores what the scene has compared with Final as the profile
-  (as differences, so it follows the Final); *Make these settings Final* makes the scene count as Final and can give the
-  project its resolution. Publishing in Preview is blocked
-- **Check** (footer): before rendering — Preview on, resolution not the project's, standard passes missing or off,
-  rig passes or lights not in step, a newer rig version, unpublished key-shot changes, no project standard
+- **Sync takes Lights · Render** — two ticks next to Sync, remembered per shot. Something selected → only that, in the
+  tab you're on. Sync creates the missing passes without asking, but **asks before changing render settings the shot
+  already has** (it lists them: resolution 1280×720 → 1920×1080, threshold 0.03 → 0.005…): Apply / **Keep this
+  shot's** (they become its overrides) / Cancel. Ctrl+Z undoes a Sync
+- **A shot's own size** (an undistort, overscan by hand): *Keep as this shot's* in the Render tab (or Keep this shot's
+  when Sync asks) — shown as Own; Sync and a new standard leave it, Preview scales it, Revert gives the project's back.
+  A key shot's own size stays when it publishes
+- **Overscan Modifier**: a camera with an active one drives the resolution — Light Rig never writes it, doesn't ask
+  about it and Check doesn't complain; the Render tab shows it as Overscan. Preview still scales it (50% of the
+  overscan size) and Final puts the exact size back
+- In Shot mode a look setting changed in the shot becomes its override automatically; the project's own keys
+  (resolution, standard passes) never do: a new standard reaches every shot with Sync. Revert in the Render tab puts
+  back the selected settings or passes. Update brings the newer version's render too
+- **Quality: Preview | Final** per shot (Shot card; orange warning while in Preview). Preview applies the project's
+  Preview profile (resolution % of what the shot has, settings, passes off) and keeps what it replaced; Final puts
+  exactly that back — unpublished key-shot changes are never lost. Sync in Preview syncs as Final and applies Preview
+  again. *Make these settings Preview* stores what the scene has compared with Final as the profile (as differences,
+  so it follows the Final); *Make these settings Final* makes the scene count as Final and can give the project its
+  Final scale (the current size as a % of the plate). Publishing in Preview is blocked
+- **Check** (footer): before rendering — Preview on, resolution not the project's (unless it's the shot's own or an
+  Overscan Modifier's), standard passes missing or off, rig passes or lights not in step, a newer rig version,
+  unpublished key-shot changes, no project standard
 
 ## v2.26.0 — Light Rig 0.4.0: key shot, sequence shot, pinned versions
 - **Sequence shot** — the shot that keeps the sequence's rigs (`3D/8_lighting/3_publish/lightrig`): pick it in the

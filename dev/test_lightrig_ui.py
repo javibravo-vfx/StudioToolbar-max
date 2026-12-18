@@ -65,12 +65,28 @@ class FakeScene:
                 if p is None:
                     p = {"name": name}; r["passes"].append(p)
                 p.update(copy.deepcopy(v))
+    osc = None
+    @classmethod
+    def overscan_camera(cls): return cls.osc
+    @classmethod
+    def get_sync_what(cls):
+        v = cls.fp.get("what", "lights,render"); return {"lights": "lights" in v, "render": "render" in v}
+    @classmethod
+    def set_sync_what(cls, lights=True, render=True):
+        cls.fp["what"] = ",".join(x for x, on in (("lights", lights), ("render", render)) if on) or "none"
+    @classmethod
+    def would_change(cls, project, rig_render, keys=None):
+        want = RR.plan(RR.expected(project, rig_render, RR.FINAL, res_owner=cls.osc), cls.get_render_overrides())
+        sc = RR.flat(cls.render)
+        if cls.get_quality() == "preview":
+            sc.update(json.loads(cls.fp.get("snap") or "{}"))
+        return [(k, sc[k], v) for k, v in want.items() if (keys is None or k in keys) and k in sc and RR.differs(k, v, sc[k])]
     @classmethod
     def sync_render(cls, project, rig_render, quality=None, keys=None, revert=False, shot=None):
         q = quality or cls.get_quality()
         if revert:
             cls.set_render_overrides([] if keys is None else [k for k in cls.get_render_overrides() if k not in keys])
-        want = RR.plan(RR.expected(project, rig_render, q), cls.get_render_overrides())
+        want = RR.plan(RR.expected(project, rig_render, q, res_owner=cls.osc), cls.get_render_overrides())
         if keys is not None:
             want = {k: v for k, v in want.items() if k in keys}
         before = {p["name"] for p in cls.render["passes"]}
@@ -111,7 +127,7 @@ class FakeScene:
                 cls.n += 1; d["id"] = "id%04d" % cls.n
         rig = R.new_rig(name, nodes, source=source, units={"type": "#centimeters", "scale": 1.0}, note=note, render=render)
         if render is not None:
-            cls.set_render_overrides([])
+            cls.set_render_overrides([k for k in cls.get_render_overrides() if k == RR.RES])
         ver, path = R.save_rig(root, rig)
         for d in nodes:
             d.update(rig=name, version=str(ver), overrides=[])
@@ -189,6 +205,8 @@ def open_shot(shot, seq="105"):
     os.makedirs(d, exist_ok=True)
     rt.maxFilePath = d + "/"; rt.maxFileName = f"{shot}_lighting_v001.max"
     w = mgr._open_lightrig()
+    w._test_standard = ([3840, 2160, 1.0], 50)
+    w._test_confirm = "apply"
     w.refresh()
     return w
 
@@ -341,7 +359,7 @@ check("render tab and project tab", dlg.tabs.count() == 3 and dlg.tabs.tabText(2
 check("no project standard yet", "not set" in dlg.proj_lbl.text(), dlg.proj_lbl.text())
 dlg._make_standard()
 pf = RR.project_file(os.path.join(ROOT, "VFX-ERSO"))
-check("project standard saved at the project", os.path.isfile(pf) and RR.load_project(os.path.join(ROOT, "VFX-ERSO"))["resolution"] == [1920, 1080, 1.0])
+check("project standard saved at the project", os.path.isfile(pf) and RR.final_res(RR.load_project(os.path.join(ROOT, "VFX-ERSO"))) == [1920, 1080, 1.0])
 check("project tab shows it", "1920 × 1080" in dlg.proj_lbl.text() and "VRayDiffuseFilter" in dlg.proj_lbl.text(), dlg.proj_lbl.text())
 # the look: a Light Select and lower threshold, published from the key shot
 FakeScene.render["passes"].append({"name": "LS_key", "class": "VRayLightSelect", "enabled": True,
@@ -428,6 +446,69 @@ check("render tab, one pass selected: only that one synced", any(p["name"] == "V
 dlg.rtree.clearSelection(); dlg.tabs.setCurrentIndex(0); dlg.tree.clearSelection()
 sf = R.load_shot_setup(R.shot_file(dlg.ctx["projects"], "SEQ107"))
 check("shot file keeps the render override value", sf["render_overrides"] == {"r:gi_on": False}, sf.get("render_overrides"))
+dlg.close()
+
+# ── 11 · Sync: Lights · Render checks, asks before changing the shot's render, own size, Overscan Modifier ──
+FakeScene.lights = []; FakeScene.fp = {}; FakeScene.render = fresh_render(1280, 720)
+FakeScene.render["renderer"]["dmc_earlyTermination_threshold"] = 0.03
+dlg = open_shot("ERSO_5027_0400_WAN", seq="107")
+check("project line: plate, Final, Preview", "Plate 3840×2160" in dlg.proj_line.text() and "Final 50% → 1920×1080" in dlg.proj_line.text(),
+      dlg.proj_line.text())
+check("sync checks visible in Shot mode", dlg.chk_sync_l.isVisibleTo(dlg) and dlg.chk_sync_r.isVisibleTo(dlg))
+dlg.chk_sync_r.setChecked(False)
+check("render unticked: saved for the shot", FakeScene.get_sync_what() == {"lights": True, "render": False})
+dlg._sync()
+check("lights only: lights synced, render untouched", len(FakeScene.lights) == 1 and FakeScene.render["resolution"][:2] == [1280, 720]
+      and FakeScene.render["renderer"]["dmc_earlyTermination_threshold"] == 0.03)
+dlg.chk_sync_r.setChecked(True)
+dlg._test_confirm = "cancel"; dlg._asked = []
+dlg._sync()
+check("sync asks what it changes, cancel leaves it", any("Resolution" in l and "1280×720" in l for l in dlg._asked)
+      and FakeScene.render["resolution"][:2] == [1280, 720], dlg._asked)
+dlg._test_confirm = "keep"
+dlg._sync()
+check("keep this shot's: resolution + threshold stay, as overrides; missing passes created",
+      FakeScene.render["resolution"][:2] == [1280, 720] and FakeScene.render["renderer"]["dmc_earlyTermination_threshold"] == 0.03
+      and RR.RES in FakeScene.get_render_overrides() and len(FakeScene.render["passes"]) == 3, FakeScene.get_render_overrides())
+dlg.tabs.setCurrentIndex(1); app.processEvents()
+check("own size shown as Own", any(dlg.rtree.topLevelItem(0).child(i).text(1) == "Own" for i in range(dlg.rtree.topLevelItem(0).childCount())))
+dlg.grab().save(PREFIX + "render_own.png")
+# revert the resolution (undistort no more) → the project's Final
+for i in range(dlg.rtree.topLevelItemCount()):
+    g = dlg.rtree.topLevelItem(i)
+    for j in range(g.childCount()):
+        it = g.child(j); k = it.data(0, QtCore.Qt.UserRole)
+        it.setSelected(k is not None and dlg.rrows[k]["key"] == RR.RES)
+QtWidgets.QMessageBox.question = staticmethod(lambda *a, **k: QtWidgets.QMessageBox.Ok)
+dlg._revert()
+check("revert own size: 1920×1080", FakeScene.render["resolution"][:2] == [1920, 1080] and RR.RES not in FakeScene.get_render_overrides())
+# Keep as this shot's button: an undistort's size
+FakeScene.render["resolution"] = [2006, 1128, 1.0]
+dlg._refresh_diff(); dlg.tabs.setCurrentIndex(1)
+for i in range(dlg.rtree.topLevelItemCount()):
+    g = dlg.rtree.topLevelItem(i)
+    for j in range(g.childCount()):
+        it = g.child(j); k = it.data(0, QtCore.Qt.UserRole)
+        it.setSelected(k is not None and dlg.rrows[k]["key"] == RR.RES)
+dlg._keep_render()
+dlg._test_confirm = "apply"; dlg.rtree.clearSelection(); dlg._sync()
+check("Keep as this shot's: the undistort size survives Sync", FakeScene.render["resolution"][:2] == [2006, 1128])
+dlg._set_quality("preview")
+check("preview of the own size: its %", FakeScene.render["resolution"][:2] == [1002, 564], FakeScene.render["resolution"])
+dlg._set_quality("final")
+check("final: own size back", FakeScene.render["resolution"][:2] == [2006, 1128])
+dlg._sync(revert=True) if False else None
+# Overscan Modifier on a camera: resolution is its, nothing asked, Preview scales it
+FakeScene.set_render_overrides([]); FakeScene.render["resolution"] = [2112, 1188, 1.0]; FakeScene.osc = "CAM_0400"
+dlg._refresh_diff(); dlg.tabs.setCurrentIndex(1); app.processEvents()
+check("overscan row shown", any(dlg.rtree.topLevelItem(0).child(i).text(1) == "Overscan" for i in range(dlg.rtree.topLevelItem(0).childCount())))
+check("project line names the overscan camera", "Overscan Modifier on CAM_0400" in dlg.proj_line.text())
+dlg.grab().save(PREFIX + "render_overscan.png")
+dlg._asked = []; dlg.rtree.clearSelection(); dlg._sync()
+check("sync with overscan: resolution untouched, not asked", FakeScene.render["resolution"][:2] == [2112, 1188]
+      and not any("Resolution" in l for l in dlg._asked))
+check("check with overscan: no resolution issue", not any("Resolution" in i for i in dlg._check() or []))
+FakeScene.osc = None
 dlg.close()
 
 print("\n%d failures %s" % (len(fails), fails))

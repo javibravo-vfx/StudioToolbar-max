@@ -386,7 +386,7 @@ def publish(root, rig_name, nodes=None, source=None, note="", render=None):
         set_tag(n, UP_VER, ver)
         set_overrides(n, [])
     if render is not None:
-        set_render_overrides([])                    # the key shot's render is now the rig's
+        set_render_overrides([k for k in get_render_overrides() if k == RR.RES])   # the rest is the rig now; its own size stays
     log.append("Published %s v%03d — %d lights" % (name, ver, len(lights)))
     return ver, path, log
 
@@ -747,13 +747,74 @@ def set_render_overrides(keys):
     _set_file_prop(UP_ROVR, json.dumps(sorted(set(keys))))
 
 
+OVERSCAN_CLASSES = ("overscan modifier", "overscan modifier (legacy)", "overscan")
+
+
+def overscan_camera():
+    """Name of a camera with an active Overscan Modifier (it drives Render Setup's size), or None.
+    Light Rig then never writes the resolution; Preview still scales what the modifier set."""
+    try:
+        cams = list(rt.cameras)
+    except Exception:  # noqa: BLE001
+        return None
+    for c in cams:
+        try:
+            for m in c.modifiers:
+                cls = str(rt.classOf(m)).lower().replace("_", " ")
+                if any(cls == x or cls.startswith("overscan") for x in OVERSCAN_CLASSES) and bool(getattr(m, "enabled", True)):
+                    return str(c.name)
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+UP_SYNC_WHAT = "lightrig_sync_what"           # file property: what Sync takes in this shot ("lights,render")
+
+
+def get_sync_what():
+    v = _file_prop(UP_SYNC_WHAT, "lights,render") or "lights,render"
+    return {"lights": "lights" in v, "render": "render" in v}
+
+
+def set_sync_what(lights=True, render=True):
+    _set_file_prop(UP_SYNC_WHAT, ",".join(x for x, on in (("lights", lights), ("render", render)) if on) or "none")
+
+
+def would_change(project, rig_render, keys=None):
+    """What a render Sync (Final) would overwrite that this shot already has: [(key, have, want)] — not the passes it
+    creates, not its overrides, not the resolution an Overscan Modifier owns."""
+    want = RR.plan(RR.expected(project, rig_render, RR.FINAL, res_owner=overscan_camera()), get_render_overrides())
+    sc = RR.flat(read_render()) if get_quality() == RR.FINAL else _final_view()
+    out = []
+    for k, v in want.items():
+        if keys is not None and k not in keys:
+            continue
+        if k in sc and RR.differs(k, v, sc[k]):
+            out.append((k, sc[k], v))
+    return out
+
+
+def _final_view():
+    """The scene as it will be in Final (Preview's snapshot put back, on paper)."""
+    sc = RR.flat(read_render())
+    try:
+        snap = json.loads(_file_prop(UP_FINAL_SNAP, "{}") or "{}")
+    except ValueError:
+        snap = {}
+    sc.update(snap)
+    return sc
+
+
 def sync_render(project, rig_render, quality=None, keys=None, revert=False, shot=None):
     """Shot ← project standard + rig look, in Final or Preview. keys: only these (default all).
     shot: the shot setup — its render override values come back when the scene has none (new scene).
     Returns (created, changed, log)."""
     log = []
     q = quality or get_quality()
-    want = RR.expected(project, rig_render, q)
+    owner = overscan_camera()
+    want = RR.expected(project, rig_render, q, res_owner=owner)
+    if owner:
+        log.append("  resolution: Overscan Modifier on %s drives it — not touched" % owner)
     if revert:
         set_render_overrides([] if keys is None else [k for k in get_render_overrides() if k not in keys])
     ovr = get_render_overrides()

@@ -527,8 +527,9 @@ check("paths / output / system settings don't travel", "output_width" not in rd[
       and "system_numThreads" not in rd["renderer"] and rd["renderer"]["dmc_earlyTermination_threshold"] == 0.005)
 lsp = next(p for p in rd["passes"] if p["name"] == "LS_key")
 check("Light Select by the light's id", lsp["props"]["lights"] == {"light_ids": ["kid"]}, lsp["props"])
-proj = RR.project_from_scene(rd)
-check("project standard: resolution + passes but the Light Select", proj["resolution"] == [1920, 1080, 1.0]
+proj = RR.project_from_scene(rd, plate=[3840, 2160, 1.0], final_pct=50)
+check("project standard: UHD plate, Final 50% = 1920×1080, passes but the Light Select",
+      proj["plate"] == [3840, 2160, 1.0] and RR.final_res(proj) == [1920, 1080, 1.0]
       and [p["name"] for p in proj["passes"]] == ["VRayDiffuseFilter", "VRayCryptomatte"])
 look = RR.rig_render_from_scene(rd, proj)
 check("rig look: renderer + the Light Select", [p["name"] for p in look["passes"]] == ["LS_key"] and look["renderer"]["gi_on"] is True)
@@ -572,6 +573,51 @@ S.sync_render(proj, look, keys=[RR.RP + "gi_on"], revert=True)
 check("revert drops the render override", rt.renderers.current._p["gi_on"] is True and S.get_render_overrides() == [])
 issues = RR.check(proj, RR.flat(S.read_render()), "final", RR.diff(RR.expected(proj, look), RR.flat(S.read_render())))
 check("check: ready", issues == [], issues)
+# old draft project file (resolution = render size) reads as plate at 100%
+os.makedirs(os.path.join(tmp, "PRJ", ".lightrig"), exist_ok=True)
+with open(RR.project_file(os.path.join(tmp, "PRJ")), "w") as f:
+    json.dump({"schema": RR.PROJECT_SCHEMA, "resolution": [1920, 1080, 1.0], "passes": []}, f)
+op = RR.load_project(os.path.join(tmp, "PRJ"))
+check("draft project file: plate = its resolution at 100%", op["plate"] == [1920, 1080, 1.0] and op["final_pct"] == 100
+      and "resolution" not in op)
+# Sync asks before changing what the shot has: would_change lists it, not the passes it creates
+rt.renderWidth, rt.renderHeight = 3000, 1500
+rt.renderers.current._p["dmc_earlyTermination_threshold"] = 0.02
+wc = {k for k, _, _ in S.would_change(proj, look)}
+check("would_change: resolution + the threshold", wc == {RR.RES, RR.RP + "dmc_earlyTermination_threshold"}, wc)
+# a shot's own size (undistort): kept as override, Sync leaves it, Preview scales it, Final gives it back
+S.keep_render_overrides([RR.RES])
+S.sync_render(proj, look)
+check("own size kept by sync", (rt.renderWidth, rt.renderHeight) == (3000, 1500) and
+      rt.renderers.current._p["dmc_earlyTermination_threshold"] == 0.005)
+check("own size: check doesn't complain", not any("Resolution" in i for i in RR.check(proj, RR.flat(S.read_render()), "final",
+      RR.diff(RR.expected(proj, look), RR.flat(S.read_render()), S.get_render_overrides()))))
+S.to_preview(proj)
+check("preview of own size: 50% of it", (rt.renderWidth, rt.renderHeight) == (1500, 750))
+S.to_final()
+check("final: own size back", (rt.renderWidth, rt.renderHeight) == (3000, 1500))
+S.sync_render(proj, look, keys=[RR.RES], revert=True)
+check("revert own size: the project's Final again", (rt.renderWidth, rt.renderHeight) == (1920, 1080))
+# an active Overscan Modifier drives the resolution: Light Rig never writes it
+class _Mod:
+    def __init__(self, on=True): self.enabled = on
+CLS[_Mod] = "Overscan_Modifier"
+cam = types.SimpleNamespace(name="CAM_0010", modifiers=[_Mod(False)])
+rt.cameras = [cam]
+check("overscan off: not detected", S.overscan_camera() is None)
+cam.modifiers = [_Mod(True)]
+check("overscan on: the camera", S.overscan_camera() == "CAM_0010")
+rt.renderWidth, rt.renderHeight = 2112, 1188
+c, n, log = S.sync_render(proj, look)
+check("sync with overscan: resolution untouched", (rt.renderWidth, rt.renderHeight) == (2112, 1188), log)
+check("overscan: nothing to ask about the resolution", RR.RES not in {k for k, _, _ in S.would_change(proj, look)})
+check("overscan: check doesn't complain", not any("Resolution" in i for i in RR.check(proj, RR.flat(S.read_render()), "final",
+      RR.diff(RR.expected(proj, look, res_owner="CAM_0010"), RR.flat(S.read_render())))))
+S.to_preview(proj)
+check("preview with overscan: 50% of the overscan size", (rt.renderWidth, rt.renderHeight) == (1056, 594))
+S.to_final()
+check("final with overscan: its size back", (rt.renderWidth, rt.renderHeight) == (2112, 1188))
+del rt.cameras
 
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n%d failed" % len(fails) if fails else "\nall passed")

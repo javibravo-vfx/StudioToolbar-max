@@ -1,0 +1,679 @@
+# -*- coding: utf-8 -*-
+"""
+Lookdev Rig · Shading — the Max side (pymxs). The rules are in shared/python/studio_shading/rig.py.
+
+An asset is a set of objects tagged lookrig_asset=<name> + lookrig_id=<id> (user props). A material is read as flat
+paths → values, maps and sub-materials included ("texmap_diffuse/fileName", "materialList[2]/reflection"…), so two
+shots can be compared value by value. Publishing writes the values (.json) and the materials themselves (.mat): Sync
+sets the values that differ and, when a material is missing or its maps changed, brings it from the .mat.
+
+A shot's overrides (material values, the material an object has) are kept in the scene (file property
+lookrig_overrides_<asset>) and in the shot setup file, with their values.
+"""
+
+import json
+import uuid
+
+import pymxs
+from pymxs import runtime as rt
+
+from studio_shading import rig as R
+
+UP_ASSET, UP_ID = "lookrig_asset", "lookrig_id"
+SKIP_PROPS = {"name", "bitmap", "showinviewport", "viewportmtl", "realworldscale", "mapchannelnames",
+              "coords", "output", "renderelements", "nodes", "instancemgr"}
+MAX_DEPTH = 8
+
+
+def _undef(v):
+    return v is None or str(v) == "undefined"
+
+
+def _cls(v):
+    try:
+        return rt.classOf(v)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _prop_names(obj):
+    try:
+        return [str(n).lstrip("#") for n in rt.getPropNames(obj)]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _get(obj, p):
+    try:
+        return rt.getProperty(obj, p)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _is_mtl(v):
+    try:
+        return not _undef(v) and rt.superClassOf(v) == rt.material
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _is_map(v):
+    try:
+        return not _undef(v) and rt.superClassOf(v) == rt.textureMap
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def new_id():
+    return uuid.uuid4().hex[:12]
+
+
+# ── tags ─────────────────────────────────────────────────────────────────────
+def get_tag(node, key):
+    try:
+        v = rt.getUserProp(node, key)
+        return "" if _undef(v) else str(v)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def set_tag(node, key, value):
+    rt.setUserProp(node, key, str(value))
+
+
+def clear_tags(node):
+    """Takes the asset's tags off an object (nothing else of its user props)."""
+    try:
+        buf = str(rt.getUserPropBuffer(node))
+    except Exception:  # noqa: BLE001
+        return
+    keep = [l for l in buf.replace("\r\n", "\n").split("\n")
+            if l.split("=")[0].strip().lower() not in (UP_ASSET, UP_ID)]
+    rt.setUserPropBuffer(node, "\r\n".join(keep))
+
+
+def asset_nodes(asset):
+    a = R.safe_name(asset).lower()
+    return [o for o in rt.objects if get_tag(o, UP_ASSET).lower() == a]
+
+
+def assets_in_scene():
+    out = {}
+    for o in rt.objects:
+        a = get_tag(o, UP_ASSET)
+        if a:
+            out[a.lower()] = out.get(a.lower(), a)
+    return sorted(out.values())
+
+
+def tag_nodes(asset, nodes):
+    """Makes the objects part of the asset (an id each). Objects of another asset move here. Returns how many."""
+    name = R.safe_name(asset)
+    n = 0
+    for o in nodes:
+        try:
+            if rt.superClassOf(o) not in (rt.GeometryClass, rt.shape):
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        set_tag(o, UP_ASSET, name)
+        if not get_tag(o, UP_ID):
+            set_tag(o, UP_ID, new_id())
+        n += 1
+    return n
+
+
+def untag_nodes(nodes):
+    for o in nodes:
+        clear_tags(o)
+    return len(nodes)
+
+
+def read_objects(asset):
+    """The asset's objects in the shot: [{"id", "name", "material", "_node"}]. A copied object (same id twice) gets
+    a new id."""
+    out, seen = [], set()
+    for o in asset_nodes(asset):
+        i = get_tag(o, UP_ID)
+        if not i or i in seen:
+            i = new_id(); set_tag(o, UP_ID, i)
+        seen.add(i)
+        m = _get(o, "material")
+        out.append({"id": i, "name": str(o.name), "material": "" if _undef(m) else str(m.name), "_node": o})
+    return out
+
+
+def select_ids(asset, ids=None):
+    nodes = [o for o in asset_nodes(asset) if ids is None or get_tag(o, UP_ID) in ids]
+    rt.select(nodes) if nodes else rt.clearSelection()
+
+
+# ── XRef materials: read-only references to another file's material ──────────
+def is_xref_mtl(m):
+    return not _undef(m) and "xref" in str(_cls(m)).lower()
+
+
+def xref_source(m):
+    """The material an XRef Material stands for (its override when it has one)."""
+    ov = _get(m, "overrideMaterial")
+    if _is_mtl(ov) and not is_xref_mtl(ov):
+        return ov
+    for call in (lambda: m.GetSourceMaterial(True), lambda: m.GetSrcItem(), lambda: m.GetSourceMaterial()):
+        try:
+            src = call()
+            if _is_mtl(src):
+                return xref_source(src) if is_xref_mtl(src) else src
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def xref_materials(asset):
+    """[(object name, material name)] of the asset's objects whose material (or a sub-material) is an XRef."""
+    out = []
+    for o in asset_nodes(asset):
+        m = _get(o, "material")
+        if is_xref_mtl(m):
+            out.append((str(o.name), str(m.name)))
+        elif _is_mtl(m):
+            subs = _get(m, "materialList")
+            try:
+                if any(is_xref_mtl(x) for x in list(subs or [])):
+                    out.append((str(o.name), str(m.name)))
+            except Exception:  # noqa: BLE001
+                pass
+    return out
+
+
+def make_local(asset):
+    """XRef materials of the asset → local copies of their source (same name; one copy per XRef material, so
+    instances stay instances). The geometry stays referenced. Returns (made local, log)."""
+    log, made = [], {}
+    def local_of(xm):
+        k = id(xm) if not hasattr(xm, "name") else (str(xm.name), str(_get(xm, "srcFileName") or ""))
+        if k in made:
+            return made[k]
+        src = xref_source(xm)
+        if src is None:
+            log.append("  ! %s: its source can't be read (is the XRef file reachable?)" % xm.name)
+            made[k] = None
+            return None
+        want = str(xm.name) or str(_get(xm, "srcItemName") or "") or str(src.name)   # the name this scene shows
+        loc = rt.copy(src)
+        for setter in (lambda: setattr(loc, "name", want), lambda: rt.setProperty(loc, "name", want)):
+            try:
+                setter()
+                if str(loc.name) == want:
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+        if str(loc.name) != want:
+            log.append("  ! %s: could not keep its name (now %s)" % (want, loc.name))
+        made[k] = loc
+        log.append("  %s: local now" % loc.name)
+        return loc
+    with pymxs.undo(True, "Lookdev Rig · Make materials local"):
+        for o in asset_nodes(asset):
+            m = _get(o, "material")
+            if is_xref_mtl(m):
+                loc = local_of(m)
+                if loc is not None:
+                    o.material = loc
+            elif _is_mtl(m):
+                subs = _get(m, "materialList")
+                try:
+                    items = list(subs or [])
+                except Exception:  # noqa: BLE001
+                    items = []
+                for i, x in enumerate(items):
+                    if is_xref_mtl(x):
+                        loc = local_of(x)
+                        if loc is not None:
+                            subs[i] = loc
+    n = len([v for v in made.values() if v is not None])
+    log.insert(0, "%d XRef material(s) made local — the geometry stays referenced" % n)
+    return n, log
+
+
+def nodes_with_material(asset, names):
+    """The asset's objects that have one of these materials."""
+    names = set(names)
+    out = []
+    for o in asset_nodes(asset):
+        m = _get(o, "material")
+        if not _undef(m) and str(m.name) in names:
+            out.append(o)
+    return out
+
+
+def select_material_objects(asset, names):
+    nodes = nodes_with_material(asset, names)
+    rt.select(nodes) if nodes else rt.clearSelection()
+    return len(nodes)
+
+
+def selected_ids(asset):
+    """Ids of the asset's objects selected in the viewport."""
+    a = R.safe_name(asset).lower()
+    out = []
+    try:
+        sel = list(rt.selection)
+    except Exception:  # noqa: BLE001
+        return out
+    for o in sel:
+        if get_tag(o, UP_ASSET).lower() == a and get_tag(o, UP_ID):
+            out.append(get_tag(o, UP_ID))
+    return out
+
+
+def edit_material(asset, name):
+    """Opens a material of the asset in the Material Editor the user works with: Slate (a node in the active view,
+    shown in its parameter editor) or Compact (the active slot)."""
+    nodes = nodes_with_material(asset, [name])
+    m = _get(nodes[0], "material") if nodes else None
+    if _undef(m):
+        try:
+            m = next((x for x in rt.sceneMaterials if str(x.name) == name), None)
+        except Exception:  # noqa: BLE001
+            m = None
+    if _undef(m):
+        return False
+    slate = True
+    try:
+        slate = str(rt.MatEditor.mode).lstrip("#").lower() == "advanced"
+    except Exception:  # noqa: BLE001
+        pass
+    if slate:
+        rt.sme.Open()
+        view = rt.sme.GetView(rt.sme.activeView)
+        try:
+            node = view.GetNodeByRef(m)
+        except Exception:  # noqa: BLE001
+            node = None
+        if _undef(node):
+            view.CreateNode(m, rt.Point2(0, 0))
+        try:
+            rt.sme.SetMtlInParamEditor(m)
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        rt.setMeditMaterial(rt.activeMeditSlot, m)
+        rt.MatEditor.Open()
+    return True
+
+
+# ── materials as paths → values ──────────────────────────────────────────────
+def to_json(v):
+    if isinstance(v, bool) or isinstance(v, (int, float)) or isinstance(v, str):
+        return v
+    if _undef(v):
+        return None
+    c = _cls(v)
+    if c == rt.Color:
+        return {"color": [float(v.r), float(v.g), float(v.b)]}
+    if c == rt.Point3:
+        return {"point3": [float(v.x), float(v.y), float(v.z)]}
+    if c == rt.Name:
+        return {"name": str(v).lstrip("#")}
+    if c == rt.Array:
+        items = list(v)
+        if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in items):
+            return {"array": list(items)}
+    return None
+
+
+def from_json(j):
+    if not isinstance(j, dict):
+        return j
+    if "color" in j:
+        return rt.Color(*j["color"][:3])
+    if "point3" in j:
+        return rt.Point3(*j["point3"])
+    if "name" in j:
+        return rt.Name(j["name"])
+    if "array" in j:
+        arr = rt.Array()
+        for x in j["array"]:
+            rt.append(arr, x)
+        return arr
+    return None
+
+
+def _walk(obj, prefix, out, depth):
+    for p in _prop_names(obj):
+        if p.lower() in SKIP_PROPS:
+            continue
+        v = _get(obj, p)
+        path = prefix + p
+        if _is_mtl(v) or _is_map(v):
+            out[path] = {"ref": str(_cls(v))}
+            if depth < MAX_DEPTH:
+                _walk(v, path + "/", out, depth + 1)
+            continue
+        if _cls(v) == rt.Array:
+            items = list(v)
+            if items and any(_is_mtl(x) or _is_map(x) for x in items):
+                for i, x in enumerate(items):
+                    if _is_mtl(x) or _is_map(x):
+                        out["%s[%d]" % (path, i)] = {"ref": str(_cls(x))}
+                        if depth < MAX_DEPTH:
+                            _walk(x, "%s[%d]/" % (path, i), out, depth + 1)
+                continue
+        j = to_json(v)
+        if j is not None:
+            out[path] = j
+
+
+def read_material(m):
+    out = {}
+    _walk(m, "", out, 0)
+    return {"class": str(_cls(m)), "params": out}
+
+
+def scene_materials(objects):
+    """{name: Max material} of the asset's objects (one per name)."""
+    out = {}
+    for o in objects:
+        m = _get(o["_node"], "material")
+        if not _undef(m) and str(m.name) not in out:
+            out[str(m.name)] = m
+    return out
+
+
+def read_asset(asset):
+    objs = read_objects(asset)
+    mats = scene_materials(objs)
+    return objs, {k: read_material(m) for k, m in mats.items()}, mats
+
+
+def _resolve(m, path):
+    """The object that holds the last part of a path, and that part's name / index."""
+    parts = path.split("/")
+    cur = m
+    for part in parts[:-1]:
+        cur = _step(cur, part)
+        if _undef(cur):
+            return None, None
+    return cur, parts[-1]
+
+
+def _step(obj, part):
+    if part.endswith("]") and "[" in part:
+        p, i = part[:-1].split("[")
+        arr = _get(obj, p)
+        try:
+            return list(arr)[int(i)]
+        except Exception:  # noqa: BLE001
+            return None
+    return _get(obj, part)
+
+
+def write_values(m, values, log):
+    """Writes paths → values into a material. Returns how many."""
+    n = 0
+    for path, v in values.items():
+        holder, leaf = _resolve(m, path)
+        if holder is None or (leaf.endswith("]") and "[" in leaf):
+            continue
+        val = from_json(v)
+        if val is None and isinstance(v, dict):
+            continue
+        try:
+            rt.setProperty(holder, leaf, val)
+            n += 1
+        except Exception as e:  # noqa: BLE001
+            log.append("  ! %s · %s: %s" % (m.name, path, str(e).splitlines()[0][:80]))
+    return n
+
+
+# ── overrides of the shot (in the scene) ─────────────────────────────────────
+def _prop_key(asset):
+    return "lookrig_overrides_" + R.safe_name(asset)
+
+
+def _file_prop(key, default=""):
+    try:
+        i = rt.fileProperties.findProperty(rt.Name("custom"), key)
+        return str(rt.fileProperties.getPropertyValue(rt.Name("custom"), i)) if i else default
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def _set_file_prop(key, value):
+    try:
+        rt.fileProperties.addProperty(rt.Name("custom"), key, value)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def get_overrides(asset):
+    try:
+        d = json.loads(_file_prop(_prop_key(asset), "{}") or "{}")
+    except ValueError:
+        d = {}
+    return {"assign": list(d.get("assign") or []), "mats": {k: list(v) for k, v in (d.get("mats") or {}).items()}}
+
+
+def set_overrides(asset, ovr):
+    d = {"assign": sorted(set(ovr.get("assign") or [])),
+         "mats": {k: sorted(set(v)) for k, v in (ovr.get("mats") or {}).items() if v}}
+    _set_file_prop(_prop_key(asset), json.dumps(d))
+
+
+def keep_overrides(asset, diff_rows):
+    """Rows of rig.diff marked changed become this shot's: objects (their material) and material values."""
+    ovr = get_overrides(asset)
+    for r in diff_rows.get("objects", []):
+        if r["status"] == R.CHANGED:
+            ovr["assign"].append(r["id"])
+    for r in diff_rows.get("materials", []):
+        if r["status"] == R.CHANGED and r["changed"]:
+            ovr["mats"].setdefault(r["name"], []).extend(r["changed"])
+    set_overrides(asset, ovr)
+    return ovr
+
+
+def drop_overrides(asset, objects=None, materials=None, paths=None):
+    """Revert: objects (ids) and materials (names) lose their overrides (paths: only those of the materials)."""
+    ovr = get_overrides(asset)
+    if objects is None and materials is None:
+        set_overrides(asset, {"assign": [], "mats": {}}); return
+    ovr["assign"] = [i for i in ovr["assign"] if i not in set(objects or [])]
+    for m in materials or []:
+        if paths:
+            ovr["mats"][m] = [p for p in ovr["mats"].get(m, []) if p not in paths]
+        else:
+            ovr["mats"].pop(m, None)
+    set_overrides(asset, ovr)
+
+
+def override_values(asset, objects=None, mats=None):
+    """The values of the overrides now (for the shot file): ({mat: {path: value}}, {object id: material})."""
+    ovr = get_overrides(asset)
+    if objects is None:
+        objects, flat, _ = read_asset(asset)
+    else:
+        flat = {k: read_material(m) for k, m in (mats or scene_materials(objects)).items()}
+    vals = {}
+    for m, paths in ovr["mats"].items():
+        p = (flat.get(m) or {}).get("params") or {}
+        vals[m] = {k: p[k] for k in paths if k in p}
+    assign = {o["id"]: o["material"] for o in objects if o["id"] in set(ovr["assign"])}
+    return vals, assign
+
+
+# ── publish / sync ───────────────────────────────────────────────────────────
+def load_matlib(path):
+    """{name: material} of a published .mat."""
+    out = {}
+    try:
+        lib = rt.loadTempMaterialLibrary(path)
+    except Exception:  # noqa: BLE001
+        return out
+    if _undef(lib):
+        return out
+    for m in list(lib):
+        if not _undef(m):
+            out[str(m.name)] = m
+    return out
+
+
+def publish(root, asset, scope=R.PROJECT, note="", shot=""):
+    """New version of the asset from this shot: every object's material and every material (values + .mat).
+    The shot's overrides go into it (they're the asset now). Returns (version, path, log)."""
+    objs, flat, mats = read_asset(asset)
+    if not objs:
+        raise ValueError("no objects of %s in this scene" % asset)
+    rig = R.new_rig(asset, objs, flat, scope=scope, source={"shot": shot, "file": str(rt.maxFileName)}, note=note)
+    ver, path = R.save_rig(root, rig)
+    lib = rt.materialLibrary()
+    for m in mats.values():
+        rt.append(lib, m)
+    rt.saveTempMaterialLibrary(lib, R.matlib_path(path))
+    set_overrides(asset, {"assign": [], "mats": {}})
+    return ver, path, ["Published %s v%03d — %d objects, %d materials (%s)" % (rig["name"], ver, len(objs), len(mats), scope)]
+
+
+def publish_piece(root, base_path, asset, materials=None, objects=None, shot=""):
+    """New version from the latest with only some materials (their values here) and / or objects (their material
+    here; a new object joins the asset) of this shot — the rest of the asset as it was. Returns (version, path, log)."""
+    import copy as _copy
+    base = R.load_rig(base_path)
+    objs, flat, mats = read_asset(asset)
+    by_id = {o["id"]: o for o in objs}
+    new = _copy.deepcopy(base)
+    new["source"] = dict(new.get("source") or {}, user=R._user(), date=R._now(), piece_from=shot)   # key shot stays
+    take = set(materials or [])
+    for i in objects or []:
+        o = by_id.get(i)
+        if o is None:
+            continue
+        new["objects"] = [x for x in new["objects"] if x["id"] != i] + [{"id": i, "name": o["name"], "material": o["material"]}]
+        if o["material"] and o["material"] not in new["materials"]:
+            take.add(o["material"])
+    for m in take:
+        if m in flat:
+            new["materials"][m] = flat[m]
+    used = {o["material"] for o in new["objects"] if o["material"]}
+    new["materials"] = {k: v for k, v in new["materials"].items() if k in used}
+    what = sorted(take) + [by_id[i]["name"] for i in objects or [] if i in by_id]
+    new["note"] = "from %s: %s" % (shot or "?", ", ".join(what[:8]) + (" …" if len(what) > 8 else ""))
+    ver, path = R.save_rig(root, new)
+    lib_old = load_matlib(R.matlib_path(base_path))
+    lib = rt.materialLibrary()
+    for name in new["materials"]:
+        m = mats.get(name) if name in take else lib_old.get(name)
+        if m is None:
+            m = mats.get(name)
+        if m is not None:
+            rt.append(lib, m)
+    rt.saveTempMaterialLibrary(lib, R.matlib_path(path))
+    ovr = get_overrides(asset)
+    ovr["assign"] = [i for i in ovr["assign"] if i not in set(objects or [])]
+    for m in take:
+        ovr["mats"].pop(m, None)
+    set_overrides(asset, ovr)
+    return ver, path, ["Published %s v%03d from this shot — %s" % (new["name"], ver, ", ".join(what[:8]))]
+
+
+def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None):
+    """
+    Shot ← asset version. materials / objects: only these (names / ids; default all). A material the shot lacks, or
+    whose maps / class changed, comes from the .mat (its overridden values are put back on it); otherwise only the
+    values that differ are written — never the overridden ones. An object gets the rig's material unless its
+    assignment is overridden. Objects the shot doesn't have are reported (geometry isn't created).
+    shot: the shot setup file — a rebuilt scene (no overrides in it) gets them back. revert: drops the overrides of
+    what's synced first. Returns (rebuilt, written, log).
+    """
+    asset = rig["name"]
+    log = []
+    if revert:
+        drop_overrides(asset, objects=objects if objects is not None else ([] if materials is not None else None),
+                       materials=materials if materials is not None else ([] if objects is not None else None))
+    ovr = get_overrides(asset)
+    restore_vals, restore_assign = {}, {}
+    if shot and not revert and not ovr["assign"] and not ovr["mats"]:
+        so = shot.get("overrides") or {}
+        if so.get("assign") or so.get("mats"):
+            ovr = {"assign": list(so.get("assign") or []), "mats": dict(so.get("mats") or {})}
+            set_overrides(asset, ovr)
+            restore_vals, restore_assign = shot.get("values") or {}, shot.get("assign") or {}
+            log.append("  restored this shot's overrides from the shot file")
+    objs = read_objects(asset)
+    by_id = {o["id"]: o for o in objs}
+    have = scene_materials(objs)
+    try:
+        for m in rt.sceneMaterials:
+            if not _undef(m) and _is_mtl(m):
+                have.setdefault(str(m.name), m)
+    except Exception:  # noqa: BLE001
+        pass
+    lib = None
+    rebuilt = written = 0
+    with pymxs.undo(True, "Lookdev Rig · Sync %s v%03d" % (asset, rig.get("version", 0))):
+        for name, want in (rig.get("materials") or {}).items():
+            if materials is not None and name not in materials:
+                continue
+            cur = have.get(name)
+            mine = list(ovr["mats"].get(name, []))
+            if cur is not None:
+                ch, rebuild = R.mat_changes(want, read_material(cur))
+            else:
+                ch, rebuild = [], True
+            if rebuild:
+                if lib is None:
+                    lib = load_matlib(R.matlib_path(json_path))
+                new = lib.get(name)
+                if new is None:
+                    log.append("  ! %s: not in the published .mat" % name); continue
+                keep = {k: v for k, v in (read_material(cur)["params"] if cur is not None else {}).items() if k in mine}
+                if cur is not None:
+                    try:
+                        rt.replaceInstances(cur, new)
+                    except Exception:  # noqa: BLE001
+                        for o in objs:
+                            if o["material"] == name:
+                                o["_node"].material = new
+                have[name] = new
+                if keep:
+                    write_values(new, keep, log)
+                rebuilt += 1
+                log.append("  %s: %s from the .mat" % (name, "rebuilt" if cur is not None else "brought"))
+                cur = new
+            vals = {k: v for k, v in R.plan_values(want, mine).items() if k in ch or rebuild}
+            if vals and not rebuild:
+                written += write_values(cur, vals, log)
+            if restore_vals.get(name):
+                write_values(cur, restore_vals[name], log)
+        a_ovr = set(ovr["assign"])
+        for ro in rig.get("objects", []):
+            if objects is not None and ro["id"] not in objects:
+                continue
+            so = by_id.get(ro["id"])
+            if so is None:
+                log.append("  · %s isn't in this shot" % ro["name"]); continue
+            target = restore_assign.get(ro["id"]) if ro["id"] in restore_assign else (
+                None if ro["id"] in a_ovr else ro["material"])
+            if target is None or so["material"] == target:
+                continue
+            m = have.get(target) if target else None
+            if target and m is None:
+                if lib is None:
+                    lib = load_matlib(R.matlib_path(json_path))
+                m = lib.get(target)
+                if m is not None:
+                    have[target] = m
+            if target and m is None:
+                log.append("  ! %s: material %s not found" % (so["name"], target)); continue
+            so["_node"].material = m if target else rt.undefined
+            written += 1
+    log.insert(0, "Synced %s v%03d — %d material(s) from the .mat, %d value(s) / assignment(s) set"
+               % (asset, rig.get("version", 0), rebuilt, written))
+    return rebuilt, written, log
+
+
+def save_shot(path, rig, asset, shot="", mode=R.SHOT):
+    objs, flat, mats = read_asset(asset)
+    vals, assign = override_values(asset, objs, mats)
+    data = R.make_shot_setup(rig, get_overrides(asset), vals, assign, shot=shot, mode=mode)
+    return R.save_shot_setup(path, data), data

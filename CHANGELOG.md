@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.3.0 — plugins live with the tools
+- Plugins (a folder with `addon.json`: Max2ALL, DrivingLab, Studio Outliner…) are read from `max\tools`, next to the
+  toolbar's own tools — the folder matches the menu: `max\tools` = TOOLS ▾, `scripts\max` = SCRIPTS ▾ (yours only).
+  Studio Installer 0.6.0 moves them there; until then they are still found in `scripts\max` and `addons\`
+
 ## v3.2.0 — TOOLS ▾ by task, SCRIPTS ▾ yours
 - **SCRIPTS ▾** on the left, **TOOLS ▾** on the right (same width)
 - **TOOLS ▾**: everything to work with, by kind of work — the toolbar's tools and the installed plugins together:

@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "3.2.0"
+VERSION = "3.3.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -37,17 +37,17 @@ VERSION = "3.2.0"
 # ── Where everything is ───────────────────────────────────────────────────────
 # Worked out from this file, so the toolbar runs from any drive / folder:
 #   <root>\max\StudioToolbar-max.py      this file (installed by Studio Installer)
-#   <root>\max\tools\<tool>\            the tools of the toolbar, one folder each
-#   <root>\scripts\max\                   SCRIPTS ▾: plugins (a folder with addon.json — Max2ALL, DrivingLab…,
-#                                         managed by Studio Installer) and your own scripts (the rest)
+#   <root>\max\tools\<tool>\            TOOLS ▾: the toolbar's own tools and the plugins (a folder with addon.json —
+#                                         Max2ALL, DrivingLab, Studio Outliner…, managed by Studio Installer)
+#   <root>\scripts\max\                   SCRIPTS ▾: your own scripts (each folder of it is a title)
 #   <root>\scripts\blender · houdini · maya · nuke   the same for the other toolbars
 MAX_DIR      = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else r"T:\.studio-toolbar\max"
 STUDIO_ROOT  = os.path.dirname(MAX_DIR)
 TOOLS_DIR    = os.path.join(MAX_DIR, "tools")
 SCRIPTS_ROOT = os.path.join(STUDIO_ROOT, "scripts")
 SCRIPTS_DIR  = os.path.join(SCRIPTS_ROOT, "max")
-ADDONS_DIR   = SCRIPTS_DIR                                   # plugins live with the scripts (a folder with addon.json)
-LEGACY_ADDONS_DIR = os.path.join(STUDIO_ROOT, "addons")      # 3.0: until Studio Installer moves them to scripts\max
+ADDONS_DIR   = TOOLS_DIR                                     # 3.3: plugins live with the tools (a folder with addon.json)
+LEGACY_ADDONS_DIR = os.path.join(STUDIO_ROOT, "addons")      # 3.0 (and scripts\max, 3.1): until Studio Installer moves them
 DCC_SCRIPT_DIRS = ("max", "blender", "houdini", "maya", "nuke")
 MAX_SHORTCUTS = 4
 DEFAULT_SHORTCUTS = ["paste_from", "send_to"]
@@ -2716,7 +2716,7 @@ class StudioToolbar(QtWidgets.QWidget):
             for label, glyph, tip, hint, slot in groups[sec]:
                 menu_item(menu, label, glyph, tip=tip, hint=hint, slot=slot)
 
-    # ── add-ons: <root>\addons\<name>\addon.json ──────────────────────────────
+    # ── plugins: <root>\max\tools\<name>\addon.json ────────────────────────────
     # {"name": "Max2ALL", "version": "1.2.0", "description": "…",
     #  "entry": "Max2ALL.ms"            a script in the add-on folder (.ms / .mse / .py), run like Scripts
     #  | "command": "macros.run …"      or a MAXScript command (e.g. a plugin's own action)
@@ -2726,11 +2726,11 @@ class StudioToolbar(QtWidgets.QWidget):
 
     @staticmethod
     def list_addons(folder=None):
-        """Installed plugins, sorted by name: [(folder, manifest)] — folders with an addon.json in scripts\\max (and,
-        until Studio Installer moves them, in the 3.0 addons\\ folder). A folder without addon.json is skipped."""
+        """Installed plugins, sorted by name: [(folder, manifest)] — folders with an addon.json in max\\tools (and,
+        until Studio Installer moves them, in scripts\\max (3.1) and addons\\ (3.0)). A folder without addon.json is skipped."""
         if folder is None:
             seen, out = set(), []
-            for f in (ADDONS_DIR, LEGACY_ADDONS_DIR):
+            for f in dict.fromkeys((ADDONS_DIR, SCRIPTS_DIR, LEGACY_ADDONS_DIR)):
                 for fd, data in StudioToolbar.list_addons(f):
                     if data["name"].lower() not in seen:
                         seen.add(data["name"].lower()); out.append((fd, data))

@@ -315,6 +315,18 @@ check("TOOLS ▾: Image Plane, Paste From, Send To, Shortcuts…; no scripts the
       all(x in tt for x in ("Image Plane", "Paste From", "Send To", "Shortcuts…")) and not any("rename" in t.lower() for t in tt), tt)
 check("TOOLS ▾: plugins by task — Max2ALL in Exchange (after Send To), DrivingLab in Rigging",
       tt.index("EXCHANGE") < tt.index("Max2ALL") < tt.index("LIGHTING") and tt.index("RIGGING") < tt.index("DrivingLab"), tt)
+mt = os.path.join(root, "max", "tools"); os.makedirs(os.path.join(mt, "StudioOutliner"), exist_ok=True)
+json.dump({"name": "Studio Outliner", "version": "0.3.1", "command": "x"}, open(os.path.join(mt, "StudioOutliner", "addon.json"), "w"))
+stm.ADDONS_DIR, stm.TOOLS_DIR = mt, mt
+made.clear(); stm.styled_menu = lambda parent: made.append(_sm(parent)) or made[-1]
+QtWidgets.QMenu.exec = lambda self, *a: None
+mgr._open_tools_menu()
+QtWidgets.QMenu.exec = _exec0; stm.styled_menu = _sm
+tt = texts(made[-1])
+check("TOOLS ▾: plugins of max\\tools (3.3) and of scripts\\max (until moved) — Studio Outliner in Scene",
+      tt.index("SCENE") < tt.index("Studio Outliner") and "Max2ALL" in tt, tt)
+gr = mgr._script_groups()
+check("SCRIPTS ▾: a plugin folder of max\\tools is not a script folder", not any(t.lower().startswith("studio") for t, _ in gr), str(gr))
 s1 = os.path.join(smax, "Thing"); os.makedirs(s1)
 json.dump({"name": "Thing", "entry": "t.ms", "category": "lighting"}, open(os.path.join(s1, "addon.json"), "w"))
 json.dump({"name": "NoCat", "entry": "n.ms"}, open(os.path.join(smax, "mis_cosas", "addon.json"), "w"))
@@ -331,7 +343,7 @@ stm.TOOLS_DIR = _tools0
 # the real add-ons (their zips unzipped into a folder by Studio Installer): STM_REAL_ADDONS=<that folder>
 real = os.environ.get("STM_REAL_ADDONS")
 if real:
-    stm.ADDONS_DIR = real; stm.LEGACY_ADDONS_DIR = os.path.join(real, "_none")
+    stm.ADDONS_DIR = real; stm.LEGACY_ADDONS_DIR = stm.SCRIPTS_DIR = os.path.join(real, "_none")
     found = stm.StudioToolbar.list_addons(real)
     executed = []
     _exec = rt.execute

@@ -17,6 +17,140 @@
   `tools/<tool>/ui.py` (loaded when the toolbar starts, same look and behaviour). `StudioToolbar-max.py` goes from
   ~6,000 to ~4,700 lines. A missing window file shows in the status bar instead of breaking the toolbar
 - Docs: the user guide shows the new layout, the menu and the `addon.json` format
+- Everything up to v2.30.2 is in: Light Rig 0.8 (render, Preview / Final, the sequence's library, global ↔ only this
+  shot) in `tools/lightrig/`, Lookdev Rig (Shading · Library · Turntable) in `tools/lookdev/`
+
+## v2.30.2 — Light Rig: Publish in Preview
+- **Publish works in Preview**: the lights go as they are and the look as Final (Preview's resolution, settings and
+  passes are never published) — the scene stays in Preview. Same for *Make these the project standard…* and for
+  render settings / passes published from a shot
+
+## v2.30.1 — Light Rig: lights on the right layer, global ↔ only this shot
+- Fix: in the key shot, Clean up sent new lights (not published yet) to `LGT_<rig>_shot`, and Publish kept that
+  layer in the rig — so every shot put them there too. Now the key shot's Clean up puts them on `LGT_<rig>`, and
+  Publish moves any light it publishes off the `_shot` layer onto the rig's (scene and rig). Publish once more to fix
+  a version that has them on `_shot`
+- **Right-click a light › Only in this shot / Move to the rig · Back to the rig**:
+  key shot — *Only in this shot*: Publish leaves it out (it leaves the rig; other shots see it in Update) · *Move to
+  the rig*: in the next Publish. Shot — *Only in this shot*: a rig light leaves the rig for this shot only, as its
+  own light on the `_shot` layer; Sync doesn't bring the rig's back and it isn't Missing (kept in the shot file) ·
+  *Back to the rig*: the rig's light again, what it changed as overrides. A light of the shot published to the rig
+  moves to the rig's layer. Shown as *Only this shot*
+
+## v2.30.0 — The sequence's library: HDRIs and light textures kept with the sequence's rigs
+- **Lookdev Rig › Library** has three levels: **Sequence 107 · hdri / lights** (first, and where a shot opens when it
+  has files) — kept with the sequence's rigs in `<sequence shot>/3D/8_lighting/3_publish/lightrig/_library/hdri ·
+  lights` · **Shot · hdri / lights** (next to the .max; was "Project · hdri"; light textures get `lights`) ·
+  **Studio** and any folder as before
+- **Right-click** any HDRI or light texture: **Add to the sequence** (every shot sees it) · **Copy into this shot**
+  (only when the shot wants its own variant — in Light Rig's Shot mode, using it becomes the shot's override) ·
+  *Copy into this shot and use on the rig*. Previews, sidecar and .tx go with it
+- Files the sequence's rig uses are marked **●** in the grid
+- **Light Rig · Publish collects** the HDRIs (dome lights) and textures (area lights) its lights use into the
+  sequence's library and points the version there — shots don't depend on the NAS or the studio library staying
+  where they were. The key shot's lights follow; a missing file is reported. Shots read from the sequence: nothing
+  is copied into every shot
+
+## v2.29.4 — Lookdev Rig · Shading: Make materials local keeps the names
+- Fix: the local copies took the source's name in the XRef file (or Max's copy renamed them); they keep the name the
+  material has in this scene. If a name can't be set it says so in the Listener
+
+## v2.29.3 — Lookdev Rig · Shading: XRef materials
+- An asset whose materials come from an **XRef** (XRef Material, also inside a Multi/Sub) shows a warning: they're
+  read-only, so they can't be compared, published or synced. **Make materials local** turns each into a local copy
+  of its source (its override if it has one) — same name, instances kept — and **the geometry stays an XRef**, so
+  modeling updates keep coming. Ctrl+Z undoes it. Their rows read *XRef*; Publish waits until they're local, Sync asks
+
+## v2.29.2 — Lookdev Rig · Shading: materials ↔ objects ↔ viewport, Material Editor
+- **Materials**: double-click a material → selects its objects in the viewport; right-click › *Select in the viewport*
+  / *Open in the Material Editor*. **Drag a material out of the window and drop it over Max** → it opens in the
+  Material Editor you use (Slate: a node in the active view, in its parameter editor · Compact: the active slot).
+  Several rows: Ctrl / Shift + click (dragging on the rows drags the material)
+- **Viewport → list**: selecting the asset's objects in the viewport selects their rows in Objects and their
+  materials in Materials (and the other way round, as before)
+
+## v2.29.1 — Light Rig: Passes in Preview always there
+- **Passes in Preview** (Quality row) is always shown, not only when the Preview profile turned passes off. Unticked:
+  this shot's Preview renders without passes (every render element off; Final puts them back). Ticked: Preview keeps
+  them on, so comp can try them. Remembered per shot; *Make these settings Preview* sets it from the scene (passes
+  off there → unticked)
+
+## v2.29.0 — Lookdev Rig: Shading (an asset's materials, tracked like Light Rig) · Library · Turntable
+- **Three tabs**: **Shading** (new) · **Library** (HDRIs and light textures as before: browse, drag, double-click onto
+  the selected dome / area lights, Dome · live) · **Turntable** (rig, camera, turntable, references, render queue —
+  the HDRI picked in Library)
+- **Shading — an asset's materials as versions**: select the parts of an asset (a car: body, glass, wheels…) →
+  *New from selection…* — the objects are tagged (*Add selection* / *Remove selection* / *Select parts*). Every
+  material is read with its maps and sub-materials (Multi/Sub included) as values, so shots compare value by value
+- **Scope per asset**, chosen at its first Publish: **Project** (`<project>/.lookrig/`, the same asset in every
+  sequence) or **Sequence** (kept in the sequence's master shot, `3D/5_shaders/3_publish/lookrig`). *Asset ▾ › Move
+  to the project / this sequence* moves every version
+- **Key shot / Shot** like Light Rig: in the key shot what you change is the asset (Unpublished) — *Publish…* writes
+  `<asset>_v###.json` (values) + `.mat` (the materials). In Shot mode the shot is pinned to a version and what it
+  changes becomes its override on its own: a value of a material (more dirt…) or the material an object has. Saved
+  in `<shot>/3D/5_shaders/1_projects/lookrig/<asset>_shot.json` with their values — a rebuilt scene gets them back
+- **Sync** sets the values that differ (never the overridden ones) and gives each object the asset's material; a
+  material the shot lacks, or whose maps / sub-materials changed, comes from the published `.mat` (its overridden
+  values put back). Objects the shot doesn't have are reported. *Revert* on selected materials / objects
+- **A shot's pieces to the asset** (right-click a material or object, Shot mode): *Publish to the asset (v00N)…* —
+  only those, from the latest version
+- **Update à la carte**: what the newer version brings (materials, objects) with ticks; what you untick stays as the
+  shot has it
+- *Delete the asset…* (Asset ▾): every version, this shot's setup file and the tags of this scene's objects
+- Light Rig: a light / pass published from a shot keeps the rig's key shot (records where the piece came from)
+
+## v2.28.0 — Light Rig 0.6.0: sizes by width / height, Preview of the plate, passes in Preview, a shot's pieces to the rig, Copy to…
+- **Sizes against the plate, by %, width or height** (the plate's aspect): Final 2500 wide → 2500×1406, Preview 1920
+  wide → 1920×1080. The three *Make these…* (standard, Preview, Final) ask for the size, with **presets** (1920 / 2048
+  / 2500 wide, 100 / 50 / 25%) and *Save as preset* (kept in the project)
+- **Preview is a size of the plate**, not a % of the Final (a 0.5 project file is converted: 50% of a 50% Final → 25%
+  of the plate). A shot of its own size (undistort, Overscan Modifier) gets it at the same ratio Preview / Final.
+  The Preview size shows in the project line and in the Quality row
+- **Passes in Preview** (Quality row, per shot): on — Preview keeps the passes so comp can try them; off — the first
+  renders go without them. Applies right away when the shot is in Preview
+- **A shot's pieces to the rig** (right-click): in Shot mode, selected passes / render settings (Render tab) or lights
+  (Lights tab: a light of the shot, a light with overrides) → *Publish to the rig (v00N)…* — a new version from the
+  latest with only those; nothing else of the shot goes. A Light Select that points at lights the rig doesn't have is
+  flagged. Passes → *Add to the project standard…* (every sequence)
+- **Update à la carte**: Update lists what the new version brings — lights (changes, new lights) and render
+  settings / passes — with ticks; what you untick stays as this shot has it (an override; a new light isn't created)
+- **Copy to shots…** (right-click on lights): pick the shots of the sequence; when one opens, Light Rig shows what
+  came (from which shot) with Import / Dismiss. A light of the shot comes as that shot's own; a rig light brings its
+  values (overrides in Shot mode). Kept in `<shot>/3D/8_lighting/1_projects/lightrig/inbox/`
+
+## v2.27.0 — Light Rig 0.5.0: render (resolution, V-Ray settings, passes), Preview / Final, Check
+- **Tabs Lights · Render · Project** in the Light Rig window; the render travels between shots like the lights
+- **Project line** at the top of the window: the project (from the shot's path), its plate, Final scale, Preview %,
+  and the camera with an Overscan Modifier when there's one
+- **Project** (the show's standard, `<project>/.lightrig/project.json`): the **plate** (how the footage arrives — UHD…)
+  and the **Final render scale** (e.g. 50% → 1920×1080: nobody renders the plate size), the standard passes (every
+  shot has them, same names, so comp's templates work everywhere) and the Preview profile.
+  *Make these the project standard…* asks for plate + Final scale and takes the passes from the scene
+- **Render, in the rig** (the sequence's look): a key shot's Publish… also publishes its V-Ray settings and the passes
+  that aren't the standard (Light Selects, tied to the rig's lights by id — they follow a renamed or re-created light).
+  Paths, frames, camera, output, DR and log settings never travel
+- **Sync takes Lights · Render** — two ticks next to Sync, remembered per shot. Something selected → only that, in the
+  tab you're on. Sync creates the missing passes without asking, but **asks before changing render settings the shot
+  already has** (it lists them: resolution 1280×720 → 1920×1080, threshold 0.03 → 0.005…): Apply / **Keep this
+  shot's** (they become its overrides) / Cancel. Ctrl+Z undoes a Sync
+- **A shot's own size** (an undistort, overscan by hand): *Keep as this shot's* in the Render tab (or Keep this shot's
+  when Sync asks) — shown as Own; Sync and a new standard leave it, Preview scales it, Revert gives the project's back.
+  A key shot's own size stays when it publishes
+- **Overscan Modifier**: a camera with an active one drives the resolution — Light Rig never writes it, doesn't ask
+  about it and Check doesn't complain; the Render tab shows it as Overscan. Preview still scales it (50% of the
+  overscan size) and Final puts the exact size back
+- In Shot mode a look setting changed in the shot becomes its override automatically; the project's own keys
+  (resolution, standard passes) never do: a new standard reaches every shot with Sync. Revert in the Render tab puts
+  back the selected settings or passes. Update brings the newer version's render too
+- **Quality: Preview | Final** per shot (Shot card; orange warning while in Preview). Preview applies the project's
+  Preview profile (resolution % of what the shot has, settings, passes off) and keeps what it replaced; Final puts
+  exactly that back — unpublished key-shot changes are never lost. Sync in Preview syncs as Final and applies Preview
+  again. *Make these settings Preview* stores what the scene has compared with Final as the profile (as differences,
+  so it follows the Final); *Make these settings Final* makes the scene count as Final and can give the project its
+  Final scale (the current size as a % of the plate). Publishing in Preview is blocked
+- **Check** (footer): before rendering — Preview on, resolution not the project's (unless it's the shot's own or an
+  Overscan Modifier's), standard passes missing or off, rig passes or lights not in step, a newer rig version,
+  unpublished key-shot changes, no project standard
 
 ## v2.26.0 — Light Rig 0.4.0: key shot, sequence shot, pinned versions
 - **Sequence shot** — the shot that keeps the sequence's rigs (`3D/8_lighting/3_publish/lightrig`): pick it in the

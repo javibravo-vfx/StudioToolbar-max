@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.1.1
+- DrivingLab 2.7.2 renamed its engine `DrivingLab.ms` (was `STM_DrivingLab.ms`): a loose DrivingLab opens its window with either name
+
 ## v3.1.0 — TOOLS ▾ and SCRIPTS ▾, scripts per app, your shortcuts
 - **TOOLS ▾**: the toolbar's own tools, by kind — Camera (Overscan, Bake Camera, Image Plane, Remove Background) ·
   Exchange (Paste From, Send To) · Lighting · Rigging · Animation · Viewport — and *Shortcuts…*

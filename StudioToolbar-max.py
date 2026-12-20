@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "3.1.0"
+VERSION = "3.1.1"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -2778,13 +2778,16 @@ class StudioToolbar(QtWidgets.QWidget):
 
     # scripts of the Scripts folder that open a toolbar window instead of their own dialog
     # (DrivingLab kept in the old tools folder or in scripts\ before it moved to addons\)
-    TOOL_WINDOWS = {"stm_drivinglab.ms": ("_open_drivinglab", G_DRIVING)}
+    TOOL_WINDOWS = {"drivinglab.ms": ("_open_drivinglab", G_DRIVING),
+                    "stm_drivinglab.ms": ("_open_drivinglab", G_DRIVING)}   # its name until 2.7.1
 
     def _open_drivinglab(self, folder=None):
-        """DrivingLab in a Scripts folder: loads its engine (STM_DrivingLab.ms, no window) and opens
+        """DrivingLab in a Scripts folder: loads its engine (DrivingLab.ms, STM_DrivingLab.ms until 2.7.1; no window) and opens
         drivinglab_ui.py. As an add-on it brings its own launcher (addon.json › entry)."""
         folder = folder or getattr(self, "_drivinglab_dir", None) or SCRIPTS_DIR
-        ms = os.path.join(folder, "STM_DrivingLab.ms")
+        ms = os.path.join(folder, "DrivingLab.ms")
+        if not os.path.isfile(ms):
+            ms = os.path.join(folder, "STM_DrivingLab.ms")
         ui = os.path.join(folder, "drivinglab_ui.py")
         try:
             rt.execute("global DL_NoDialog = true")

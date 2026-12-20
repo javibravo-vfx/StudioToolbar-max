@@ -211,6 +211,11 @@ m3 = stm.styled_menu(mgr); mgr._fill_tools_menu(m3, td)
 check("TOOLS: *_ui.py (a tool's window file) is not listed", not any("ui" in a.text().lower() for a in m3.actions()), str([a.text() for a in m3.actions()]))
 check("Scripts: DrivingLab opens its window from its folder, other scripts run",
       opened == [("dl", td)] and ran and ran[-1].endswith("Other.ms"), f"{opened} {ran}")
+td2 = tempfile.mkdtemp(); open(os.path.join(td2, "DrivingLab.ms"), "w").close()
+opened.clear(); m4 = stm.styled_menu(mgr); mgr._fill_tools_menu(m4, td2)
+for a in m4.actions():
+    if a.text() == "Driving Lab": a.trigger()
+check("Scripts: DrivingLab.ms (2.7.2+, no STM_) opens its window too", opened == [("dl", td2)], f"{opened} {[a.text() for a in m4.actions()]}")
 
 # Built-in tools by kind of work
 sa_open = []

@@ -1,5 +1,15 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.2.0 — TOOLS ▾ by task, SCRIPTS ▾ yours
+- **SCRIPTS ▾** on the left, **TOOLS ▾** on the right (same width)
+- **TOOLS ▾**: everything to work with, by kind of work — the toolbar's tools and the installed plugins together:
+  Max2ALL in Exchange (after Send To), DrivingLab in Rigging, Studio Outliner in Scene. A plugin picks its section
+  with `"category"` in its addon.json (another name: a section of its own; none: *Plugins*, at the end). Paid or free
+  doesn't show; a plugin that isn't installed isn't listed
+- **SCRIPTS ▾**: only your scripts. Loose scripts first, then each folder of `scripts\max` is a title
+  (`rigging\` → RIGGING) with its scripts below — the first level only, deeper folders aren't read
+- The right-click menu lists the same as TOOLS ▾
+
 ## v3.1.1
 - DrivingLab 2.7.2 renamed its engine `DrivingLab.ms` (was `STM_DrivingLab.ms`): a loose DrivingLab opens its window with either name
 

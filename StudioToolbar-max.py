@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "3.1.1"
+VERSION = "3.2.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -2230,11 +2230,7 @@ class StudioToolbar(QtWidgets.QWidget):
 
         # ── SECTION: TOOLS ───────────────────────────────────────────────────
         L = _panel(ROW, first=True)
-        # "TOOLS" button: the toolbar's tools, add-ons and your scripts (SCRIPTS_DIR)
-        self.btn_tools_menu = QtWidgets.QPushButton("TOOLS ▾")
-        self.btn_tools_menu.setObjectName("tools_menu_btn")
-        self.btn_tools_menu.setFixedHeight(16)
-        self.btn_tools_menu.setStyleSheet(f"""
+        TOOLS_MENU_QSS = f"""
             QPushButton#tools_menu_btn {{
                 color: {CAPTION}; font-size: 8pt; font-weight: bold; letter-spacing: 1px;
                 background: transparent; border: none; padding: 0px 2px;
@@ -2246,18 +2242,23 @@ class StudioToolbar(QtWidgets.QWidget):
             QPushButton#tools_menu_btn:pressed {{
                 color: #c8a84a;
             }}
-        """)
-        self.btn_tools_menu.clicked.connect(self._open_tools_menu)
-        self.btn_tools_menu.setToolTip("The toolbar's tools, by kind of work")
-        L.addWidget(self.btn_tools_menu)
-        # "SCRIPTS" button: plugins (Max2ALL, DrivingLab…) and your own scripts — scripts\max
+        """
+        # "SCRIPTS" button (left): your own scripts — scripts\max, a folder of it is a title
         self.btn_scripts_menu = QtWidgets.QPushButton("SCRIPTS ▾")
         self.btn_scripts_menu.setObjectName("tools_menu_btn")
         self.btn_scripts_menu.setFixedHeight(16)
-        self.btn_scripts_menu.setStyleSheet(self.btn_tools_menu.styleSheet())
-        self.btn_scripts_menu.setToolTip("Plugins (Max2ALL, DrivingLab, Studio Outliner…) and your own scripts\n" + SCRIPTS_DIR)
+        self.btn_scripts_menu.setStyleSheet(TOOLS_MENU_QSS)
+        self.btn_scripts_menu.setToolTip("Your own scripts — each folder is a title\n" + SCRIPTS_DIR)
         self.btn_scripts_menu.clicked.connect(self._open_scripts_menu)
         L.addWidget(self.btn_scripts_menu)
+        # "TOOLS" button (right): the toolbar's tools and the plugins, by kind of work
+        self.btn_tools_menu = QtWidgets.QPushButton("TOOLS ▾")
+        self.btn_tools_menu.setObjectName("tools_menu_btn")
+        self.btn_tools_menu.setFixedHeight(16)
+        self.btn_tools_menu.setStyleSheet(TOOLS_MENU_QSS)
+        self.btn_tools_menu.clicked.connect(self._open_tools_menu)
+        self.btn_tools_menu.setToolTip("Everything to work with, by kind of work: the toolbar's tools and your plugins")
+        L.addWidget(self.btn_tools_menu)
         L.addSpacing(4)
 
         # up to MAX_SHORTCUTS buttons you choose (right-click › Shortcuts…): Paste From and Send To by default
@@ -2651,42 +2652,69 @@ class StudioToolbar(QtWidgets.QWidget):
                 count += 1
         return count
 
+    # sections of TOOLS ▾, in order; a plugin goes in its addon.json › "category" (another name: a section of its own
+    # after these; none: "Plugins", at the end)
+    TOOL_SECTIONS = ["Camera", "Exchange", "Lighting", "Rigging", "Animation", "Scene", "Viewport"]
+    # plugins whose addon.json predates "category"
+    PLUGIN_CATEGORIES = {"max2all": "Exchange", "drivinglab": "Rigging", "studio outliner": "Scene", "studiooutliner": "Scene"}
+
+    def _builtin_tool_items(self):
+        """The toolbar's own tools: [(section, label, glyph, tip, slot)]."""
+        return [
+            ("Camera", "Overscan", G_OVERSCAN, "Adjusts camera overscan — adds bleed area outside the render frame", self._open_overscan),
+            ("Camera", "Bake Camera", G_BAKECAM,
+             "Select any camera (Alembic too) — bakes its transform and FOV into a native Standard, Physical or V-Ray camera",
+             self._open_bake_camera),
+            ("Camera", "Image Plane", _svg_imgplane, "A reference image in front of the selected camera, sized to its frustum",
+             self._open_image_plane_menu),
+            ("Camera", "Remove Background", _svg_remback, "Removes the background bitmaps from every viewport",
+             lambda: self._run_smart_script(PATH_REMOVE_BACK)),
+            ("Exchange", "Paste From", _svg_pastecam,
+             "Creates what was copied in 3D Camera Pin, BackplateLab, Send To (another Max) or Nuke", self._open_paste_menu),
+            ("Exchange", "Send To", _svg_copycam,
+             "Sends the selection with its animation to Nuke, After Effects, Houdini or another 3ds Max", self._open_copy_cam_menu),
+            ("Lighting", "Lookdev Rig", _svg_lookdev,
+             "Select an asset — builds camera, chrome/grey balls, colour chart and HDRI dome (turntable)",
+             lambda: self._run_smart_script(PATH_LOOKDEV)),
+            ("Lighting", "Light Rig", G_LIGHTRIG,
+             "Publishes the sequence's lighting from its master shot (…_0000) and syncs it into every shot, keeping each shot's overrides",
+             self._open_lightrig),
+            ("Rigging", "Magic Tools", G_MAGIC, "Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig helpers", self._open_magictools),
+            ("Rigging", "Super Attach", G_ATTACH, "Attaches many objects at once, in parts, keeping normals", self._open_superattach),
+            ("Animation", "Studio Library", _svg_library, "Pose and animation library (shared between the toolbars)",
+             lambda: self._run_smart_script(PATH_LIBRARY)),
+            ("Viewport", "Show Textures (toggle)", G_TEXTURES, "Toggles texture display for every material in the viewport",
+             lambda: self._run_smart_script(PATH_TEXTURES)),
+        ]
+
+    def _plugin_category(self, data):
+        c = str(data.get("category") or "").strip()
+        if not c:
+            c = self.PLUGIN_CATEGORIES.get(str(data.get("name", "")).strip().lower(), "")
+        for sec in self.TOOL_SECTIONS:                       # same section, whatever the case
+            if c.lower() == sec.lower():
+                return sec
+        return c.title() if c else "Plugins"
+
     def _add_builtin_tools(self, menu):
-        """The toolbar's own tools, by kind of work (TOOLS ▾ and the right-click menu)."""
-        menu_section(menu, "Camera", first=True)
-        menu_item(menu, "Overscan", G_OVERSCAN, tip="Adjusts camera overscan — adds bleed area outside the render frame",
-                  slot=self._open_overscan)
-        menu_item(menu, "Bake Camera", G_BAKECAM,
-                  tip="Select any camera (Alembic too) — bakes its transform and FOV into a native Standard, Physical or V-Ray camera",
-                  slot=self._open_bake_camera)
-        menu_item(menu, "Image Plane", _svg_imgplane, tip="A reference image in front of the selected camera, sized to its frustum",
-                  slot=self._open_image_plane_menu)
-        menu_item(menu, "Remove Background", _svg_remback, tip="Removes the background bitmaps from every viewport",
-                  slot=lambda: self._run_smart_script(PATH_REMOVE_BACK))
-        menu_section(menu, "Exchange")
-        menu_item(menu, "Paste From", _svg_pastecam,
-                  tip="Creates what was copied in 3D Camera Pin, BackplateLab, Send To (another Max) or Nuke", slot=self._open_paste_menu)
-        menu_item(menu, "Send To", _svg_copycam,
-                  tip="Sends the selection with its animation to Nuke, After Effects, Houdini or another 3ds Max", slot=self._open_copy_cam_menu)
-        menu_section(menu, "Lighting")
-        menu_item(menu, "Lookdev Rig", _svg_lookdev,
-                  tip="Select an asset — builds camera, chrome/grey balls, colour chart and HDRI dome (turntable)",
-                  slot=lambda: self._run_smart_script(PATH_LOOKDEV))
-        menu_item(menu, "Light Rig", G_LIGHTRIG,
-                  tip="Publishes the sequence's lighting from its master shot (…_0000) and syncs it into every shot, keeping each shot's overrides",
-                  slot=self._open_lightrig)
-        menu_section(menu, "Rigging")
-        menu_item(menu, "Magic Tools", G_MAGIC,
-                  tip="Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig helpers", slot=self._open_magictools)
-        menu_item(menu, "Super Attach", G_ATTACH,
-                  tip="Attaches many objects at once, in parts, keeping normals", slot=self._open_superattach)
-        menu_section(menu, "Animation")
-        menu_item(menu, "Studio Library", _svg_library, tip="Pose and animation library (shared between the toolbars)",
-                  slot=lambda: self._run_smart_script(PATH_LIBRARY))
-        menu_section(menu, "Viewport")
-        menu_item(menu, "Show Textures (toggle)", G_TEXTURES,
-                  tip="Toggles texture display for every material in the viewport",
-                  slot=lambda: self._run_smart_script(PATH_TEXTURES))
+        """TOOLS ▾ (and the right-click menu): everything to work with, by kind of work — the toolbar's tools and the
+        installed plugins (Max2ALL in Exchange, DrivingLab in Rigging…). Paid or free, built in or not: it doesn't show."""
+        groups = {}
+        for sec, label, glyph, tip, slot in self._builtin_tool_items():
+            groups.setdefault(sec, []).append((label, glyph, tip, "", slot))
+        for folder, data in self.list_addons():
+            tip = data.get("description", "")
+            groups.setdefault(self._plugin_category(data), []).append((
+                data["name"], self.ADDON_GLYPHS.get(str(data.get("glyph", "")).lower(), G_SCRIPT),
+                (tip + "\n\n" if tip else "") + folder, f"v{data['version']}" if data.get("version") else "",
+                lambda checked=False, f=folder, d=data: self._run_addon(f, d)))
+        order = [x for x in self.TOOL_SECTIONS if x in groups]
+        order += sorted(x for x in groups if x not in self.TOOL_SECTIONS and x != "Plugins")
+        order += ["Plugins"] if "Plugins" in groups else []
+        for k, sec in enumerate(order):
+            menu_section(menu, sec, first=(k == 0))
+            for label, glyph, tip, hint, slot in groups[sec]:
+                menu_item(menu, label, glyph, tip=tip, hint=hint, slot=slot)
 
     # ── add-ons: <root>\addons\<name>\addon.json ──────────────────────────────
     # {"name": "Max2ALL", "version": "1.2.0", "description": "…",
@@ -2821,11 +2849,6 @@ class StudioToolbar(QtWidgets.QWidget):
     def _open_bake_camera(self):
         return self._open_tool_window("_bake_win", "BakeCameraDialog")
 
-    def _script_folders(self):
-        """Where TOOLS ▾ › Scripts looks: <root>/scripts, and — until Studio Installer moves them there —
-        your scripts left in max/tools from before 3.0 (the toolbar's own tool folders are skipped)."""
-        return [SCRIPTS_DIR, TOOLS_DIR]
-
     def _open_tools_menu(self):
         menu = styled_menu(self)
         self._add_builtin_tools(menu)
@@ -2839,20 +2862,61 @@ class StudioToolbar(QtWidgets.QWidget):
         scripts\\ (loose, from 3.0) and max\\tools (from before 3.0; the toolbar's own tool folders are skipped)."""
         return [SCRIPTS_DIR, SCRIPTS_ROOT, TOOLS_DIR]
 
+    def _script_entries(self, folder):
+        """Scripts of one folder, its first level only: [(label, full path, window)]."""
+        out = []
+        try:
+            names = sorted(os.listdir(folder), key=str.lower)
+        except Exception:
+            return out
+        for f in names:
+            full = os.path.join(folder, f)
+            if (os.path.isfile(full) and f.lower().endswith((".ms", ".mse", ".py"))
+                    and not f.startswith(("_", ".")) and not f.lower().endswith("_ui.py")):   # *_ui.py: a tool's window
+                out.append((self._tool_label(f), full, self.TOOL_WINDOWS.get(f.lower())))
+        return out
+
+    def _script_groups(self):
+        """SCRIPTS ▾: your scripts by folder — [(title, entries)]. The loose ones first (no title), then one title per
+        folder of the first level (rigging\\ → RIGGING), its scripts below; deeper folders aren't read. Plugin folders
+        (addon.json, in TOOLS ▾), other apps' folders and the toolbar's own tools are skipped. Same folder name in
+        scripts\\max and in the older places (scripts\\, max\\tools): one title."""
+        loose, groups, titles = [], {}, {}
+        for folder in self._script_folders():
+            if not os.path.isdir(folder):
+                continue
+            skip = BUILTIN_TOOLS if folder == TOOLS_DIR else DCC_SCRIPT_DIRS if folder == SCRIPTS_ROOT else ()
+            loose += self._script_entries(folder)
+            for d in sorted(os.listdir(folder), key=str.lower):
+                sub = os.path.join(folder, d)
+                if (not os.path.isdir(sub) or d.startswith(("_", ".")) or d.lower() in skip
+                        or os.path.isfile(os.path.join(sub, "addon.json"))):
+                    continue
+                items = self._script_entries(sub)
+                if items:
+                    key = d.lower()
+                    titles.setdefault(key, d.replace("_", " ").replace("-", " "))
+                    groups.setdefault(key, []).extend(items)
+        out = [("", loose)] if loose else []
+        return out + [(titles[k], groups[k]) for k in sorted(groups)]
+
     def _open_scripts_menu(self):
         menu = styled_menu(self)
-        n = self._add_addons(menu)
-        if not n:
-            menu_section(menu, "Plugins", first=True)
-            menu_item(menu, "No plugins yet — Studio Installer › 3ds Max", enabled=False)
-        menu_section(menu, "Your scripts")
-        count = 0
-        for folder in self._script_folders():
-            if os.path.isdir(folder):
-                skip = BUILTIN_TOOLS if folder == TOOLS_DIR else DCC_SCRIPT_DIRS if folder == SCRIPTS_ROOT else ()
-                count += self._fill_tools_menu(menu, folder, skip=skip)
-        if count == 0:
+        groups = self._script_groups()
+        for k, (title, items) in enumerate(groups):
+            if title:
+                menu_section(menu, title, first=(k == 0))
+            for label, full, window in items:
+                tip = self._tool_description(full)
+                tip = f"{tip}\n\n{full}" if tip else full
+                if window:
+                    slot = lambda checked=False, m=window[0], d=os.path.dirname(full): getattr(self, m)(d)
+                else:
+                    slot = lambda checked=False, p=full: self._run_smart_script(p)
+                menu_item(menu, label, window[1] if window else G_SCRIPT, tip=tip, slot=slot)
+        if not groups:
             menu_item(menu, "None yet — put .ms / .py files in the scripts folder", enabled=False)
+            menu_item(menu, "(a folder of it, e.g. rigging\\, is a title)", enabled=False)
         menu.addSeparator()
         menu_item(menu, "Open scripts folder…", G_FOLDER, tip=SCRIPTS_DIR, slot=self._open_scripts_folder)
         menu.exec(self.btn_scripts_menu.mapToGlobal(QtCore.QPoint(0, self.btn_scripts_menu.height())))

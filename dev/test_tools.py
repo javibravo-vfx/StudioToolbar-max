@@ -280,24 +280,52 @@ QtWidgets.QMenu.exec = _exec0; stm.styled_menu = _sm
 def texts(m):
     out = []
     for a in m.actions():
-        out.append(a.text().split("\t")[0])
+        w = a.defaultWidget() if isinstance(a, QtWidgets.QWidgetAction) else None
+        lab = w if isinstance(w, QtWidgets.QLabel) else (w.findChild(QtWidgets.QLabel) if w else None)
+        out.append(lab.text() if lab is not None else a.text().split("\t")[0])
         if a.menu():
             out += ["  " + t for t in texts(a.menu())]
     return out
 tx = texts(made[-1])
 print("SCRIPTS ▾:", tx)
-check("SCRIPTS ▾: plugins of scripts\\max and of the 3.0 addons folder", "Max2ALL" in tx and "DrivingLab" in tx)
-check("SCRIPTS ▾: your scripts (loose, in subfolders, the 3.0 scripts folder)", any("Rename All" in t or "rename" in t.lower() for t in tx)
-      and any("fix" in t.lower() for t in tx) and any("old" in t.lower() for t in tx))
-check("SCRIPTS ▾: no plugin folder as a script folder, no other DCC's scripts", not any(t.strip().lower() in ("max2all", "blender", "b") and t.startswith("  ") for t in tx)
-      and not any("b.py" in t or t.strip() == "B" for t in tx))
+check("SCRIPTS ▾: no plugins there (they are in TOOLS ▾)", "Max2ALL" not in tx and "DrivingLab" not in tx, tx)
+check("SCRIPTS ▾: your scripts (loose, in a folder, the 3.0 scripts folder)", any("rename" in t.lower() for t in tx)
+      and any("fix" in t.lower() for t in tx) and any("old" in t.lower() for t in tx), tx)
+check("SCRIPTS ▾: a first-level folder is a title (no submenu), no other DCC's scripts",
+      "MIS COSAS" in tx and not any(t.startswith("  ") for t in tx) and not any(t.strip().upper() == "BLENDER" or t.strip() == "B" for t in tx), tx)
+check("SCRIPTS ▾: loose scripts before the titles", tx.index("MIS COSAS") > max(i for i, t in enumerate(tx) if "rename" in t.lower()), tx)
+# only the first level is read; same folder name in scripts\max and max\tools: one title
+os.makedirs(os.path.join(smax, "rigging", "deep")); open(os.path.join(smax, "rigging", "deep", "hidden.ms"), "w").write("--")
+open(os.path.join(smax, "rigging", "wheel_tool.ms"), "w").write("--")
+old_tools = os.path.join(root, "max", "tools"); os.makedirs(os.path.join(old_tools, "Rigging"))
+open(os.path.join(old_tools, "Rigging", "old_rig.ms"), "w").write("--")
+stm.TOOLS_DIR = old_tools
+gr = mgr._script_groups()
+print("groups:", [(t, [x[0] for x in it]) for t, it in gr])
+rig = [it for t, it in gr if t.lower() == "rigging"]
+check("SCRIPTS ▾: one title per folder name, its scripts merged", len(rig) == 1 and len(rig[0]) == 2, str(gr))
+check("SCRIPTS ▾: deeper folders are not read", not any("hidden" in x[1] for _, it in gr for x in it), str(gr))
 made.clear(); stm.styled_menu = lambda parent: made.append(_sm(parent)) or made[-1]
 QtWidgets.QMenu.exec = lambda self, *a: None
 mgr._open_tools_menu()
 QtWidgets.QMenu.exec = _exec0; stm.styled_menu = _sm
 tt = texts(made[-1])
-check("TOOLS ▾: Image Plane, Paste From, Send To, Shortcuts…; no plugins / scripts there",
-      all(x in tt for x in ("Image Plane", "Paste From", "Send To", "Shortcuts…")) and "Max2ALL" not in tt and "rename all" not in tt, tt)
+print("TOOLS ▾:", tt)
+check("TOOLS ▾: Image Plane, Paste From, Send To, Shortcuts…; no scripts there",
+      all(x in tt for x in ("Image Plane", "Paste From", "Send To", "Shortcuts…")) and not any("rename" in t.lower() for t in tt), tt)
+check("TOOLS ▾: plugins by task — Max2ALL in Exchange (after Send To), DrivingLab in Rigging",
+      tt.index("EXCHANGE") < tt.index("Max2ALL") < tt.index("LIGHTING") and tt.index("RIGGING") < tt.index("DrivingLab"), tt)
+s1 = os.path.join(smax, "Thing"); os.makedirs(s1)
+json.dump({"name": "Thing", "entry": "t.ms", "category": "lighting"}, open(os.path.join(s1, "addon.json"), "w"))
+json.dump({"name": "NoCat", "entry": "n.ms"}, open(os.path.join(smax, "mis_cosas", "addon.json"), "w"))
+made.clear(); stm.styled_menu = lambda parent: made.append(_sm(parent)) or made[-1]
+QtWidgets.QMenu.exec = lambda self, *a: None
+mgr._open_tools_menu()
+QtWidgets.QMenu.exec = _exec0; stm.styled_menu = _sm
+tt = texts(made[-1])
+check("TOOLS ▾: addon.json › category puts it in that section; none → PLUGINS at the end",
+      tt.index("LIGHTING") < tt.index("Thing") < tt.index("RIGGING") and tt.index("PLUGINS") < tt.index("NoCat") < tt.index("Shortcuts…")
+      and tt.index("PLUGINS") > tt.index("VIEWPORT"), tt)
 stm.TOOLS_DIR = _tools0
 
 # the real add-ons (their zips unzipped into a folder by Studio Installer): STM_REAL_ADDONS=<that folder>

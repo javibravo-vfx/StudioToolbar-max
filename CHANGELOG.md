@@ -1,6 +1,6 @@
 # Changelog — Studio Toolbar for 3ds Max
 
-## v3.0.0 — new layout (work in progress on branch reorg-3.0)
+## v3.0.0 — new layout: one folder per tool, add-ons, your scripts
 - **One folder per tool**: `maintools/` is gone; every tool of the toolbar lives in `tools/<tool>/` —
   `overscan`, `bakecamera`, `imageplane` (+ Remove Background), `showtextures`, `lookdev`, `lightrig`, `studiolibrary`,
   `magictools`, `superattach`. File names lose the `STM_` prefix (the MAXScript functions inside keep theirs)

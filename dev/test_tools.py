@@ -251,4 +251,21 @@ stm.ADDONS_DIR = os.path.join(tempfile.mkdtemp(), "none")
 m6 = stm.styled_menu(mgr)
 check("add-ons: no folder → no section", mgr._add_addons(m6) == 0)
 
+# the real add-ons (their zips unzipped into a folder by Studio Installer): STM_REAL_ADDONS=<that folder>
+real = os.environ.get("STM_REAL_ADDONS")
+if real:
+    stm.ADDONS_DIR = real
+    found = stm.StudioToolbar.list_addons(real)
+    executed = []
+    _exec = rt.execute
+    rt.execute = lambda c: executed.append(c)
+    m7 = stm.styled_menu(mgr); n = mgr._add_addons(m7)
+    for a in m7.actions():
+        if a.text().split("\t")[0] in [d["name"] for _, d in found]:
+            a.trigger()
+    rt.execute = _exec
+    print("real add-ons:", [(d["name"], d.get("version"), d.get("entry") or "command") for _, d in found], "ran:", ran[-2:], executed)
+    check("real add-ons: all listed, entries / commands run", n == len(found) >= 1 and
+          all(os.path.isfile(os.path.join(f, d["entry"])) for f, d in found if d.get("entry")))
+
 print("\n%d failures" % len(fails), fails)

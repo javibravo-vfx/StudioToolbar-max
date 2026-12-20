@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -38,13 +38,19 @@ VERSION = "3.0.0"
 # Worked out from this file, so the toolbar runs from any drive / folder:
 #   <root>\max\StudioToolbar-max.py      this file (installed by Studio Installer)
 #   <root>\max\tools\<tool>\            the tools of the toolbar, one folder each
-#   <root>\addons\<add-on>\addon.json    add-ons (Max2ALL, DrivingLab…) — TOOLS ▾ › Add-ons
-#   <root>\scripts\                       your own scripts — TOOLS ▾ › Scripts
+#   <root>\scripts\max\                   SCRIPTS ▾: plugins (a folder with addon.json — Max2ALL, DrivingLab…,
+#                                         managed by Studio Installer) and your own scripts (the rest)
+#   <root>\scripts\blender · houdini · maya · nuke   the same for the other toolbars
 MAX_DIR      = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else r"T:\.studio-toolbar\max"
 STUDIO_ROOT  = os.path.dirname(MAX_DIR)
 TOOLS_DIR    = os.path.join(MAX_DIR, "tools")
-ADDONS_DIR   = os.path.join(STUDIO_ROOT, "addons")
-SCRIPTS_DIR  = os.path.join(STUDIO_ROOT, "scripts")
+SCRIPTS_ROOT = os.path.join(STUDIO_ROOT, "scripts")
+SCRIPTS_DIR  = os.path.join(SCRIPTS_ROOT, "max")
+ADDONS_DIR   = SCRIPTS_DIR                                   # plugins live with the scripts (a folder with addon.json)
+LEGACY_ADDONS_DIR = os.path.join(STUDIO_ROOT, "addons")      # 3.0: until Studio Installer moves them to scripts\max
+DCC_SCRIPT_DIRS = ("max", "blender", "houdini", "maya", "nuke")
+MAX_SHORTCUTS = 4
+DEFAULT_SHORTCUTS = ["paste_from", "send_to"]
 
 def _tool(folder, name):
     return os.path.join(TOOLS_DIR, folder, name)
@@ -2242,33 +2248,25 @@ class StudioToolbar(QtWidgets.QWidget):
             }}
         """)
         self.btn_tools_menu.clicked.connect(self._open_tools_menu)
+        self.btn_tools_menu.setToolTip("The toolbar's tools, by kind of work")
         L.addWidget(self.btn_tools_menu)
+        # "SCRIPTS" button: plugins (Max2ALL, DrivingLab…) and your own scripts — scripts\max
+        self.btn_scripts_menu = QtWidgets.QPushButton("SCRIPTS ▾")
+        self.btn_scripts_menu.setObjectName("tools_menu_btn")
+        self.btn_scripts_menu.setFixedHeight(16)
+        self.btn_scripts_menu.setStyleSheet(self.btn_tools_menu.styleSheet())
+        self.btn_scripts_menu.setToolTip("Plugins (Max2ALL, DrivingLab, Studio Outliner…) and your own scripts\n" + SCRIPTS_DIR)
+        self.btn_scripts_menu.clicked.connect(self._open_scripts_menu)
+        L.addWidget(self.btn_scripts_menu)
         L.addSpacing(4)
 
-        self.btn_img_plane = IconToolButton(_svg_imgplane,  accent_color=IC_ACCENT2)
-        self.btn_rem_back  = IconToolButton(_svg_remback,   accent_color=IC_ACCENT)
-        # Overscan, Show Textures and Bake Camera live in the TOOLS ▾ menu and the right-click menu (not on the bar)
-        self.btn_paste_cam = IconToolButton(_svg_pastecam, base_color=MX_TEXT, accent_color=IC_ACCENT)
-        self.btn_copy_cam  = IconToolButton(_svg_copycam,  base_color=MX_TEXT, accent_color=IC_ACCENT2)
-        self.btn_lookdev   = IconToolButton(_svg_lookdev,   accent_color=IC_ACCENT)
-        self.btn_library   = LibraryIconButton()
-
-        self.btn_img_plane.setToolTip("Image Plane\nA reference image in front of the selected camera, sized to its frustum\n"
-                                      "(a modifier on the camera: image, distance, scale, offset, opacity)")
-        self.btn_rem_back.setToolTip("Remove Background\nRemoves/hides the environment background from the scene")
-        self.btn_paste_cam.setToolTip("Paste From\nCreates what was copied in 3D Camera Pin, BackplateLab, Send To (another Max)\n"
-                                      "or Nuke (Ctrl+C on a Camera node): cameras and helpers, with their animation")
-        self.btn_copy_cam.setToolTip("Send To\nSends the selection — cameras, lights, objects (as cards / solids, from their pivot) —\n"
-                                     "with its animation to Nuke, After Effects, Houdini or another 3ds Max. No files")
-        self.btn_lookdev.setToolTip("Lookdev Rig\nSelect an asset — builds camera, chrome/grey balls, colour chart and HDRI dome (turntable)")
-        self.btn_library.setToolTip("Studio Library MAX\nOpens the pose/animation library manager")
-
-        for b in [self.btn_img_plane, self.btn_rem_back,
-                  self.btn_paste_cam, self.btn_copy_cam, self.btn_lookdev]:
-            L.addWidget(b)
-            L.addSpacing(1)
-        L.addSpacing(4)
-        L.addWidget(self.btn_library)
+        # up to MAX_SHORTCUTS buttons you choose (right-click › Shortcuts…): Paste From and Send To by default
+        self._sc_box = QtWidgets.QWidget()
+        self._sc_layout = QtWidgets.QHBoxLayout(self._sc_box)
+        self._sc_layout.setContentsMargins(0, 0, 0, 0); self._sc_layout.setSpacing(1)
+        L.addWidget(self._sc_box)
+        self._sc_buttons = {}
+        self._build_shortcuts()
 
         # Stretch after tools — absorbs leftover space in the TOOLS section
         _stretch(ROW)
@@ -2524,15 +2522,11 @@ class StudioToolbar(QtWidgets.QWidget):
 
     # ── signals ───────────────────────────────────────────────────────────────
     def _connect_signals(self):
-        self.btn_img_plane.clicked.connect(self._open_image_plane_menu)
-        self.btn_rem_back.clicked.connect(lambda: self._run_smart_script(PATH_REMOVE_BACK))
-        self.btn_paste_cam.clicked.connect(self._open_paste_menu)
-        self.btn_copy_cam.clicked.connect(self._open_copy_cam_menu)
+
         # Right-click on the toolbar background: extra tools (Show Textures…)
         self.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._toolbar_context_menu)
-        self.btn_lookdev.clicked.connect(lambda: self._run_smart_script(PATH_LOOKDEV))
-        self.btn_library.clicked.connect(lambda: self._run_smart_script(PATH_LIBRARY))
+
         self.btn_snap.clicked.connect(self._capture_viewport)
         self.res_w.valueChanged.connect(self._on_res_w_change)
         self.res_h.valueChanged.connect(self._on_res_h_change)
@@ -2634,7 +2628,8 @@ class StudioToolbar(QtWidgets.QWidget):
         count = 0
         for d in entries:
             sub = os.path.join(folder, d)
-            if os.path.isdir(sub) and not d.startswith(("_", ".")) and d.lower() not in skip:
+            if (os.path.isdir(sub) and not d.startswith(("_", ".")) and d.lower() not in skip
+                    and not os.path.isfile(os.path.join(sub, "addon.json"))):          # a plugin: SCRIPTS ▾ › Plugins
                 sm = menu.addMenu(menu_icon(G_FOLDER), self._tool_label(d))
                 sm.setToolTipsVisible(True)
                 n = self._fill_tools_menu(sm, sub)
@@ -2664,8 +2659,15 @@ class StudioToolbar(QtWidgets.QWidget):
         menu_item(menu, "Bake Camera", G_BAKECAM,
                   tip="Select any camera (Alembic too) — bakes its transform and FOV into a native Standard, Physical or V-Ray camera",
                   slot=self._open_bake_camera)
+        menu_item(menu, "Image Plane", _svg_imgplane, tip="A reference image in front of the selected camera, sized to its frustum",
+                  slot=self._open_image_plane_menu)
         menu_item(menu, "Remove Background", _svg_remback, tip="Removes the background bitmaps from every viewport",
                   slot=lambda: self._run_smart_script(PATH_REMOVE_BACK))
+        menu_section(menu, "Exchange")
+        menu_item(menu, "Paste From", _svg_pastecam,
+                  tip="Creates what was copied in 3D Camera Pin, BackplateLab, Send To (another Max) or Nuke", slot=self._open_paste_menu)
+        menu_item(menu, "Send To", _svg_copycam,
+                  tip="Sends the selection with its animation to Nuke, After Effects, Houdini or another 3ds Max", slot=self._open_copy_cam_menu)
         menu_section(menu, "Lighting")
         menu_item(menu, "Lookdev Rig", _svg_lookdev,
                   tip="Select an asset — builds camera, chrome/grey balls, colour chart and HDRI dome (turntable)",
@@ -2696,8 +2698,15 @@ class StudioToolbar(QtWidgets.QWidget):
 
     @staticmethod
     def list_addons(folder=None):
-        """Installed add-ons, sorted by name: [(folder, manifest)]. A folder without addon.json is skipped."""
-        folder = folder or ADDONS_DIR
+        """Installed plugins, sorted by name: [(folder, manifest)] — folders with an addon.json in scripts\\max (and,
+        until Studio Installer moves them, in the 3.0 addons\\ folder). A folder without addon.json is skipped."""
+        if folder is None:
+            seen, out = set(), []
+            for f in (ADDONS_DIR, LEGACY_ADDONS_DIR):
+                for fd, data in StudioToolbar.list_addons(f):
+                    if data["name"].lower() not in seen:
+                        seen.add(data["name"].lower()); out.append((fd, data))
+            return sorted(out, key=lambda x: x[1]["name"].lower())
         out = []
         try:
             names = sorted(os.listdir(folder), key=str.lower)
@@ -2735,7 +2744,7 @@ class StudioToolbar(QtWidgets.QWidget):
         addons = self.list_addons()
         if not addons:
             return 0
-        menu_section(menu, "Add-ons")
+        menu_section(menu, "Plugins", first=True)
         for folder, data in addons:
             tip = data.get("description", "")
             ver = f"v{data['version']}" if data.get("version") else ""
@@ -2817,19 +2826,149 @@ class StudioToolbar(QtWidgets.QWidget):
     def _open_tools_menu(self):
         menu = styled_menu(self)
         self._add_builtin_tools(menu)
-        self._add_addons(menu)
-        menu_section(menu, "Scripts")
+        menu.addSeparator()
+        menu_item(menu, "Shortcuts…", G_GEAR, accent="#9a9a9a",
+                  tip=f"Which tools / plugins have a button on the bar (up to {MAX_SHORTCUTS})", slot=self._edit_shortcuts)
+        menu.exec(self.btn_tools_menu.mapToGlobal(QtCore.QPoint(0, self.btn_tools_menu.height())))
+
+    def _script_folders(self):
+        """Where SCRIPTS ▾ › Your scripts looks: scripts\\max, and — until Studio Installer moves them —
+        scripts\\ (loose, from 3.0) and max\\tools (from before 3.0; the toolbar's own tool folders are skipped)."""
+        return [SCRIPTS_DIR, SCRIPTS_ROOT, TOOLS_DIR]
+
+    def _open_scripts_menu(self):
+        menu = styled_menu(self)
+        n = self._add_addons(menu)
+        if not n:
+            menu_section(menu, "Plugins", first=True)
+            menu_item(menu, "No plugins yet — Studio Installer › 3ds Max", enabled=False)
+        menu_section(menu, "Your scripts")
         count = 0
         for folder in self._script_folders():
             if os.path.isdir(folder):
-                count += self._fill_tools_menu(menu, folder, skip=BUILTIN_TOOLS if folder == TOOLS_DIR else ())
+                skip = BUILTIN_TOOLS if folder == TOOLS_DIR else DCC_SCRIPT_DIRS if folder == SCRIPTS_ROOT else ()
+                count += self._fill_tools_menu(menu, folder, skip=skip)
         if count == 0:
-            menu_item(menu, "No scripts yet — put .ms / .py files in the scripts folder", enabled=False)
+            menu_item(menu, "None yet — put .ms / .py files in the scripts folder", enabled=False)
         menu.addSeparator()
         menu_item(menu, "Open scripts folder…", G_FOLDER, tip=SCRIPTS_DIR, slot=self._open_scripts_folder)
-        # Open the menu right below the button
-        menu.exec(self.btn_tools_menu.mapToGlobal(
-            QtCore.QPoint(0, self.btn_tools_menu.height())))
+        menu.exec(self.btn_scripts_menu.mapToGlobal(QtCore.QPoint(0, self.btn_scripts_menu.height())))
+
+    # ── shortcuts: up to MAX_SHORTCUTS buttons on the bar ─────────────────────
+    def _shortcut_defs(self):
+        """Everything that can have a button: key → (label, glyph, slot, tooltip). Plugins: "addon:<name>"."""
+        d = {
+            "paste_from": ("Paste From", _svg_pastecam, self._open_paste_menu,
+                           "Paste From\nCreates what was copied in 3D Camera Pin, BackplateLab, Send To (another Max)\n"
+                           "or Nuke (Ctrl+C on a Camera node): cameras and helpers, with their animation"),
+            "send_to": ("Send To", _svg_copycam, self._open_copy_cam_menu,
+                        "Send To\nSends the selection — cameras, lights, objects (as cards / solids, from their pivot) —\n"
+                        "with its animation to Nuke, After Effects, Houdini or another 3ds Max. No files"),
+            "image_plane": ("Image Plane", _svg_imgplane, self._open_image_plane_menu,
+                            "Image Plane\nA reference image in front of the selected camera, sized to its frustum"),
+            "remove_background": ("Remove Background", _svg_remback, lambda: self._run_smart_script(PATH_REMOVE_BACK),
+                                  "Remove Background\nRemoves/hides the environment background from the scene"),
+            "overscan": ("Overscan", G_OVERSCAN, self._open_overscan, "Overscan\nAdds bleed area outside the render frame"),
+            "bake_camera": ("Bake Camera", G_BAKECAM, self._open_bake_camera, "Bake Camera\nBakes any camera into a native one"),
+            "lookdev": ("Lookdev Rig", _svg_lookdev, lambda: self._run_smart_script(PATH_LOOKDEV),
+                        "Lookdev Rig\nShading of an asset · HDRI and light library · turntable"),
+            "light_rig": ("Light Rig", G_LIGHTRIG, self._open_lightrig, "Light Rig\nThe sequence's lighting, synced into every shot"),
+            "magic_tools": ("Magic Tools", G_MAGIC, self._open_magictools, "Magic Tools\nDummy ⇄ Point, Fit Box, Pivot, Match, Bake…"),
+            "super_attach": ("Super Attach", G_ATTACH, self._open_superattach, "Super Attach\nAttaches many objects at once"),
+            "studio_library": ("Studio Library", _svg_library, lambda: self._run_smart_script(PATH_LIBRARY),
+                               "Studio Library MAX\nPose and animation library"),
+            "show_textures": ("Show Textures", G_TEXTURES, lambda: self._run_smart_script(PATH_TEXTURES),
+                              "Show Textures\nToggles texture display in the viewport"),
+        }
+        for folder, data in self.list_addons():
+            d["addon:" + data["name"]] = (data["name"], self.ADDON_GLYPHS.get(str(data.get("glyph", "")).lower(), G_SCRIPT),
+                                          lambda f=folder, dd=data: self._run_addon(f, dd),
+                                          data["name"] + (f"  v{data['version']}" if data.get("version") else "") +
+                                          ("\n" + data["description"] if data.get("description") else ""))
+        return d
+
+    def _shortcut_keys(self):
+        try:
+            keys = json.loads(load_pipeline_cfg().get("max_shortcuts") or "null")
+        except Exception:
+            keys = None
+        return list(keys if isinstance(keys, list) else DEFAULT_SHORTCUTS)[:MAX_SHORTCUTS]
+
+    def _build_shortcuts(self):
+        while self._sc_layout.count():
+            w = self._sc_layout.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        self._sc_buttons = {}
+        defs = self._shortcut_defs()
+        accents = (IC_ACCENT, IC_ACCENT2)
+        for i, k in enumerate(k for k in self._shortcut_keys() if k in defs):
+            label, glyph, slot, tip = defs[k]
+            b = LibraryIconButton() if k == "studio_library" else IconToolButton(
+                glyph, base_color=MX_TEXT if k in ("paste_from", "send_to") else IC_BASE, accent_color=accents[i % 2])
+            b.setToolTip(tip + "\n\nRight-click the bar › Shortcuts… to change these buttons")
+            b.clicked.connect(lambda checked=False, f=slot: f())
+            self._sc_layout.addWidget(b)
+            self._sc_buttons[k] = b
+
+    def _menu_pos(self, key):
+        """Under the shortcut that opened a menu; at the cursor when it came from TOOLS ▾ / the right-click menu."""
+        b = self._sc_buttons.get(key)
+        if b is not None and b.isVisible() and b.underMouse():
+            return b.mapToGlobal(QtCore.QPoint(0, b.height()))
+        return QtGui.QCursor.pos()
+
+    def _edit_shortcuts(self):
+        """Pick up to MAX_SHORTCUTS buttons for the bar, in order."""
+        defs = self._shortcut_defs()
+        cur = [k for k in self._shortcut_keys() if k in defs]
+        dlg = QtWidgets.QDialog(self); dlg.setWindowTitle("Studio Toolbar · Shortcuts")
+        dlg.setStyleSheet(f"QDialog {{ background: {MX_BG}; color: {MX_TEXT}; }} QListWidget {{ background: #1f1f1f; "
+                          f"color: {MX_TEXT}; border: 1px solid {MX_BORDER}; }} QLabel {{ color: {MX_TEXT}; }}")
+        v = QtWidgets.QVBoxLayout(dlg)
+        info = QtWidgets.QLabel(f"Buttons on the bar — up to {MAX_SHORTCUTS} (the bar can't get wider). "
+                                "Everything is always in TOOLS ▾ and SCRIPTS ▾.")
+        info.setWordWrap(True); v.addWidget(info)
+        lst = QtWidgets.QListWidget(); lst.setMinimumSize(320, 330)
+        lst.setDragDropMode(QtWidgets.QAbstractItemView.InternalMove)
+        order = cur + [k for k in defs if k not in cur]
+        for k in order:
+            it = QtWidgets.QListWidgetItem(menu_icon(defs[k][1]), defs[k][0])
+            it.setData(QtCore.Qt.UserRole, k)
+            it.setFlags(it.flags() | QtCore.Qt.ItemIsUserCheckable | QtCore.Qt.ItemIsDragEnabled)
+            it.setCheckState(QtCore.Qt.Checked if k in cur else QtCore.Qt.Unchecked)
+            lst.addItem(it)
+        count = QtWidgets.QLabel(); v.addWidget(lst); v.addWidget(count)
+        def checked():
+            return [lst.item(i).data(QtCore.Qt.UserRole) for i in range(lst.count())
+                    if lst.item(i).checkState() == QtCore.Qt.Checked]
+        def changed(item):
+            ks = checked()
+            if len(ks) > MAX_SHORTCUTS:
+                lst.blockSignals(True); item.setCheckState(QtCore.Qt.Unchecked); lst.blockSignals(False)
+            count.setText(f"{len(checked())} of {MAX_SHORTCUTS}  ·  drag to change the order")
+        lst.itemChanged.connect(changed); changed(lst.item(0)) if lst.count() else None
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel |
+                                        QtWidgets.QDialogButtonBox.RestoreDefaults)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject)
+        bb.button(QtWidgets.QDialogButtonBox.RestoreDefaults).clicked.connect(
+            lambda: [lst.item(i).setCheckState(QtCore.Qt.Checked if lst.item(i).data(QtCore.Qt.UserRole) in DEFAULT_SHORTCUTS
+                                               else QtCore.Qt.Unchecked) for i in range(lst.count())])
+        v.addWidget(bb)
+        if getattr(self, "_test_shortcuts", None) is not None:
+            keys = list(self._test_shortcuts)[:MAX_SHORTCUTS]
+        else:
+            if (dlg.exec() if hasattr(dlg, "exec") else dlg.exec_()) != QtWidgets.QDialog.Accepted:
+                return
+            keys = checked()
+        self._set_shortcuts(keys)
+
+    def _set_shortcuts(self, keys):
+        cfg = load_pipeline_cfg()
+        cfg["max_shortcuts"] = json.dumps(list(keys)[:MAX_SHORTCUTS])
+        save_pipeline_cfg(cfg)
+        self._build_shortcuts()
+        self._set_status("Shortcuts: " + (", ".join(self._shortcut_defs()[k][0] for k in self._sc_buttons) or "none"), "#70aa70")
 
     def _open_scripts_folder(self):
         try:
@@ -2843,6 +2982,8 @@ class StudioToolbar(QtWidgets.QWidget):
         m = styled_menu(self)
         self._add_builtin_tools(m)
         m.addSeparator()
+        menu_item(m, "Shortcuts…", G_GEAR, accent="#9a9a9a",
+                  tip=f"Which tools / plugins have a button on the bar (up to {MAX_SHORTCUTS})", slot=self._edit_shortcuts)
         menu_item(m, "Pipeline Setup…", G_GEAR, accent="#9a9a9a", slot=self._open_setup)
         m.exec(self.mapToGlobal(pos))
 
@@ -2895,7 +3036,7 @@ class StudioToolbar(QtWidgets.QWidget):
                   enabled=has, slot=lambda: self._image_plane_controls(cam))
         menu_item(m, "Delete image plane", G_TRASH, accent="#c07a7a", enabled=has,
                   slot=lambda: self._image_plane_call("STM_IP_delete"))
-        m.exec(self.btn_img_plane.mapToGlobal(QtCore.QPoint(0, self.btn_img_plane.height())))
+        m.exec(self._menu_pos("image_plane"))
 
     def _image_plane_controls(self, cam):
         try:
@@ -2961,7 +3102,7 @@ class StudioToolbar(QtWidgets.QWidget):
         menu_section(m, "Copy it from", accent="#9a9a9a")
         for _, name, glyph, how in self.PASTE_SOURCES:
             menu_item(m, name, glyph, accent=IC_ACCENT2, hint=how, enabled=False)
-        m.exec(self.btn_paste_cam.mapToGlobal(QtCore.QPoint(0, self.btn_paste_cam.height())))
+        m.exec(self._menu_pos("paste_from"))
 
     def _paste_camera_pin(self):
         """Creates the camera copied with the Copy button of 3D Camera Pin or BackplateLab (a MAXScript in the clipboard),
@@ -3240,7 +3381,7 @@ class StudioToolbar(QtWidgets.QWidget):
                           hint=(hint + "   ✓") if on else hint, bold=on)
             a.setProperty("frames_value", value)
             a.triggered.connect(lambda checked=False, v=value: self._set_copy_frames(v))
-        m.exec(self.btn_copy_cam.mapToGlobal(QtCore.QPoint(0, self.btn_copy_cam.height())))
+        m.exec(self._menu_pos("send_to"))
 
     def _set_copy_frames(self, current_only):
         """Frames option of the Send To menu; reopens the menu so the choice is seen."""

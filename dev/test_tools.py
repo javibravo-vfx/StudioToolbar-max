@@ -251,6 +251,50 @@ stm.ADDONS_DIR = os.path.join(tempfile.mkdtemp(), "none")
 m6 = stm.styled_menu(mgr)
 check("add-ons: no folder → no section", mgr._add_addons(m6) == 0)
 
+# SCRIPTS ▾: plugins (addon.json) + your scripts in scripts\max; the 3.0 folders until the installer moves them
+root = tempfile.mkdtemp()
+smax = os.path.join(root, "scripts", "max"); os.makedirs(os.path.join(smax, "Max2ALL")); os.makedirs(os.path.join(smax, "mis_cosas"))
+json.dump({"name": "Max2ALL", "version": "1.0.0", "entry": "launch.py"}, open(os.path.join(smax, "Max2ALL", "addon.json"), "w"))
+open(os.path.join(smax, "Max2ALL", "launch.py"), "w").write("#")
+open(os.path.join(smax, "rename_all.ms"), "w").write("-- renames")
+open(os.path.join(smax, "mis_cosas", "fix_uvs.py"), "w").write("#")
+os.makedirs(os.path.join(root, "scripts", "blender")); open(os.path.join(root, "scripts", "blender", "b.py"), "w").write("#")
+open(os.path.join(root, "scripts", "old_loose.ms"), "w").write("--")
+os.makedirs(os.path.join(root, "addons", "DrivingLab"))
+json.dump({"name": "DrivingLab", "version": "2.7.1", "entry": "STM_DrivingLab.ms"}, open(os.path.join(root, "addons", "DrivingLab", "addon.json"), "w"))
+stm.SCRIPTS_ROOT, stm.SCRIPTS_DIR, stm.ADDONS_DIR = os.path.join(root, "scripts"), smax, smax
+stm.LEGACY_ADDONS_DIR = os.path.join(root, "addons")
+_tools0 = stm.TOOLS_DIR; stm.TOOLS_DIR = os.path.join(root, "none")
+made = []
+_sm = stm.styled_menu
+stm.styled_menu = lambda parent: made.append(_sm(parent)) or made[-1]
+_exec0 = QtWidgets.QMenu.exec
+QtWidgets.QMenu.exec = lambda self, *a: None
+mgr._open_scripts_menu()
+QtWidgets.QMenu.exec = _exec0; stm.styled_menu = _sm
+def texts(m):
+    out = []
+    for a in m.actions():
+        out.append(a.text().split("\t")[0])
+        if a.menu():
+            out += ["  " + t for t in texts(a.menu())]
+    return out
+tx = texts(made[-1])
+print("SCRIPTS ▾:", tx)
+check("SCRIPTS ▾: plugins of scripts\\max and of the 3.0 addons folder", "Max2ALL" in tx and "DrivingLab" in tx)
+check("SCRIPTS ▾: your scripts (loose, in subfolders, the 3.0 scripts folder)", any("Rename All" in t or "rename" in t.lower() for t in tx)
+      and any("fix" in t.lower() for t in tx) and any("old" in t.lower() for t in tx))
+check("SCRIPTS ▾: no plugin folder as a script folder, no other DCC's scripts", not any(t.strip().lower() in ("max2all", "blender", "b") and t.startswith("  ") for t in tx)
+      and not any("b.py" in t or t.strip() == "B" for t in tx))
+made.clear(); stm.styled_menu = lambda parent: made.append(_sm(parent)) or made[-1]
+QtWidgets.QMenu.exec = lambda self, *a: None
+mgr._open_tools_menu()
+QtWidgets.QMenu.exec = _exec0; stm.styled_menu = _sm
+tt = texts(made[-1])
+check("TOOLS ▾: Image Plane, Paste From, Send To, Shortcuts…; no plugins / scripts there",
+      all(x in tt for x in ("Image Plane", "Paste From", "Send To", "Shortcuts…")) and "Max2ALL" not in tt and "rename all" not in tt, tt)
+stm.TOOLS_DIR = _tools0
+
 # the real add-ons (their zips unzipped into a folder by Studio Installer): STM_REAL_ADDONS=<that folder>
 real = os.environ.get("STM_REAL_ADDONS")
 if real:

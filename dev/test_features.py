@@ -1,4 +1,5 @@
 """Functional tests of the v2.6 features against the fake Max runtime."""
+import json
 import sys, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = sys.argv[1]
@@ -187,8 +188,8 @@ rt.execute = _boom
 clip.setText(BPL)
 mgr2._paste_camera_pin()
 check("paste cam: script error → critical dialog + red status", _Box.LOG[-1][0] == "critical" and "error" in mgr2.status_lbl.text().lower())
-check("paste cam: button on the bar, textures button gone",
-      hasattr(mgr2, "btn_paste_cam") and not hasattr(mgr2, "btn_textures"))
+check("paste cam: a shortcut on the bar (default), textures button gone",
+      "paste_from" in mgr2._sc_buttons and not hasattr(mgr2, "btn_textures"))
 ran = []
 mgr2._run_smart_script = lambda p: ran.append(p)
 mgr2._open_bake_camera = lambda: ran.append(stm.PATH_BAKE_CAM)
@@ -207,8 +208,16 @@ check("Overscan in TOOLS menu", ran[-1] == stm.PATH_OVERSCAN)
 pick["text"] = "Overscan"; mgr2._toolbar_context_menu(QtCore.QPoint(5, 5)); pick["text"] = None
 check("Overscan in right-click menu", len(ran) == 6 and ran[-1] == stm.PATH_OVERSCAN)
 check("Overscan off the bar", not hasattr(mgr2, "btn_overscan"))
-mgr2.btn_lookdev.click()
+# shortcuts: Paste From + Send To by default, up to 4, any tool or plugin
+check("shortcuts: Paste From and Send To by default", list(mgr2._sc_buttons) == ["paste_from", "send_to"], list(mgr2._sc_buttons))
+mgr2._test_shortcuts = ["paste_from", "send_to", "lookdev", "light_rig", "overscan"]
+mgr2._edit_shortcuts()
+check("shortcuts: at most 4, in order", list(mgr2._sc_buttons) == ["paste_from", "send_to", "lookdev", "light_rig"], list(mgr2._sc_buttons))
+check("shortcuts: saved", json.loads(stm.load_pipeline_cfg()["max_shortcuts"]) == ["paste_from", "send_to", "lookdev", "light_rig"])
+mgr2._sc_buttons["lookdev"].click()
 check("Lookdev button runs tools/lookdev/lookdev.py", ran[-1] == stm.PATH_LOOKDEV and ran[-1].replace("\\", "/").endswith("tools/lookdev/lookdev.py"))
+mgr2._set_shortcuts(stm.DEFAULT_SHORTCUTS)
+check("shortcuts: back to the defaults", list(mgr2._sc_buttons) == ["paste_from", "send_to"])
 REPO_DIR = os.path.dirname(os.path.abspath(sys.argv[1]))
 for _p in ("PATH_OVERSCAN", "PATH_IMAGE_PLANE", "PATH_REMOVE_BACK", "PATH_TEXTURES", "PATH_BAKE_CAM", "PATH_LIBRARY",
            "PATH_LOOKDEV", "PATH_MAGICTOOLS", "PATH_SUPERATTACH"):

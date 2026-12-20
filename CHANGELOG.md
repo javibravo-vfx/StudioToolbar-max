@@ -1,5 +1,18 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.1.0 — TOOLS ▾ and SCRIPTS ▾, scripts per app, your shortcuts
+- **TOOLS ▾**: the toolbar's own tools, by kind — Camera (Overscan, Bake Camera, Image Plane, Remove Background) ·
+  Exchange (Paste From, Send To) · Lighting · Rigging · Animation · Viewport — and *Shortcuts…*
+- **SCRIPTS ▾** (new, next to TOOLS ▾): **Plugins** (a folder with `addon.json`: Max2ALL, DrivingLab, Studio Outliner…,
+  paid or free, with their version) · **Your scripts** (everything else you put there) · *Open scripts folder…*
+- **Scripts per app**: `<root>\scripts\max\` (and `scripts\blender · houdini · maya · nuke` for the other toolbars).
+  Plugins and your scripts live there, outside the toolbar's folder, so updating or removing the toolbar never touches
+  them. Until Studio Installer moves them, the 3.0 folders (`addons\`, loose files in `scripts\`) and scripts left in
+  `max\tools` still show
+- **Shortcuts**: the six fixed buttons become up to **4 buttons you choose** (the bar can't get wider): right-click the
+  bar or TOOLS ▾ › *Shortcuts…* — any tool or plugin, drag to order, *Restore Defaults*. Default: Paste From and
+  Send To. Saved in the pipeline settings
+
 ## v3.0.0 — new layout: one folder per tool, add-ons, your scripts
 - **One folder per tool**: `maintools/` is gone; every tool of the toolbar lives in `tools/<tool>/` —
   `overscan`, `bakecamera`, `imageplane` (+ Remove Background), `showtextures`, `lookdev`, `lightrig`, `studiolibrary`,

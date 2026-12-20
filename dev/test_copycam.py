@@ -210,7 +210,7 @@ rt.units = types.SimpleNamespace(SystemType="#centimeters", SystemScale=1.0)
 rt.frameRate = 25
 
 mgr = stm.StudioToolbar(parent=MAIN)
-check("Copy Cam button next to Paste Cam", hasattr(mgr, "btn_copy_cam"))
+check("Send To shortcut next to Paste From (default)", list(mgr._sc_buttons)[:2] == ["paste_from", "send_to"])
 captured = {}
 _Real = QtWidgets.QMenu
 class FakeMenu(_Real):

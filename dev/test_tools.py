@@ -298,7 +298,7 @@ stm.TOOLS_DIR = _tools0
 # the real add-ons (their zips unzipped into a folder by Studio Installer): STM_REAL_ADDONS=<that folder>
 real = os.environ.get("STM_REAL_ADDONS")
 if real:
-    stm.ADDONS_DIR = real
+    stm.ADDONS_DIR = real; stm.LEGACY_ADDONS_DIR = os.path.join(real, "_none")
     found = stm.StudioToolbar.list_addons(real)
     executed = []
     _exec = rt.execute

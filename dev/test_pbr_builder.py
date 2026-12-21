@@ -8,11 +8,9 @@ from types import SimpleNamespace as NS
 
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 here = Path(__file__).resolve().parent
-pkg = types.ModuleType("pbr_test_pkg")
-pkg.__path__ = [str(here.parent / "tools/lookdev/studio_lookdev_max"), str(here)]
-sys.modules[pkg.__name__] = pkg
-from pbr_test_pkg import pbr_sets as sets, pbr_vray as vr
-from pbr_test_pkg.pbr_dialog import Builder, W
+sys.path.insert(0,str(here.parent / "tools/pbrbuilder"))
+import PBRMaterialBuilder as sets
+from PBRMaterialBuilder import Builder, W
 
 
 def properties(names):
@@ -41,14 +39,15 @@ class Runtime:
 
 
 def test(folder):
+    rt = Runtime()
+    sys.modules["pymxs"] = NS(runtime=rt)
     b = Builder()
+    b.engine.setCurrentText("V-Ray")
     b.folder.setText(str(folder))
     b.scan()
     assert b.go.isEnabled(), b.info.text()
     assert b.flip.isChecked()
     b.name.setText("My Test")
-    rt = Runtime()
-    sys.modules["pymxs"] = NS(runtime=rt)
     b.settings = NS(setValue=lambda *a:None)
     b.build()
     assert b.created and len(rt.nodes)==7
@@ -59,6 +58,38 @@ def test(folder):
     assert m.texmap_bump.flip_green and m.texmap_bump.bump_amount==.1
     assert m.texmap_bump.normal_map.rgb_color_space==3 and m.texmap_bump.bump_map.color_space==0
     return m
+
+
+class Tiles:
+    def __init__(self):
+        self.tiles = []
+    def tileCount(self): return len(self.tiles)
+    def addTile(self): self.tiles.append(NS())
+    def setTileTexmap(self,i,t): self.tiles[i-1].tex = t
+    def setTileUOffset(self,i,u): self.tiles[i-1].u = u
+    def setTileVOffset(self,i,v): self.tiles[i-1].v = v
+    def getTileUOffset(self,i): return self.tiles[i-1].u
+    def getTileVOffset(self,i): return self.tiles[i-1].v
+
+
+def native(folder):
+    rt = Runtime()
+    rt.VRayMtl = None
+    rt.Physical_Material = lambda:properties("base_color_map roughness_map metalness_map")
+    rt.MultiTile = Tiles
+    rt.Bitmaptexture = rt.Normal_Bump = NS
+    rt.openBitmap = lambda f,gamma: (f,gamma)
+    sys.modules["pymxs"] = NS(runtime=rt)
+    b = Builder()
+    assert b.engine.count()==1 and b.engine.currentText()=="3ds Max Physical"
+    b.settings = NS(setValue=lambda *a:None)
+    b.folder.setText(str(folder))
+    b.scan()
+    b.build()
+    mat = rt.nodes[-1]
+    assert mat.bump_map.flipgreen and mat.bump_map.bump_spin == .1
+    assert [(t.u,t.v) for t in mat.base_color_map.tiles]==[(0,0),(3,0)]
+    assert mat.roughness_map.tiles[0].tex.bitmap[1]==1.0
 
 
 if __name__ == "__main__":
@@ -76,6 +107,7 @@ if __name__ == "__main__":
                     if sub=="Full" and (ch not in ("BaseColor","Roughness") or tile=="1004"):
                         continue
                     (folder/("Test_%s.%s.png"%(ch,tile))).write_text(sub)
+        native(root/"Set_Full")
         m = test(root/"Set_Full")
         assert m.texmap_diffuse.HDRIMapName==str(root/"Set_Full"/"Test_BaseColor.<UDIM>.png")
         assert not (root/"_LookdevUDIM").exists()

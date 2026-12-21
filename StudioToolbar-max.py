@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "3.5.0"
+VERSION = "3.6.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -61,12 +61,13 @@ PATH_REMOVE_BACK = _tool("imageplane", "removeback.ms")
 PATH_TEXTURES    = _tool("showtextures", "showtextures.ms")
 PATH_BAKE_CAM    = _tool("bakecamera", "bakecamera.ms")
 PATH_LIBRARY     = _tool("studiolibrary", "studiolibrary.py")
+PATH_PBR         = _tool("pbrbuilder", "PBRMaterialBuilder.py")
 PATH_LOOKDEV     = _tool("lookdev", "lookdev.py")
 PATH_MAGICTOOLS  = _tool("magictools", "magictools.ms")
 PATH_SUPERATTACH = _tool("superattach", "superattach.ms")
 PATH_LIGHTRIG    = os.path.join(TOOLS_DIR, "lightrig")
 # Folders of the toolbar's own tools (not listed under Scripts)
-BUILTIN_TOOLS    = ("overscan", "imageplane", "showtextures", "bakecamera", "studiolibrary", "lookdev",
+BUILTIN_TOOLS    = ("pbrbuilder", "overscan", "imageplane", "showtextures", "bakecamera", "studiolibrary", "lookdev",
                     "magictools", "superattach", "lightrig")
 
 # rootNode AppData slot where Set Paths stores the paths inside the .max
@@ -1290,6 +1291,18 @@ def _svg_bakecam(base, accent):
   <path d="M3,21 C6,16.5 9,25 12,21 C15,16.5 18,25 21,21"
         fill="none" stroke="{base}" stroke-width="1.1" opacity="0.85"/>
 </svg>"""
+
+def _svg_pbr(base, accent):
+    return f"""<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+  <g fill="none" stroke-width="1.6" stroke-linejoin="round">
+    <path d="M7 5H10V12H14M7 19H10V12" stroke="{accent}"/>
+    <path d="M1.5 2H7V8H1.5ZM1.5 16H7V22H1.5Z" stroke="{base}"/>
+    <rect x="14" y="5" width="8.5" height="14" rx="1.5" stroke="{base}"/>
+    <circle cx="18.25" cy="10" r="1.8" stroke="{accent}"/>
+    <path d="M16.5 15H20" stroke="{accent}"/>
+  </g>
+</svg>"""
+
 
 def _svg_lookdev(base, accent):
     """Lookdev Rig — chrome ball with a highlight + a small colour chart."""
@@ -2654,7 +2667,7 @@ class StudioToolbar(QtWidgets.QWidget):
 
     # sections of TOOLS ▾, in order; a plugin goes in its addon.json › "category" (another name: a section of its own
     # after these; none: "Plugins", at the end)
-    TOOL_SECTIONS = ["Camera", "Exchange", "Lighting", "Rigging", "Animation", "Scene", "Viewport"]
+    TOOL_SECTIONS = ["Camera", "Exchange", "Shading", "Lighting", "Rigging", "Animation", "Scene", "Viewport"]
     # plugins whose addon.json predates "category"
     PLUGIN_CATEGORIES = {"max2all": "Exchange", "drivinglab": "Rigging", "studio outliner": "Scene", "studiooutliner": "Scene"}
 
@@ -2673,6 +2686,9 @@ class StudioToolbar(QtWidgets.QWidget):
              "Creates what was copied in 3D Camera Pin, BackplateLab, Send To (another Max) or Nuke", self._open_paste_menu),
             ("Exchange", "Send To", _svg_copycam,
              "Sends the selection with its animation to Nuke, After Effects, Houdini or another 3ds Max", self._open_copy_cam_menu),
+            ("Shading", "PBR Material Builder", _svg_pbr,
+             "Build a V-Ray or Physical Material in Slate from a texture folder",
+             lambda: self._run_smart_script(PATH_PBR)),
             ("Lighting", "Lookdev Rig", _svg_lookdev,
              "Select an asset — builds camera, chrome/grey balls, colour chart and HDRI dome (turntable)",
              lambda: self._run_smart_script(PATH_LOOKDEV)),
@@ -2937,6 +2953,8 @@ class StudioToolbar(QtWidgets.QWidget):
                                   "Remove Background\nRemoves/hides the environment background from the scene"),
             "overscan": ("Overscan", G_OVERSCAN, self._open_overscan, "Overscan\nAdds bleed area outside the render frame"),
             "bake_camera": ("Bake Camera", G_BAKECAM, self._open_bake_camera, "Bake Camera\nBakes any camera into a native one"),
+            "pbr_builder": ("PBR Material Builder", _svg_pbr, lambda: self._run_smart_script(PATH_PBR),
+                            "PBR Material Builder\\nBuild a material in Slate from a texture folder"),
             "lookdev": ("Lookdev Rig", _svg_lookdev, lambda: self._run_smart_script(PATH_LOOKDEV),
                         "Lookdev Rig\nShading of an asset · HDRI and light library · turntable"),
             "light_rig": ("Light Rig", G_LIGHTRIG, self._open_lightrig, "Light Rig\nThe sequence's lighting, synced into every shot"),

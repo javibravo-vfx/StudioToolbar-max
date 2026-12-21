@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.6.0
+- Tools > Shading > PBR Material Builder replaces Lookdev Rig's PBR button. It supports shortcuts and runs independently from tools/pbrbuilder/PBRMaterialBuilder.py in 3ds Max 2025+.
+- Choose V-Ray or 3ds Max Physical. The builder remembers the last successful material type and offers Physical when V-Ray is absent. Native MultiTile uses the source tile offsets.
+
 ## v3.5.0
 - Lookdev Rig > Shading > PBR to V-Ray… builds a named VRayMtl in a new Slate view. Browse to a single texture set and review the detected channels. Existing materials and object assignments stay intact.
 - Reads prepared folders such as Set_Full directly, including sparse UDIMs and single tiles. Partial Full, CrossOnly and TapeOnly sets can combine with sibling Paint using a separate _LookdevUDIM cache.

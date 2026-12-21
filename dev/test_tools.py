@@ -222,7 +222,7 @@ sa_open = []
 mgr._open_superattach = lambda: sa_open.append(1)
 m4 = stm.styled_menu(mgr); mgr._add_builtin_tools(m4)
 names = [a.text() for a in m4.actions() if a.text()]
-for t in ("Overscan", "Bake Camera", "Remove Background", "Lookdev Rig", "Light Rig", "Magic Tools", "Super Attach",
+for t in ("Overscan", "Bake Camera", "Remove Background", "PBR Material Builder", "Lookdev Rig", "Light Rig", "Magic Tools", "Super Attach",
           "Studio Library", "Show Textures (toggle)"):
     check(f"TOOLS ▾ lists {t}", t in names, str(names))
 for a in m4.actions():
@@ -314,7 +314,7 @@ print("TOOLS ▾:", tt)
 check("TOOLS ▾: Image Plane, Paste From, Send To, Shortcuts…; no scripts there",
       all(x in tt for x in ("Image Plane", "Paste From", "Send To", "Shortcuts…")) and not any("rename" in t.lower() for t in tt), tt)
 check("TOOLS ▾: plugins by task — Max2ALL in Exchange (after Send To), DrivingLab in Rigging",
-      tt.index("EXCHANGE") < tt.index("Max2ALL") < tt.index("LIGHTING") and tt.index("RIGGING") < tt.index("DrivingLab"), tt)
+      tt.index("EXCHANGE") < tt.index("Max2ALL") < tt.index("SHADING") < tt.index("PBR Material Builder") < tt.index("LIGHTING") and tt.index("RIGGING") < tt.index("DrivingLab"), tt)
 mt = os.path.join(root, "max", "tools"); os.makedirs(os.path.join(mt, "StudioOutliner"), exist_ok=True)
 json.dump({"name": "Studio Outliner", "version": "0.3.1", "command": "x"}, open(os.path.join(mt, "StudioOutliner", "addon.json"), "w"))
 stm.ADDONS_DIR, stm.TOOLS_DIR = mt, mt

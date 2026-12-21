@@ -94,7 +94,7 @@ def native(folder):
 
 def reflection_tests():
     rt = Runtime()
-    rt.VRayMtl = lambda:properties("brdf_useRoughness texmap_reflection texmap_reflection_on "
+    rt.VRayMtl = lambda:properties("brdf_useRoughness texmap_reflection texmap_reflection_on texmap_reflection_multiplier "
                                   "texmap_reflectionGlossiness texmap_metalness texmap_diffuse "
                                   "texmap_bump texmap_bump_multiplier option_openPBRMode reflection_fresnel")
     paths = {k:k+".1004.png" for k in ("BaseColor","Roughness","Normal","Height","Metallic")}
@@ -102,6 +102,25 @@ def reflection_tests():
     assert m.texmap_reflection is None and m.texmap_reflection_on is False
     assert warnings and m.texmap_bump.bump_map == maps["Height"]
     assert m.texmap_metalness is maps["Metallic"] and m.brdf_useRoughness
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp)
+        for suffix in ("Reflection", "Reflect", "Refl", "Reflection_Color"):
+            f = folder/("AMB_Bumper_"+suffix+".1004.png")
+            f.touch()
+            inputs = sets.resolve(sets.discover(folder))
+            assert inputs == {"Reflection":str(f)}
+            m,maps,warnings = sets.build_vray(rt,"AMB_Bumper_MTL",dict(paths,**inputs),True,.1)
+            assert m.texmap_reflection is maps["Reflection"] and m.texmap_reflection_on
+            assert m.texmap_reflection_multiplier==100 and not warnings
+            assert m.texmap_reflectionGlossiness is maps["Roughness"]
+            assert m.texmap_metalness is maps["Metallic"]
+            f.unlink()
+        for tile in ("1001","1004"):
+            (folder/("Test_Reflection."+tile+".exr")).touch()
+        inputs = sets.resolve(sets.discover(folder))
+        m,_,warnings = sets.build_vray(rt,"Test",inputs,True,.1)
+        assert m.texmap_reflection.HDRIMapName.endswith("Test_Reflection.<UDIM>.exr")
+        assert m.texmap_reflection.color_space==0 and not warnings
     ctor = rt.VRayMtl
     def hidden():
         mat = ctor()

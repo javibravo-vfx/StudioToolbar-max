@@ -11,7 +11,8 @@ import tempfile
 
 CHANNELS = {
     "BaseColor": "basecolor albedo diffuse basecolour color",
-    "Roughness": "roughness rough",
+    "Reflection": "reflection reflect refl reflectioncolor reflectioncolour reflectcolor reflcolor",
+    "Roughness": "roughness rough reflectionroughness",
     "Metallic": "metallic metalness metal",
     "Normal": "normalgl normalopengl normaldx normaldirectx normal nrm",
     "Height": "height bump displacement disp",
@@ -197,9 +198,10 @@ def build_vray(rt, name, paths, flip, height):
     mat = make(rt, "VRayMtl")
     mat.name = name
     warnings = set()
-    if not _white_reflection(rt,mat):
+    if "Reflection" not in paths and not _white_reflection(rt,mat):
         warnings.add("Reflection color unavailable. Set Reflect to white (255, 255, 255) in Slate.")
-    put(rt,mat,"texmap_reflection_on",False,False)
+    if "Reflection" not in paths:
+        put(rt,mat,"texmap_reflection_on",False,False)
     put(rt,mat,"reflection_fresnel fresnel fresnel_reflections",True,False)
     put(rt,mat,"refraction_ior",1.5,False)
     put(rt,mat,"reflection_ior fresnel_ior",1.5,False)
@@ -208,7 +210,7 @@ def build_vray(rt, name, paths, flip, height):
         tex = make(rt, "VRayBitmap","VRayHDRI")
         tex.name = name+"_"+channel
         put(rt,tex,"HDRIMapName filename",path)
-        color = channel == "BaseColor"
+        color = channel in ("BaseColor","Reflection")
         srgb = color and not path.lower().endswith((".exr",".hdr"))
         put(rt,tex,"color_space transfer_function",2 if srgb else 0)
         if not put(rt,tex,"rgb_color_space rgb_primaries color_space_primaries",1 if srgb else 3,False):
@@ -216,6 +218,10 @@ def build_vray(rt, name, paths, flip, height):
         put(rt,tex,"map_channel",1,False)
         maps[channel] = tex
 
+    if "Reflection" in maps:
+        put(rt,mat,"texmap_reflection",maps["Reflection"])
+        put(rt,mat,"texmap_reflection_on",True,False)
+        put(rt,mat,"texmap_reflection_multiplier",100.0,False)
     if "Roughness" in maps:
         put(rt,mat,"brdf_useRoughness useRoughness",True)
     for ch,prop in (("BaseColor","texmap_diffuse texmap_basecolor"),
@@ -286,7 +292,7 @@ def physical_bitmap(rt, channel, path, label):
     def bitmap(filename):
         tex = rt.Bitmaptexture()
         tex.name = label
-        if channel == "BaseColor" and not filename.lower().endswith((".exr", ".hdr")):
+        if channel in ("BaseColor","Reflection") and not filename.lower().endswith((".exr", ".hdr")):
             tex.filename = filename
         else:
             tex.bitmap = rt.openBitmap(filename, gamma=1.0)
@@ -323,7 +329,7 @@ def build_physical(rt,name,paths,flip,height):
     mat.name = name
     maps = {ch:physical_bitmap(rt,ch,path,name+"_"+ch) for ch,path in paths.items()}
     for ch,slot in (("BaseColor","base_color_map"),("Metallic","metalness_map"),
-                    ("Roughness","roughness_map"),("Opacity","cutout_map")):
+                    ("Reflection","refl_color_map"), ("Roughness","roughness_map"),("Opacity","cutout_map")):
         if ch in maps:
             put(rt,mat,slot,maps[ch])
     if "Normal" in maps:
@@ -439,7 +445,7 @@ class Builder(W.QDialog):
         lines = []
         for ch,files in maps.items():
             first = next(iter(files.values()))
-            space = "sRGB" if ch=="BaseColor" and first.suffix.lower() not in (".exr",".hdr") else "Raw"
+            space = "sRGB" if ch in ("BaseColor","Reflection") and first.suffix.lower() not in (".exr",".hdr") else "Raw"
             lines.append("%s   ·   %s   ·   %s" % (ch,space,", ".join(files) or first.name))
         if any(len({p.parent for p in fs.values()})>1 for fs in maps.values()):
             lines.append("Partial set. Mixed tiles will be copied to _LookdevUDIM next to Paint.")

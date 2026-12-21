@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.6.2
+- PBR Material Builder connects Reflection, Reflect, Refl and Reflection Color maps when present. V-Ray uses the reflection map at 100% or leaves the slot off with white Reflect when absent. Roughness and Metalness stay independent. Physical Material uses the reflection color slot.
+
 ## v3.6.1
 - PBR Material Builder checks V-Ray parameters omitted from getPropNames. It sets Reflect to white, leaves the reflection texture slot off and keeps reflection roughness and metalness connected. A missing color control now gives a warning after graph creation instead of stopping the build.
 

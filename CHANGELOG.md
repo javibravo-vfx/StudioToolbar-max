@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.4.0
+- Lookdev Rig > Shading now offers **Collect textures on Publish** for full and partial publishes.
+- Bitmap and UDIM families are stored under the project in `.lookrig/textures/<asset>/`. Identical sets are reused. A changed set gets a new folder so older published versions keep their maps.
+- Publishing relinks the current materials and the saved .mat and JSON. Turn the checkbox off to keep working paths. Missing detected files stop the publish.
+- Keep the published folders unchanged. Edit the source files and point the material back to them before publishing a revision.
+
 ## v3.3.0 — plugins live with the tools
 - Plugins (a folder with `addon.json`: Max2ALL, DrivingLab, Studio Outliner…) are read from `max\tools`, next to the
   toolbar's own tools — the folder matches the menu: `max\tools` = TOOLS ▾, `scripts\max` = SCRIPTS ▾ (yours only).

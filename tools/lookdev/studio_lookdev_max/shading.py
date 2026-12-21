@@ -13,6 +13,9 @@ lookrig_overrides_<asset>) and in the shot setup file, with their values.
 
 import json
 import uuid
+import os
+import tempfile
+from .texture_publish import Collector, TOKEN, texture_param
 
 import pymxs
 from pymxs import runtime as rt
@@ -518,23 +521,104 @@ def load_matlib(path):
     return out
 
 
-def publish(root, asset, scope=R.PROJECT, note="", shot=""):
+def _texture_source(value):
+    path = os.path.expandvars(value)
+    if os.path.isabs(path):
+        return path
+    local = os.path.join(str(rt.maxFilePath), path)
+    if os.path.isfile(local) or TOKEN.search(path) and os.path.isdir(os.path.dirname(local)):
+        return local
+    for resolve in (lambda: rt.mapPaths.getFullFilePath(path),
+                    lambda: rt.pathConfig.convertPathToAbsolute(path)):
+        try:
+            full = str(resolve())
+            if os.path.isabs(full) and os.path.isfile(full):
+                return full
+        except Exception:
+            pass
+    return local
+
+
+def _save_version(root, data, mats, texture_root):
+    """Publish the JSON last, after Max has written a complete material library."""
+    name = R.safe_name(data["name"])
+    folder = os.path.join(root, name)
+    os.makedirs(folder, exist_ok=True)
+    changes, report = [], []
+    if texture_root:
+        pool = Collector(os.path.join(texture_root, name))
+        for key, flat in data["materials"].items():
+            for prop, value in flat["params"].items():
+                if not texture_param(prop, value):
+                    continue
+                holder, leaf = _resolve(mats[key], prop)
+                if holder is None:
+                    raise ValueError("Cannot resolve %s / %s" % (key, prop))
+                target = pool.collect(_texture_source(value))
+                if target != value:
+                    changes.append((holder, leaf, value, target))
+        report.append("Textures: %d copied, %d reused in %s" % (pool.copied, pool.reused, pool.folder))
+    undo = []
+    with tempfile.TemporaryDirectory(dir=folder) as stage:
+        temp_mat = os.path.join(stage, "materials.mat")
+        temp_json = os.path.join(stage, "rig.json")
+        try:
+            for holder, leaf, old, target in changes:
+                if str(_get(holder, leaf)) != target:
+                    undo.append((holder, leaf, old))
+                    rt.setProperty(holder, leaf, target)
+                if os.path.normcase(str(_get(holder, leaf))) != os.path.normcase(target):
+                    raise ValueError("Cannot relink %s to %s" % (leaf, target))
+            lib = rt.materialLibrary()
+            for key in data["materials"]:
+                if changes:
+                    data["materials"][key] = read_material(mats[key])
+                rt.append(lib, mats[key])
+            if rt.saveTempMaterialLibrary(lib, temp_mat) is False or not os.path.getsize(temp_mat):
+                raise IOError("Could not save the material library")
+            lock = os.path.join(folder, ".lookrig-publish.lock")
+            with open(lock, "x"):
+                pass
+            try:
+                last = R.latest(root, name)
+                ver = last[0] + 1 if last else 1
+                path = R.version_path(root, name, ver)
+                dest = R.matlib_path(path)
+                if os.path.exists(path) or os.path.exists(dest):
+                    raise FileExistsError(path)
+                with open(temp_json, "w", encoding="utf-8") as f:
+                    json.dump(dict(data, version=ver, name=name), f, ensure_ascii=False, indent=1)
+                os.rename(temp_mat, dest)
+                try:
+                    os.rename(temp_json, path)
+                except Exception:
+                    os.remove(dest)
+                    raise
+            finally:
+                os.remove(lock)
+        except Exception:
+            for holder, leaf, old in reversed(undo):
+                try:
+                    rt.setProperty(holder, leaf, old)
+                except Exception as exc:
+                    print("Lookdev Rig: restore %s manually: %s" % (old, exc))
+            raise
+    return ver, path, report
+
+
+def publish(root, asset, scope=R.PROJECT, note="", shot="", texture_root=None):
     """New version of the asset from this shot: every object's material and every material (values + .mat).
     The shot's overrides go into it (they're the asset now). Returns (version, path, log)."""
     objs, flat, mats = read_asset(asset)
     if not objs:
         raise ValueError("no objects of %s in this scene" % asset)
     rig = R.new_rig(asset, objs, flat, scope=scope, source={"shot": shot, "file": str(rt.maxFileName)}, note=note)
-    ver, path = R.save_rig(root, rig)
-    lib = rt.materialLibrary()
-    for m in mats.values():
-        rt.append(lib, m)
-    rt.saveTempMaterialLibrary(lib, R.matlib_path(path))
+    ver, path, report = _save_version(root, rig, mats, texture_root)
     set_overrides(asset, {"assign": [], "mats": {}})
-    return ver, path, ["Published %s v%03d — %d objects, %d materials (%s)" % (rig["name"], ver, len(objs), len(mats), scope)]
+    return ver, path, ["Published %s v%03d — %d objects, %d materials (%s)" % (rig["name"], ver, len(objs), len(mats), scope)] + report
 
 
-def publish_piece(root, base_path, asset, materials=None, objects=None, shot=""):
+def publish_piece(root, base_path, asset, materials=None, objects=None, shot="", texture_root=None):
     """New version from the latest with only some materials (their values here) and / or objects (their material
     here; a new object joins the asset) of this shot — the rest of the asset as it was. Returns (version, path, log)."""
     import copy as _copy
@@ -558,22 +642,17 @@ def publish_piece(root, base_path, asset, materials=None, objects=None, shot="")
     new["materials"] = {k: v for k, v in new["materials"].items() if k in used}
     what = sorted(take) + [by_id[i]["name"] for i in objects or [] if i in by_id]
     new["note"] = "from %s: %s" % (shot or "?", ", ".join(what[:8]) + (" …" if len(what) > 8 else ""))
-    ver, path = R.save_rig(root, new)
     lib_old = load_matlib(R.matlib_path(base_path))
-    lib = rt.materialLibrary()
-    for name in new["materials"]:
-        m = mats.get(name) if name in take else lib_old.get(name)
-        if m is None:
-            m = mats.get(name)
-        if m is not None:
-            rt.append(lib, m)
-    rt.saveTempMaterialLibrary(lib, R.matlib_path(path))
+    merged = {k: (mats if k in take else lib_old).get(k) for k in new["materials"]}
+    if any(m is None for m in merged.values()):
+        raise ValueError("Missing material in the scene or base library. Sync before publishing.")
+    ver, path, report = _save_version(root, new, merged, texture_root)
     ovr = get_overrides(asset)
     ovr["assign"] = [i for i in ovr["assign"] if i not in set(objects or [])]
     for m in take:
         ovr["mats"].pop(m, None)
     set_overrides(asset, ovr)
-    return ver, path, ["Published %s v%03d from this shot — %s" % (new["name"], ver, ", ".join(what[:8]))]
+    return ver, path, ["Published %s v%03d from this shot — %s" % (new["name"], ver, ", ".join(what[:8]))] + report
 
 
 def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None):

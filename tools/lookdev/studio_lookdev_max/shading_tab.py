@@ -134,6 +134,12 @@ class ShadingTab(QtWidgets.QWidget):
         self.b_more.setMenu(m)
         row.addWidget(self.b_more)
         v.addLayout(row)
+        self.collect_maps = QtWidgets.QCheckBox("Collect textures on Publish")
+        self.collect_maps.setChecked(True)
+        self.collect_maps.setToolTip("Copy bitmap and UDIM sets to the project's .lookrig/textures folder. "
+                                     "Publish relinks the materials here and in the library. Sources stay on disk. "
+                                     "Turn off to keep external paths.")
+        v.addWidget(self.collect_maps)
         # mode
         row = QtWidgets.QHBoxLayout(); row.setSpacing(0)
         row.addWidget(_label("Working as", "formlabel")); row.addSpacing(8)
@@ -633,6 +639,11 @@ class ShadingTab(QtWidgets.QWidget):
         box.exec() if hasattr(box, "exec") else box.exec_()
         return R.PROJECT if box.clickedButton() is b_p else R.SEQUENCE if box.clickedButton() is b_s else None
 
+    def _texture_root(self):
+        if self.collect_maps.isChecked() and self.ctx:
+            return os.path.join(self.ctx["project_root"], "textures")
+        return None
+
     def _publish(self):
         a = self._asset()
         if not a or not self.ctx:
@@ -658,7 +669,8 @@ class ShadingTab(QtWidgets.QWidget):
                                                       "\nNote (optional):")
             if not ok:
                 return False
-        out = self._run("Publish", lambda: S.publish(root, a, scope=scope, note=note, shot=self.ctx["shot"]))
+        out = self._run("Publish", lambda: S.publish(root, a, scope=scope, note=note, shot=self.ctx["shot"],
+                                                     texture_root=self._texture_root()))
         if not out:
             return False
         ver, path, log = out
@@ -734,7 +746,8 @@ class ShadingTab(QtWidgets.QWidget):
                          "Other shots get them with Update."):
             return
         out = self._run("Publish", lambda: S.publish_piece(self.root, latest_p, self._asset(), materials=materials,
-                                                           objects=objects, shot=self.ctx["shot"] if self.ctx else ""))
+                                                           objects=objects, shot=self.ctx["shot"] if self.ctx else "",
+                                                           texture_root=self._texture_root()))
         if out:
             self.pinned = out[0]
             self._save_shot(R.load_rig(out[1]))

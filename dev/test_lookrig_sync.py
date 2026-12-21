@@ -79,3 +79,52 @@ if __name__=="__main__":
     test({"A":"paint","B":"paint","C":"Glass"},{"A":"paint","B":"paint","C":"Glass","extra":"Glass"})
     for f in sys.argv[2:]:
         test(json.loads(Path(sys.argv[1]).read_text()),json.loads(Path(f).read_text()))
+
+
+def test_max_undo():
+    import io
+    from unittest.mock import patch
+
+    @contextlib.contextmanager
+    def max_undo(*args):
+        with contextlib.suppress(Exception):
+            yield
+
+    def store(n, k, v, quoteStrings):
+        assert quoteStrings is False
+        if n.name == "B" and k == S.UP_ID:
+            raise RuntimeError("read only")
+        n.props[k] = v
+
+    def literal(n, k, asString):
+        assert asString is True
+        return n.props.get(k)
+
+    ids = ["000000000123", "12345678901f"]
+    rig = dict(name="ERSO_AMB", objects=[dict(id=i, name=n, material="paint")
+                                       for i, n in zip(ids, "AB")], materials={})
+    rt.objects = [node(n, "fbx") for n in "AB"]
+    rt.objects[0].props["keep"] = "original"
+    before = [dict(o.props) for o in rt.objects]
+    with patch.object(S.pymxs, "undo", max_undo), patch.object(rt, "getUserPropVal", literal, create=True), \
+            patch.object(rt, "setUserPropVal", store, create=True), \
+            patch.object(S, "load_matlib", lambda p: {"paint": NS(name="paint")}):
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                S.sync(rig, "test.json", recover=set(ids))
+        except RuntimeError as error:
+            assert "2/2 (B): read only" in str(error)
+            assert "Traceback" in output.getvalue()
+        else:
+            raise AssertionError("Max suppressed the original failure")
+        assert before == [o.props for o in rt.objects]
+        rt.setUserPropVal = lambda n,k,v,quoteStrings: n.props.update({k:v})
+        S.sync(rig, "test.json", recover=set(ids))
+        assert [o["id"] for o in S.read_objects("ERSO_AMB")] == ids
+        assert rt.objects[0].props["keep"] == "original"
+    print("PASS literal IDs, undo suppression and rollback")
+
+
+if __name__ == "__main__":
+    test_max_undo()

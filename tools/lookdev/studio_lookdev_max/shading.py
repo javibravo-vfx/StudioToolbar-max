@@ -13,6 +13,7 @@ lookrig_overrides_<asset>) and in the shot setup file, with their values.
 
 import json
 import uuid
+import traceback
 import os
 import tempfile
 from .texture_publish import Collector, TOKEN, texture_param
@@ -74,14 +75,21 @@ def new_id():
 # ── tags ─────────────────────────────────────────────────────────────────────
 def get_tag(node, key):
     try:
-        v = rt.getUserProp(node, key)
+        # IDs are opaque text. Legacy getUserProp can turn them into numbers or time values.
+        try:
+            v = rt.getUserPropVal(node, key, asString=True)
+        except (AttributeError, TypeError):
+            v = rt.getUserProp(node, key)
         return "" if _undef(v) else str(v)
     except Exception:  # noqa: BLE001
         return ""
 
 
 def set_tag(node, key, value):
-    rt.setUserProp(node, key, str(value))
+    try:
+        rt.setUserPropVal(node, key, str(value), quoteStrings=False)
+    except (AttributeError, TypeError):
+        rt.setUserProp(node, key, str(value))
 
 
 def clear_tags(node):
@@ -703,23 +711,23 @@ def _xref_node(node):
         return False
 
 
-def _relink(rig, approved, log):
+def _relink(rig, approved, log, saved):
     matches, skipped, _ = recovery_plan(rig)
     if set(matches) != set(approved):
         raise ValueError("Scene changed. Refresh and review the matches again.")
     asset = R.safe_name(rig["name"])
-    saved = []
-    try:
-        for uid, node in matches.items():
-            saved.append((node, str(rt.getUserPropBuffer(node))))
+    for index, (uid, node) in enumerate(matches.items(), 1):
+        try:
+            buf = rt.getUserPropBuffer(node)
+            saved.append((node, "" if _undef(buf) else str(buf)))
             set_tag(node, UP_ASSET, asset)
             set_tag(node, UP_ID, uid)
-            if get_tag(node, UP_ID) != uid or get_tag(node, UP_ASSET).casefold() != asset.casefold():
-                raise ValueError("Could not save Lookdev IDs on " + str(node.name))
-    except Exception:
-        for node, buf in reversed(saved):
-            rt.setUserPropBuffer(node, buf)
-        raise
+            actual = (get_tag(node, UP_ASSET), get_tag(node, UP_ID))
+            if actual != (asset, uid):
+                raise ValueError("Expected %r, read %r" % ((asset, uid), actual))
+        except Exception as exc:
+            raise RuntimeError("Relink %d/%d (%s): %s" % (index, len(matches), node.name, exc)) from exc
+    print("[Lookdev Rig] Verified %d object links" % len(matches))
     log.append("  Relinked %d objects by unique name" % len(matches))
     log.extend("  ! skipped ambiguous or protected object: " + name for name in skipped)
 
@@ -741,14 +749,35 @@ def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None, 
             raise ValueError("Cannot relink. Check the published .mat. Missing: " + ", ".join(sorted(absent)))
     print("[Lookdev Rig] Sync %s v%03d, relink candidates: %d" %
           (asset, rig.get("version", 0), len(recover or ())))
-    result = None
+    result, failure, saved = None, None, []
+    stage = "Relink" if recover else "Sync"
     with pymxs.undo(True, "Lookdev Rig · Sync %s v%03d" % (asset, rig.get("version", 0))):
-        if recover:
-            _relink(rig, recover, log)
-        result = _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, lib)
+        try:
+            if recover:
+                _relink(rig, recover, log, saved)
+            stage = "Sync materials"
+            result = _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, lib)
+        except Exception as exc:
+            # Max rolls back and suppresses the exception at __exit__. Capture it first.
+            failure = "%s / %s: %s" % (stage, type(exc).__name__, exc)
+            print("[Lookdev Rig] %s\n%s" % (failure, traceback.format_exc()))
+            for node, buf in reversed(saved):
+                try:
+                    rt.setUserPropBuffer(node, buf)
+                except Exception as restore_error:
+                    print("[Lookdev Rig] Could not restore user properties:", restore_error)
+            raise
     if result is None:
-        raise RuntimeError("Sync interrupted. Refresh and check the MAXScript Listener.")
+        raise RuntimeError(failure or ("Interrupted during " + stage))
+    print("[Lookdev Rig]", result[2][0])
     return result
+
+
+def _assign(node, material, name, target):
+    try:
+        node.material = material
+    except Exception as exc:
+        raise RuntimeError("Assign %s to %s: %s" % (target, name, exc)) from exc
 
 
 def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, lib):
@@ -799,7 +828,7 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
             if cur is not None:
                 for o in objs:
                     if o["material"] == name:
-                        o["_node"].material = new
+                        _assign(o["_node"], new, o["name"], name)
             have[name] = new
             if keep:
                 write_values(new, keep, log)
@@ -831,7 +860,7 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
                 have[target] = m
         if target and m is None:
             log.append("  ! %s: material %s not found" % (so["name"], target)); continue
-        so["_node"].material = m if target else rt.undefined
+        _assign(so["_node"], m if target else rt.undefined, so["name"], target)
         written += 1
     log.insert(0, "Synced %s v%03d — %d material(s) from the .mat, %d value(s) / assignment(s) set"
                % (asset, rig.get("version", 0), rebuilt, written))

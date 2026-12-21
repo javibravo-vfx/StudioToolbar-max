@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.4.2
+- Lookdev Rig reads object IDs as literal strings to avoid MAXScript converting them on reimport.
+- Sync preserves the error inside Max Undo. The dialog identifies the stage and failed link or assignment. The Listener includes the traceback and the verified link count.
+
 ## v3.4.1
 - Lookdev Rig > Shading > Sync can restore published object IDs after importing a replacement FBX. Clear row selections, check the proposed unique name matches and confirm Relink & Sync. Existing IDs take priority. Ambiguous names, unrelated assets and unlinked XRefs are skipped.
 - Rebuilt materials are assigned to the asset's nodes instead of replacing instances across the scene. The selection timer pauses during Sync. Switching scene files refreshes the shot context.

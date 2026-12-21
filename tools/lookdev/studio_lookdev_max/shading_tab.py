@@ -124,6 +124,10 @@ class ShadingTab(QtWidgets.QWidget):
                               ("Select parts", self._select_parts, "Selects the asset's objects in the viewport")):
             b = QtWidgets.QPushButton(text); b.setToolTip(tip); b.clicked.connect(fn); row.addWidget(b)
         row.addStretch()
+        pbr = QtWidgets.QPushButton("PBR to V-Ray…")
+        pbr.setToolTip("Build a VRayMtl in Slate from a folder of PBR textures")
+        pbr.clicked.connect(self._pbr)
+        row.addWidget(pbr)
         self.b_more = QtWidgets.QToolButton(); self.b_more.setText("Asset ▾")
         self.b_more.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         m = QtWidgets.QMenu(self.b_more)
@@ -205,6 +209,19 @@ class ShadingTab(QtWidgets.QWidget):
         self.b_main.setMinimumWidth(110)
         foot.addWidget(self.b_main)
         v.addLayout(foot)
+
+    def _pbr(self):
+        from .pbr_dialog import Builder
+        if self._busy:
+            return
+        self._busy = True
+        try:
+            dialog = Builder(self)
+            if dialog.exec():
+                self.sum_lbl.setText(dialog.created)
+            dialog.deleteLater()
+        finally:
+            self._busy = False
 
     def _tree(self, headers, cls=None):
         t = (cls or QtWidgets.QTreeWidget)()

@@ -1,0 +1,102 @@
+"""Run directly with Python. Real Qt, simulated V-Ray and Slate."""
+import os
+import sys
+import types
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+here = Path(__file__).resolve().parent
+pkg = types.ModuleType("pbr_test_pkg")
+pkg.__path__ = [str(here.parent / "tools/lookdev/studio_lookdev_max"), str(here)]
+sys.modules[pkg.__name__] = pkg
+from pbr_test_pkg import pbr_sets as sets, pbr_vray as vr
+from pbr_test_pkg.pbr_dialog import Builder, W
+
+
+def properties(names):
+    return NS(**dict.fromkeys(names.split()))
+
+
+class Runtime:
+    sceneMaterials = []
+    Name = staticmethod(str)
+    VRayBitmap = staticmethod(lambda:properties("HDRIMapName color_space rgb_color_space map_channel"))
+    VRayNormalMap = staticmethod(lambda:properties("normal_map bump_map normal_amount bump_amount flip_green"))
+    VRayMtl = staticmethod(lambda:properties("reflection brdf_useRoughness texmap_diffuse texmap_reflectionGlossiness "
+                            "texmap_metalness texmap_bump texmap_bump_multiplier"))
+    getPropNames = staticmethod(lambda o:vars(o).keys())
+    getProperty = staticmethod(getattr)
+    setProperty = staticmethod(setattr)
+    color = staticmethod(lambda *args:args)
+
+    def __init__(self):
+        self.nodes = []
+        self.sme = NS(Open=lambda:None,GetNumViews=lambda:0,CreateView=lambda name:1,
+                      GetView=lambda i:NS(ZoomExtents=lambda **kw:None),SetMtlInParamEditor=lambda m:None)
+
+    def execute(self, code):
+        return lambda view,obj,x,y:self.nodes.append(obj)
+
+
+def test(folder):
+    b = Builder()
+    b.folder.setText(str(folder))
+    b.scan()
+    assert b.go.isEnabled(), b.info.text()
+    assert b.flip.isChecked()
+    b.name.setText("My Test")
+    rt = Runtime()
+    sys.modules["pymxs"] = NS(runtime=rt)
+    b.settings = NS(setValue=lambda *a:None)
+    b.build()
+    assert b.created and len(rt.nodes)==7
+    m = rt.nodes[-1]
+    assert m.name=="My Test" and m.brdf_useRoughness
+    assert m.texmap_diffuse.color_space==2 and m.texmap_diffuse.rgb_color_space==1
+    assert m.texmap_reflectionGlossiness.color_space==0 and m.texmap_metalness.color_space==0
+    assert m.texmap_bump.flip_green and m.texmap_bump.bump_amount==.1
+    assert m.texmap_bump.normal_map.rgb_color_space==3 and m.texmap_bump.bump_map.color_space==0
+    return m
+
+
+if __name__ == "__main__":
+    app = W.QApplication([])
+    def fail(*a):
+        raise AssertionError(a)
+    W.QMessageBox.warning = fail
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        for sub in ("Set_Full","Paint","Full"):
+            folder = root/sub
+            folder.mkdir()
+            for ch in ("BaseColor","Roughness","NormalGL","Metallic","Height"):
+                for tile in ("1001","1004"):
+                    if sub=="Full" and (ch not in ("BaseColor","Roughness") or tile=="1004"):
+                        continue
+                    (folder/("Test_%s.%s.png"%(ch,tile))).write_text(sub)
+        m = test(root/"Set_Full")
+        assert m.texmap_diffuse.HDRIMapName==str(root/"Set_Full"/"Test_BaseColor.<UDIM>.png")
+        assert not (root/"_LookdevUDIM").exists()
+        mixed = test(root/"Full").texmap_diffuse.HDRIMapName
+        assert Path(mixed.replace("<UDIM>","1001")).read_text()=="Full"
+        assert Path(mixed.replace("<UDIM>","1004")).read_text()=="Paint"
+        (folder/"Test_Albedo.1001.png").touch()
+        try:
+            sets.discover(folder)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Duplicate accepted")
+        (root/"Set_Full"/"Test_Height.1004.png").unlink()
+        try:
+            sets.discover(root/"Set_Full")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Incomplete set accepted")
+    for f in sys.argv[1:]:
+        m = test(Path(f).resolve())
+        print("Checked",m.texmap_diffuse.HDRIMapName)
+    print("PASS")

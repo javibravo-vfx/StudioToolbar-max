@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.5.0
+- Lookdev Rig > Shading > PBR to V-Ray… builds a named VRayMtl in a new Slate view. Browse to a single texture set and review the detected channels. Existing materials and object assignments stay intact.
+- Reads prepared folders such as Set_Full directly, including sparse UDIMs and single tiles. Partial Full, CrossOnly and TapeOnly sets can combine with sibling Paint using a separate _LookdevUDIM cache.
+- Supports BaseColor, Roughness, Metallic, NormalGL/DX, Height and Opacity. Adjust green flip and secondary bump strength before creation. Verify the first render with your installed V-Ray version.
+
 ## v3.4.2
 - Lookdev Rig reads object IDs as literal strings to avoid MAXScript converting them on reimport.
 - Sync preserves the error inside Max Undo. The dialog identifies the stage and failed link or assignment. The Listener includes the traceback and the verified link count.

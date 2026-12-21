@@ -92,6 +92,30 @@ def native(folder):
     assert mat.roughness_map.tiles[0].tex.bitmap[1]==1.0
 
 
+def normal_tests():
+    rt = Runtime()
+    fields = ("normal_map normal_map_on normal_map_multiplier bump_map bump_map_on "
+              "bump_map_multiplier map_channel flip_red flip_green swap_red_and_green "
+              "map_rotation apply_gamma blue2Z_mapping_method")
+    paths = {k:"AMB_Bumper_"+k+".1004.png" for k in ("BaseColor","Roughness","Normal","Height","Metallic")}
+    for scale in (1.0,100.0):
+        def normal():
+            n = properties(fields)
+            n.normal_map_multiplier = n.bump_map_multiplier = scale
+            return n
+        rt.VRayNormalMap = normal
+        for amount in (0.0,.10,.37,1.0):
+            m,maps,warnings = sets.build_vray(rt,"AMB_Bumper_MTL",paths,True,amount)
+            n = m.texmap_bump
+            assert not warnings and n.normal_map_on and n.bump_map_on and n.flip_green
+            assert n.normal_map is maps["Normal"] and n.bump_map is maps["Height"]
+            assert n.normal_map_multiplier == scale and n.bump_map_multiplier == scale*amount
+            assert m.texmap_bump_multiplier == 100.0
+    rt.VRayNormalMap = lambda:properties("normal_map normal_map_multiplier bump_map bump_map_on flip_green")
+    m,maps,warnings = sets.build_vray(rt,"AMB_Bumper_MTL",paths,True,.1)
+    assert warnings and m.texmap_bump.bump_map is maps["Height"]
+
+
 def reflection_tests():
     rt = Runtime()
     rt.VRayMtl = lambda:properties("brdf_useRoughness texmap_reflection texmap_reflection_on texmap_reflection_multiplier "
@@ -134,6 +158,7 @@ def reflection_tests():
 
 
 if __name__ == "__main__":
+    normal_tests()
     reflection_tests()
     app = W.QApplication([])
     def fail(*a):

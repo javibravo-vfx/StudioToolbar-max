@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.6.3
+- PBR Material Builder supports VRayNormalMap normal_map_multiplier and bump_map_multiplier. Height strength stays independent of normal strength. Unavailable secondary strength controls produce a warning and keep the graph available in Slate.
+
 ## v3.6.2
 - PBR Material Builder connects Reflection, Reflect, Refl and Reflection Color maps when present. V-Ray uses the reflection map at 100% or leaves the slot off with white Reflect when absent. Roughness and Metalness stay independent. Physical Material uses the reflection color slot.
 

@@ -194,6 +194,28 @@ def _white_reflection(rt, mat):
         return False
 
 
+def _normal_strength(rt, normal, channel, amount, warnings):
+    # Read the fresh node's unity scale before connecting a map. Keep the
+    # secondary height intensity separate from VRayMtl's overall bump percent.
+    key = channel + "_map_multiplier"
+    aliases = {"normal":"normal_amount normal_map_amount",
+               "bump":"bump_amount bump_map_amount bump_mult"}[channel]
+    try:
+        initial = float(rt.getProperty(normal,key))
+    except Exception:
+        initial = None
+    for prop in [key] + aliases.split():
+        target = amount * (100.0 if prop == key and initial == 100.0 else 1.0)
+        try:
+            if put(rt,normal,prop,target,False):
+                return True
+        except Exception as exc:
+            print("[PBR Builder] Strength:",exc)
+    warnings.add("Check %s strength in VRayNormalMap. Requested %.2f." %
+                 ("Height" if channel == "bump" else "Normal",amount))
+    return False
+
+
 def build_vray(rt, name, paths, flip, height):
     mat = make(rt, "VRayMtl")
     mat.name = name
@@ -233,12 +255,14 @@ def build_vray(rt, name, paths, flip, height):
     if "Normal" in maps:
         normal = make(rt,"VRayNormalMap")
         normal.name = name+"_NormalBump"
+        _normal_strength(rt,normal,"normal",1.0,warnings)
         put(rt,normal,"normal_map normal_texmap",maps["Normal"])
+        put(rt,normal,"normal_map_on",True,False)
         put(rt,normal,"flip_green flip_y",flip)
-        put(rt,normal,"normal_amount normal_map_amount",1.0,False)
         if "Height" in maps:
+            adjusted = _normal_strength(rt,normal,"bump",height,warnings)
             put(rt,normal,"bump_map bump_texmap",maps["Height"])
-            put(rt,normal,"bump_amount bump_map_amount bump_mult",height)
+            put(rt,normal,"bump_map_on",adjusted or height > 0,False)
         maps["NormalBump"] = normal
         put(rt,mat,"texmap_bump",normal)
         put(rt,mat,"texmap_bump_multiplier",100.0)

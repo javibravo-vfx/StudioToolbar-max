@@ -128,7 +128,27 @@ def put(rt, obj, names, value, required=True):
     props = {_key(p): str(p).lstrip("#") for p in rt.getPropNames(obj)}
     for alias in names.split():
         prop = props.get(_key(alias))
-        if prop:
+        if prop is None:
+            # Some plugin parameter blocks are scriptable but absent from getPropNames.
+            try:
+                prop = rt.Name(alias)
+                rt.getProperty(obj, prop)
+            except Exception:
+                prop = None
+            if prop is None:
+                try:
+                    getattr(obj, alias)
+                except Exception:
+                    continue
+                try:
+                    setattr(obj, alias, value)
+                    actual = getattr(obj, alias)
+                    if actual is None or (isinstance(value, (int,bool)) and actual != value):
+                        raise ValueError("value did not stick")
+                    return True
+                except Exception as exc:
+                    raise RuntimeError("%s / %s: %s" % (obj.name, alias, exc)) from exc
+        if prop is not None:
             try:
                 rt.setProperty(obj, prop, value)
                 actual = rt.getProperty(obj, prop)
@@ -153,12 +173,34 @@ def make(rt, *names):
     raise RuntimeError("V-Ray class unavailable: "+names[0]+". Check the V-Ray installation.")
 
 
+def _white_reflection(rt, mat):
+    white = rt.color(255,255,255)
+    for alias in ("reflection","reflect","reflection_color","reflect_color","reflectionColor","reflectColor"):
+        try:
+            if put(rt,mat,alias,white,False):
+                return True
+        except Exception as exc:
+            print("[PBR Builder] Reflection access:", exc)
+    # Some V-Ray versions only resolve this parameter via MAXScript dot access.
+    try:
+        set_white = rt.execute("""(fn pbrWhite m = (
+            m.reflection = color 255 255 255
+            local c = m.reflection
+            (c.r >= 254.99 and c.g >= 254.99 and c.b >= 254.99)
+        ))""")
+        return set_white(mat) == True
+    except Exception:
+        return False
+
+
 def build_vray(rt, name, paths, flip, height):
     mat = make(rt, "VRayMtl")
     mat.name = name
     warnings = set()
-    put(rt,mat,"reflection reflect",rt.color(255,255,255))
-    put(rt,mat,"reflection_fresnel fresnel",True,False)
+    if not _white_reflection(rt,mat):
+        warnings.add("Reflection color unavailable. Set Reflect to white (255, 255, 255) in Slate.")
+    put(rt,mat,"texmap_reflection_on",False,False)
+    put(rt,mat,"reflection_fresnel fresnel fresnel_reflections",True,False)
     put(rt,mat,"refraction_ior",1.5,False)
     put(rt,mat,"reflection_ior fresnel_ior",1.5,False)
     maps = {}

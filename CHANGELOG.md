@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.6.1
+- PBR Material Builder checks V-Ray parameters omitted from getPropNames. It sets Reflect to white, leaves the reflection texture slot off and keeps reflection roughness and metalness connected. A missing color control now gives a warning after graph creation instead of stopping the build.
+
 ## v3.6.0
 - Tools > Shading > PBR Material Builder replaces Lookdev Rig's PBR button. It supports shortcuts and runs independently from tools/pbrbuilder/PBRMaterialBuilder.py in 3ds Max 2025+.
 - Choose V-Ray or 3ds Max Physical. The builder remembers the last successful material type and offers Physical when V-Ray is absent. Native MultiTile uses the source tile offsets.

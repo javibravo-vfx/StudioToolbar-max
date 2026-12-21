@@ -92,7 +92,30 @@ def native(folder):
     assert mat.roughness_map.tiles[0].tex.bitmap[1]==1.0
 
 
+def reflection_tests():
+    rt = Runtime()
+    rt.VRayMtl = lambda:properties("brdf_useRoughness texmap_reflection texmap_reflection_on "
+                                  "texmap_reflectionGlossiness texmap_metalness texmap_diffuse "
+                                  "texmap_bump texmap_bump_multiplier option_openPBRMode reflection_fresnel")
+    paths = {k:k+".1004.png" for k in ("BaseColor","Roughness","Normal","Height","Metallic")}
+    m,maps,warnings = sets.build_vray(rt,"AMB_Bumper_MTL",paths,True,.1)
+    assert m.texmap_reflection is None and m.texmap_reflection_on is False
+    assert warnings and m.texmap_bump.bump_map == maps["Height"]
+    assert m.texmap_metalness is maps["Metallic"] and m.brdf_useRoughness
+    ctor = rt.VRayMtl
+    def hidden():
+        mat = ctor()
+        mat.reflection = (0,0,0)
+        return mat
+    rt.VRayMtl = hidden
+    rt.getPropNames = lambda obj:[k for k in vars(obj) if k!="reflection"]
+    m,maps,warnings = sets.build_vray(rt,"AMB_Bumper_MTL",paths,True,.1)
+    assert m.reflection==(255,255,255) and m.reflection_fresnel and not warnings
+    assert m.texmap_reflection is None and m.texmap_reflection_on is False
+
+
 if __name__ == "__main__":
+    reflection_tests()
     app = W.QApplication([])
     def fail(*a):
         raise AssertionError(a)

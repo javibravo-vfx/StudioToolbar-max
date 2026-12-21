@@ -258,7 +258,19 @@ class ShadingTab(QtWidgets.QWidget):
         return {R.PROJECT: c.get("project_root"), R.SEQUENCE: c.get("seq_root")}
 
     # ── refresh ──
+    def _scene_file(self):
+        return os.path.normcase(os.path.join(str(rt.maxFilePath), str(rt.maxFileName)))
+
+    def _scene_changed(self):
+        if self._scene_file() == getattr(self, "_loaded_file", None):
+            return False
+        self.refresh()
+        self.sum_lbl.setText("Scene changed. Check the current shot and asset before continuing.")
+        return True
+
     def refresh(self):
+        self._loaded_file = self._scene_file()
+        self._last_sel = None
         self.ctx = self._context()
         if self.ctx:
             self.shot_lbl.setText(f"{self.ctx['project']}  ·  {self.ctx['seq']}  ·  {self.ctx['shot']}")
@@ -439,6 +451,8 @@ class ShadingTab(QtWidgets.QWidget):
         sm, so = R.summary(self.d["materials"]), R.summary(self.d["objects"])
         bits = [f"{sm[k]} {l}" for k, l in (("changed", "changed"), ("rebuild", "maps changed"), ("override", "override"),
                                             ("missing", "missing"), ("new", "new")) if sm[k]]
+        if so["missing"]:
+            bits.append(f"{so['missing']} missing objects")
         self.tabs.setTabText(0, f"Materials ({len(self.d['materials'])})" + (" ●" if sm["changed"] + sm["rebuild"] + sm["missing"] else ""))
         self.tabs.setTabText(1, f"Objects ({len(self.d['objects'])})" + (" ●" if so["changed"] + so["missing"] else ""))
         self.sum_lbl.setText("  ·  ".join(bits) if bits else ("Everything published" if key else "In step with the asset"))
@@ -465,7 +479,11 @@ class ShadingTab(QtWidgets.QWidget):
         QtWidgets.QMessageBox.warning(self, "Lookdev Rig · Shading", text)
 
     def _run(self, label, fn):
+        if self._busy:
+            return
         self._busy = True
+        running = self._sel_timer.isActive()
+        self._sel_timer.stop()
         try:
             return fn()
         except Exception as e:  # noqa: BLE001
@@ -474,6 +492,8 @@ class ShadingTab(QtWidgets.QWidget):
             return None
         finally:
             self._busy = False
+            if running:
+                self._sel_timer.start()
             try:
                 rt.redrawViews()
             except Exception:  # noqa: BLE001
@@ -567,7 +587,7 @@ class ShadingTab(QtWidgets.QWidget):
 
     def _from_viewport(self):
         """Selecting the asset's objects in the viewport selects their rows (and their materials)."""
-        if self._busy or not self.isVisible():
+        if self._busy or not self.isVisible() or self._scene_changed():
             return
         a = self._asset()
         if not a:
@@ -645,6 +665,8 @@ class ShadingTab(QtWidgets.QWidget):
         return None
 
     def _publish(self):
+        if self._scene_changed():
+            return
         a = self._asset()
         if not a or not self.ctx:
             self._warn("Save the scene in a shot of the pipeline and pick an asset first."); return False
@@ -683,6 +705,8 @@ class ShadingTab(QtWidgets.QWidget):
 
     # ── sync / revert ──
     def _sync(self, revert=False):
+        if self._scene_changed():
+            return
         if self.rig is None:
             self._warn("Nothing to sync: pick a published version first."); return
         a = self._asset()
@@ -698,9 +722,33 @@ class ShadingTab(QtWidgets.QWidget):
         if revert and not self._ask("Lookdev Rig · Revert", f"Put the asset's values (v{self.rig['version']:03d}) back on "
                                     f"{len(mats) + len(objs)} {'object(s)' if on_obj else 'material(s)'}?"):
             return
+        recover = None
+        if not revert and not mats and not objs:
+            plan = self._run("Check links", lambda: S.recovery_plan(self.rig))
+            if plan is None:
+                return
+            matches, skipped, linked = plan
+            if matches:
+                total = len(self.rig["objects"])
+                examples = ", ".join(str(n.name) for n in list(matches.values())[:3])
+                prompt = (f"{self.ctx['shot']}  /  {a}\n\n"
+                          f"Relink {len(matches)} objects by unique name and sync their materials?\n"
+                          f"{examples}\n\nAlready linked: {linked} of {total}. "
+                          f"Unmatched or protected: {total-linked-len(matches)}.\n"
+                          "Extra objects stay untouched. Published IDs will be restored on matching objects.")
+                if not self._ask("Lookdev Rig · Relink & Sync", prompt) or self._scene_changed():
+                    return
+                recover = set(matches)
+            elif not linked:
+                self._warn(f"No unique matches for {a}. Check the scene and object names. "
+                           f"Ambiguous or protected: {len(skipped)}. No materials changed.")
+                return
+        elif not S.asset_nodes(a):
+            self._warn("Clear the row selection and use Sync to relink the imported asset first.")
+            return
         shot = R.load_shot_setup(self._shot_path())
         out = self._run("Sync", lambda: S.sync(self.rig, self.rig_path, materials=mats or (None if not objs else []),
-                                               objects=objs or (None if not mats else []), revert=revert, shot=shot))
+                                               objects=objs or (None if not mats else []), revert=revert, shot=shot, recover=recover))
         if out:
             if self.mode == "shot":
                 self.pinned = int(self.rig.get("version", 0)) or self.pinned
@@ -733,6 +781,8 @@ class ShadingTab(QtWidgets.QWidget):
         m.exec(tree.viewport().mapToGlobal(pos))
 
     def _publish_piece(self, materials=None, objects=None):
+        if self._scene_changed():
+            return
         vers = self._versions()
         if not vers:
             return
@@ -756,6 +806,11 @@ class ShadingTab(QtWidgets.QWidget):
 
     # ── update: pick what comes ──
     def _update(self):
+        if self._scene_changed():
+            return
+        if not S.asset_nodes(self._asset()):
+            self._warn("Use Sync first to restore object links in this scene, then Update.")
+            return
         vers = self._versions()
         if not vers or not self.pinned:
             return

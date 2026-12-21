@@ -496,7 +496,7 @@ def override_values(asset, objects=None, mats=None):
     if objects is None:
         objects, flat, _ = read_asset(asset)
     else:
-        flat = {k: read_material(m) for k, m in (mats or scene_materials(objects)).items()}
+        flat = {k: read_material(m) for k, m in (mats if mats is not None else scene_materials(objects)).items()}
     vals = {}
     for m, paths in ovr["mats"].items():
         p = (flat.get(m) or {}).get("params") or {}
@@ -655,7 +655,103 @@ def publish_piece(root, base_path, asset, materials=None, objects=None, shot="",
     return ver, path, ["Published %s v%03d from this shot — %s" % (new["name"], ver, ", ".join(what[:8]))] + report
 
 
-def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None):
+def recovery_plan(rig):
+    """Read-only. Existing IDs win. Never guess suffixes, namespaces or duplicate names."""
+    from collections import Counter, defaultdict
+    rows = rig.get("objects", [])
+    asset = R.safe_name(rig["name"]).casefold()
+    counts = Counter(r["name"].casefold() for r in rows)
+    ids = Counter(r["id"] for r in rows)
+    nodes, linked = defaultdict(list), set()
+    for o in rt.objects:
+        owner = get_tag(o, UP_ASSET).casefold()
+        uid = get_tag(o, UP_ID)
+        if owner == asset and uid:
+            linked.add(uid)
+        name = str(o.name).casefold()
+        if name not in counts:
+            continue
+        try:
+            if rt.superClassOf(o) not in (rt.GeometryClass, rt.shape):
+                continue
+        except Exception:
+            continue
+        nodes[name].append((o, owner, uid))
+    matches, skipped = {}, []
+    for row in rows:
+        uid, name = row["id"], row["name"].casefold()
+        if uid in linked:
+            continue
+        candidates = nodes[name]
+        if not candidates:
+            continue
+        if not name or not uid or counts[name] != 1 or ids[uid] != 1 or len(candidates) != 1:
+            skipped.append(row["name"])
+            continue
+        node, owner, old = candidates[0]
+        if (owner and owner != asset) or old or is_xref_mtl(_get(node, "material")) or _xref_node(node):
+            skipped.append(row["name"])
+            continue
+        matches[uid] = node
+    return matches, skipped, len(linked.intersection(ids))
+
+
+def _xref_node(node):
+    try:
+        return "xref" in str(rt.classOf(node)).lower() or "xref" in str(rt.classOf(node.baseObject)).lower()
+    except Exception:
+        return False
+
+
+def _relink(rig, approved, log):
+    matches, skipped, _ = recovery_plan(rig)
+    if set(matches) != set(approved):
+        raise ValueError("Scene changed. Refresh and review the matches again.")
+    asset = R.safe_name(rig["name"])
+    saved = []
+    try:
+        for uid, node in matches.items():
+            saved.append((node, str(rt.getUserPropBuffer(node))))
+            set_tag(node, UP_ASSET, asset)
+            set_tag(node, UP_ID, uid)
+            if get_tag(node, UP_ID) != uid or get_tag(node, UP_ASSET).casefold() != asset.casefold():
+                raise ValueError("Could not save Lookdev IDs on " + str(node.name))
+    except Exception:
+        for node, buf in reversed(saved):
+            rt.setUserPropBuffer(node, buf)
+        raise
+    log.append("  Relinked %d objects by unique name" % len(matches))
+    log.extend("  ! skipped ambiguous or protected object: " + name for name in skipped)
+
+
+def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None, recover=None):
+    # Keep relinking and material assignments in a single Max Undo operation.
+    asset = rig["name"]
+    log = []
+    lib = None
+    if not recover:
+        ids = {row["id"] for row in rig["objects"]}
+        if not any(get_tag(o, UP_ID) in ids for o in asset_nodes(asset)):
+            raise ValueError("No matching Lookdev IDs. Clear row selection and use Sync to check the object names.")
+    if recover:
+        lib = load_matlib(R.matlib_path(json_path))
+        required = {o["material"] for o in rig["objects"] if o["id"] in recover and o.get("material")}
+        absent = required.difference(lib)
+        if absent:
+            raise ValueError("Cannot relink. Check the published .mat. Missing: " + ", ".join(sorted(absent)))
+    print("[Lookdev Rig] Sync %s v%03d, relink candidates: %d" %
+          (asset, rig.get("version", 0), len(recover or ())))
+    result = None
+    with pymxs.undo(True, "Lookdev Rig · Sync %s v%03d" % (asset, rig.get("version", 0))):
+        if recover:
+            _relink(rig, recover, log)
+        result = _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, lib)
+    if result is None:
+        raise RuntimeError("Sync interrupted. Refresh and check the MAXScript Listener.")
+    return result
+
+
+def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, lib):
     """
     Shot ← asset version. materials / objects: only these (names / ids; default all). A material the shot lacks, or
     whose maps / class changed, comes from the .mat (its overridden values are put back on it); otherwise only the
@@ -665,7 +761,6 @@ def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None):
     what's synced first. Returns (rebuilt, written, log).
     """
     asset = rig["name"]
-    log = []
     if revert:
         drop_overrides(asset, objects=objects if objects is not None else ([] if materials is not None else None),
                        materials=materials if materials is not None else ([] if objects is not None else None))
@@ -680,79 +775,73 @@ def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None):
             log.append("  restored this shot's overrides from the shot file")
     objs = read_objects(asset)
     by_id = {o["id"]: o for o in objs}
-    have = scene_materials(objs)
-    try:
-        for m in rt.sceneMaterials:
-            if not _undef(m) and _is_mtl(m):
-                have.setdefault(str(m.name), m)
-    except Exception:  # noqa: BLE001
-        pass
-    lib = None
+    if not any(row["id"] in by_id for row in rig["objects"]):
+        raise ValueError("No linked objects found. Check the shot, object names and asset before syncing.")
+    # Ignore unrelated scene materials, including identically named materials on other assets.
+    have = scene_materials([o for o in objs if not recover or o["id"] not in recover])
     rebuilt = written = 0
-    with pymxs.undo(True, "Lookdev Rig · Sync %s v%03d" % (asset, rig.get("version", 0))):
-        for name, want in (rig.get("materials") or {}).items():
-            if materials is not None and name not in materials:
-                continue
-            cur = have.get(name)
-            mine = list(ovr["mats"].get(name, []))
+    for name, want in (rig.get("materials") or {}).items():
+        if materials is not None and name not in materials:
+            continue
+        cur = have.get(name)
+        mine = list(ovr["mats"].get(name, []))
+        if cur is not None:
+            ch, rebuild = R.mat_changes(want, read_material(cur))
+        else:
+            ch, rebuild = [], True
+        if rebuild:
+            if lib is None:
+                lib = load_matlib(R.matlib_path(json_path))
+            new = lib.get(name)
+            if new is None:
+                log.append("  ! %s: not in the published .mat" % name); continue
+            keep = {k: v for k, v in (read_material(cur)["params"] if cur is not None else {}).items() if k in mine}
             if cur is not None:
-                ch, rebuild = R.mat_changes(want, read_material(cur))
-            else:
-                ch, rebuild = [], True
-            if rebuild:
-                if lib is None:
-                    lib = load_matlib(R.matlib_path(json_path))
-                new = lib.get(name)
-                if new is None:
-                    log.append("  ! %s: not in the published .mat" % name); continue
-                keep = {k: v for k, v in (read_material(cur)["params"] if cur is not None else {}).items() if k in mine}
-                if cur is not None:
-                    try:
-                        rt.replaceInstances(cur, new)
-                    except Exception:  # noqa: BLE001
-                        for o in objs:
-                            if o["material"] == name:
-                                o["_node"].material = new
-                have[name] = new
-                if keep:
-                    write_values(new, keep, log)
-                rebuilt += 1
-                log.append("  %s: %s from the .mat" % (name, "rebuilt" if cur is not None else "brought"))
-                cur = new
-            vals = {k: v for k, v in R.plan_values(want, mine).items() if k in ch or rebuild}
-            if vals and not rebuild:
-                written += write_values(cur, vals, log)
-            if restore_vals.get(name):
-                write_values(cur, restore_vals[name], log)
-        a_ovr = set(ovr["assign"])
-        for ro in rig.get("objects", []):
-            if objects is not None and ro["id"] not in objects:
-                continue
-            so = by_id.get(ro["id"])
-            if so is None:
-                log.append("  · %s isn't in this shot" % ro["name"]); continue
-            target = restore_assign.get(ro["id"]) if ro["id"] in restore_assign else (
-                None if ro["id"] in a_ovr else ro["material"])
-            if target is None or so["material"] == target:
-                continue
-            m = have.get(target) if target else None
-            if target and m is None:
-                if lib is None:
-                    lib = load_matlib(R.matlib_path(json_path))
-                m = lib.get(target)
-                if m is not None:
-                    have[target] = m
-            if target and m is None:
-                log.append("  ! %s: material %s not found" % (so["name"], target)); continue
-            so["_node"].material = m if target else rt.undefined
-            written += 1
+                for o in objs:
+                    if o["material"] == name:
+                        o["_node"].material = new
+            have[name] = new
+            if keep:
+                write_values(new, keep, log)
+            rebuilt += 1
+            log.append("  %s: %s from the .mat" % (name, "rebuilt" if cur is not None else "brought"))
+            cur = new
+        vals = {k: v for k, v in R.plan_values(want, mine).items() if k in ch or rebuild}
+        if vals and not rebuild:
+            written += write_values(cur, vals, log)
+        if restore_vals.get(name):
+            write_values(cur, restore_vals[name], log)
+    a_ovr = set(ovr["assign"])
+    for ro in rig.get("objects", []):
+        if objects is not None and ro["id"] not in objects:
+            continue
+        so = by_id.get(ro["id"])
+        if so is None:
+            log.append("  · %s isn't in this shot" % ro["name"]); continue
+        target = restore_assign.get(ro["id"]) if ro["id"] in restore_assign else (
+            None if ro["id"] in a_ovr else ro["material"])
+        if target is None or (so["material"] == target and not (recover and ro["id"] in recover)):
+            continue
+        m = have.get(target) if target else None
+        if target and m is None:
+            if lib is None:
+                lib = load_matlib(R.matlib_path(json_path))
+            m = lib.get(target)
+            if m is not None:
+                have[target] = m
+        if target and m is None:
+            log.append("  ! %s: material %s not found" % (so["name"], target)); continue
+        so["_node"].material = m if target else rt.undefined
+        written += 1
     log.insert(0, "Synced %s v%03d — %d material(s) from the .mat, %d value(s) / assignment(s) set"
                % (asset, rig.get("version", 0), rebuilt, written))
     return rebuilt, written, log
 
 
 def save_shot(path, rig, asset, shot="", mode=R.SHOT):
-    objs, flat, mats = read_asset(asset)
+    objs = read_objects(asset)
+    needed = get_overrides(asset)["mats"]
+    mats = {k: m for k, m in scene_materials(objs).items() if k in needed}
     vals, assign = override_values(asset, objs, mats)
     data = R.make_shot_setup(rig, get_overrides(asset), vals, assign, shot=shot, mode=mode)
     return R.save_shot_setup(path, data), data

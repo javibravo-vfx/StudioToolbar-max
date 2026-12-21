@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.4.1
+- Lookdev Rig > Shading > Sync can restore published object IDs after importing a replacement FBX. Clear row selections, check the proposed unique name matches and confirm Relink & Sync. Existing IDs take priority. Ambiguous names, unrelated assets and unlinked XRefs are skipped.
+- Rebuilt materials are assigned to the asset's nodes instead of replacing instances across the scene. The selection timer pauses during Sync. Switching scene files refreshes the shot context.
+- The Listener reports relink counts. Check the Objects tab for shot-specific differences.
+
 ## v3.4.0
 - Lookdev Rig > Shading now offers **Collect textures on Publish** for full and partial publishes.
 - Bitmap and UDIM families are stored under the project in `.lookrig/textures/<asset>/`. Identical sets are reused. A changed set gets a new folder so older published versions keep their maps.

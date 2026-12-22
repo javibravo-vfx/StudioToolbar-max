@@ -280,6 +280,41 @@ class SceneMix:
         if set(self.live) != {h for h, n in nodes.items() if not s.is_parked(n)}:
             raise ValueError("Lights changed. Refresh before switching.")
         self.occupied.update(str(n.name).casefold() for n in nodes.values())
+        # Instanced lights can share a controller. Snapshot every switch and target
+        # before the first write. Only node identity must be stable here. Current
+        # shading, transforms and intensity stay on the actual scene nodes.
+        snapshot = dict(groups=self.groups, nodes={})
+        targets = set()
+        for row in self.rows.values():
+            if not row["here"]:
+                continue
+            here = row["here"]
+            h = handle(s, here["_node"])
+            n = nodes.get(h)
+            if (
+                n is None
+                or not s.rt.isValidNode(n)
+                or s.get_tag(n, s.UP_ID) != here["id"]
+                or s.get_tag(n, s.UP_RIG) != here["rig"]
+                or str(s.rt.classOf(n)) != here["class"]
+            ):
+                raise ValueError(f"{row['name']}: light identity changed. Refresh before switching.")
+            key = power_key(here)
+            state = s._get(n, key)
+            if s._undef(state):
+                raise ValueError(f"{n.name}: cannot read {key}.")
+            if hasattr(s.rt, "getPropertyController"):
+                ctrl = s.rt.getPropertyController(n, s.rt.Name(key))
+                if not s._undef(ctrl) and getattr(ctrl, "isAnimated", False):
+                    raise ValueError(
+                        "Animated on/off switch on " + str(n.name) + ". Switch rigs in a separate scene."
+                    )
+            info = dict(key=key, on=bool(state), hidden=bool(n.isNodeHidden), token=s.new_id())
+            snapshot["nodes"][h] = info
+            target = s._get(n, "target")
+            if not s._undef(target) and handle(s, target) not in targets:
+                info["target"] = [handle(s, target), bool(target.isNodeHidden)]
+                targets.add(handle(s, target))
         animate = getattr(s.pymxs, "animate", None)
         with (
             animate(False) if animate else nullcontext(),
@@ -288,29 +323,11 @@ class SceneMix:
             parked = data.setdefault("parked", {})
             if current in parked:
                 raise ValueError("Ambiguous active rig.")
-            snapshot = dict(groups=data["groups"], nodes={})
-            targets = set()
-            for row in self.rows.values():
-                if not row["here"]:
-                    continue
-                n = self.assert_live(row)
-                h = handle(s, n)
-                key = power_key(row["here"])
-                if hasattr(s.rt, "getPropertyController"):
-                    ctrl = s.rt.getPropertyController(n, s.rt.Name(key))
-                    if not s._undef(ctrl) and getattr(ctrl, "isAnimated", False):
-                        raise ValueError(
-                            "Animated on/off switch on "
-                            + str(n.name)
-                            + ". Switch rigs in a separate scene."
-                        )
-                info = dict(key=key, on=bool(s._get(n, key)), hidden=bool(n.isNodeHidden), token=s.new_id())
-                snapshot["nodes"][h] = info
-                target = s._get(n, "target")
-                if not s._undef(target) and handle(s, target) not in targets:
-                    info["target"] = [handle(s, target), bool(target.isNodeHidden)]
-                    targets.add(handle(s, target))
-                    target.isNodeHidden = True
+            for h, info in snapshot["nodes"].items():
+                n = nodes[h]
+                key = info["key"]
+                if "target" in info:
+                    s._get(n, "target").isNodeHidden = True
                 s.set_tag(n, s.PARK, h + "/" + info["token"])
                 if not s.is_parked(n):
                     raise ValueError("Cannot mark " + str(n.name))
@@ -339,6 +356,9 @@ class SceneMix:
                     s.set_tag(n, s.PARK, "")
                     if s.is_parked(n):
                         raise ValueError("Cannot restore " + str(n.name))
+                for h, info in restored["nodes"].items():
+                    if bool(s._get(nodes[h], info["key"])) != info["on"]:
+                        raise ValueError(f"{nodes[h].name}: could not restore the saved power state.")
             else:
                 self.insert(data, name, version, ids, False)
             for entry in parked.values():

@@ -4,7 +4,7 @@ try:
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets as W
 
-VERSION = "4.2.0"
+VERSION = "4.2.1"
 
 STYLE = """
 QWidget#rigPage, QWidget#page, QWidget#rigArea, QWidget#footer {background:#282828; color:#dedede;}

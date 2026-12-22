@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.2.1
+- Capture all light and target states before switching rigs, including shared on/off controls. Validate node identity independently from live lighting values. Keep the current rig visible in the selector until the switch succeeds.
+
 ## v4.2.0
 - Switch entire lighting setups from Rig. Inactive lights are kept off and hidden in the scene. Returning restores local edits, links and power states. Import rig still adds lights. Save the .max to persist the switch.
 - Publish versions or selected lights and render settings directly from the workspace. Right-click Rig for folder, relink, cleanup and recovery. Sequence shot is in Project. Copy lights to other shots as independent copies.

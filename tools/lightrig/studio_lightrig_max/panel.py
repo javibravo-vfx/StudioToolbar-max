@@ -535,6 +535,8 @@ def build(Base, Classic, S, presentation):
             name = self.rigs.itemData(index)
             if name == self.model.active_name():
                 return
+            # Keep showing the real active rig until the transaction succeeds.
+            self.rigs.setCurrentIndex(self.rigs.findData(self.model.active_name()))
 
             def go():
                 fresh = mix.SceneMix(S, self.root)

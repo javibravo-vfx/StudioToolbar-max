@@ -308,31 +308,85 @@ def interface(root):
         "PASS lighting switch, parked lights, independent overrides, selected publish, failed import rollback"
     )
     p.refresh()
-    m=p.model
-    new,ids=m.publication("B",list(m.rows.values()),"3100",full=True)
-    assert len(new["lights"])==2
-    assert m.commit_publication(new,ids)[0]==3
+    m = p.model
+    new, ids = m.publication("B", list(m.rows.values()), "3100", full=True)
+    assert len(new["lights"]) == 2
+    assert m.commit_publication(new, ids)[0] == 3
     p.refresh()
-    p.ctx.update(shots=["3100","3200"],projects_of=lambda sh:os.path.join(root,sh))
-    p._test_shots=["3200"]
-    p._copy_to([dict(row,scene=row["here"]) for row in p.model.rows.values()])
-    assert len(L.R.read_inbox(os.path.join(root,"3200")))==2
-    priorB=Path(L.R.latest(root,"B")[1]).read_bytes()
-    L.fork_rig(root,root,"D","3100",L.new_rig_plan())
+    p.ctx.update(shots=["3100", "3200"], projects_of=lambda sh: os.path.join(root, sh))
+    p._test_shots = ["3200"]
+    p._copy_to([dict(row, scene=row["here"]) for row in p.model.rows.values()])
+    assert len(L.R.read_inbox(os.path.join(root, "3200"))) == 2
+    priorB = Path(L.R.latest(root, "B")[1]).read_bytes()
+    L.fork_rig(root, root, "D", "3100", L.new_rig_plan())
     p.refresh()
     assert p.track_saved("D")
-    assert len(p.model.rows)==2 and p.model.active_name()=="D" and len(p.model.groups)==1
-    assert priorB==Path(L.R.latest(root,"B")[1]).read_bytes()
+    assert len(p.model.rows) == 2 and p.model.active_name() == "D" and len(p.model.groups) == 1
+    assert priorB == Path(L.R.latest(root, "B")[1]).read_bytes()
     p.activate(p.rigs.findData(""))
-    assert prior==[(n.handle,n.on,n.multiplier,n.isNodeHidden) for n in L.scene_light_nodes()]
+    assert prior == [(n.handle, n.on, n.multiplier, n.isNodeHidden) for n in L.scene_light_nodes()]
     p.activate(p.rigs.findData("D"))
-    assert len(L.scene_light_nodes())==2
+    assert len(L.scene_light_nodes()) == 2
     print("PASS full version, copy to shots and new rig with other lighting parked")
     p.close()
     print("PASS scene panel, selection, import and review dialogs")
+
+
+def linked_switch(root):
+    nodes.clear()
+    props.clear()
+    publish(root, "Key2500", [1.0] * 15)
+    publish(root, "Shot2700", [10.0, 20.0])
+    for i in range(15):
+        n = Light()
+        n.name = "Lamp" + str(i)
+        n.props = {L.UP_ID: str(i), L.UP_RIG: "Key2500", L.UP_VER: "1"}
+    nodes[2].on = False
+    nodes[3].isNodeHidden = True
+    target = NS(handle=500, isNodeHidden=False, pos=NS(x=0, y=0, z=0))
+    nodes[4].target = target
+    original = rt.setProperty
+
+    def instanced(n, k, v):
+        original(n, k, v)
+        if k == "on" and n in nodes[:2]:
+            nodes[0].on = nodes[1].on = v
+
+    rt.setProperty = instanced
+    try:
+        m = mix.SceneMix(L, root)
+        assert len(m.rows) == 15 and not m.groups
+        m.activate("Shot2700")
+        assert target.isNodeHidden and all(not n.on for n in nodes[:15])
+        mix.SceneMix(L, root).activate("Key2500")
+        assert len(L.scene_light_nodes()) == 15 and not target.isNodeHidden
+        assert [n.on for n in nodes[:15]] == [i != 2 for i in range(15)]
+        assert [n.isNodeHidden for n in nodes[:15]] == [i == 3 for i in range(15)]
+    finally:
+        rt.setProperty = original
+    m = mix.SceneMix(L, root)
+    nodes[0].multiplier = 2500.0
+    try:
+        m.assert_live(next(iter(m.rows.values())))
+        assert False
+    except ValueError:
+        pass
+    m.activate("Shot2700")
+    mix.SceneMix(L, root).activate("Key2500")
+    assert nodes[0].multiplier == 2500.0
+    m = mix.SceneMix(L, root)
+    nodes[-3].props[L.UP_ID] = "replaced"
+    try:
+        m.activate("Shot2700")
+        assert False
+    except ValueError:
+        pass
+    assert nodes[0].on and len(L.scene_light_nodes()) == 15
+    print("PASS 15 linked lights, shared power, target, current edits and stale identity")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         check(root)
         interface(root)
+        linked_switch(root)

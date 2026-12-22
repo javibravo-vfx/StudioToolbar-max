@@ -241,6 +241,16 @@ def interface(root):
     p.render_source.setCurrentIndex(1)
     assert p.rig
     p.tabs.setCurrentIndex(2)
+    saved_ctx = p.ctx
+    p.ctx = dict(p.ctx, master="0000", shots=["0000", "3100"], projects=root, projects_of=lambda sh: root)
+    p._show_quality()
+    assert "0000" in p.fields["Published rigs"].text() and "3100" in p.fields["Shot lighting"].text()
+    assert p.fields["Shot lighting"].toolTip().endswith("snapshots") and not p.change_folder.isHidden()
+    p.ctx.update(custom=True, project_dir=root)
+    p._show_quality()
+    assert p.change_folder.isHidden() and root in p.folder_hint.text()
+    p.ctx = saved_ctx
+    print("PASS shared rig location and shot lighting are distinct, custom folder mode hides switch")
     p.btn_final.click()
     assert p.btn_final.isChecked() and scene["resolution"][:2] == [1920, 1080]
     p.tabs.setCurrentIndex(1)

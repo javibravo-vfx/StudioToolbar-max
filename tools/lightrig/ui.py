@@ -50,6 +50,9 @@ class LightRigRenderControls:
 
         page = QtWidgets.QWidget(); c = QtWidgets.QVBoxLayout(page); c.setContentsMargins(0, 8, 0, 0); c.setSpacing(6)
         self.tabs.addTab(page, "Project")
+        if hasattr(self,"_build_project_page"):
+            self._build_project_page(c)
+            return
         self.proj_lbl = self.label("", "value"); self.proj_lbl.setWordWrap(True); c.addWidget(self.proj_lbl)
         self.proj_file_lbl = self.label("", "hint"); self.proj_file_lbl.setWordWrap(True); c.addWidget(self.proj_file_lbl)
         row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
@@ -211,16 +214,17 @@ class LightRigRenderControls:
         self.chk_pv_passes.blockSignals(True); self.chk_pv_passes.setChecked(not pv_off); self.chk_pv_passes.blockSignals(False)
         self.chk_pv_passes.setToolTip("Ticked: Preview keeps every pass on, so comp can try them. Unticked: Preview "
                                       "renders without passes (the first renders). Remembered per shot")
-        fdesc = f"Final {self.RR.describe_size(prj.get('final'))} → {fr[0]}×{fr[1]}" if fr else ""
-        pdesc = f"Preview {self.RR.describe_size(pv.get('size'))} → {pr[0]}×{pr[1]}" if pr else ""
-        if self.ctx:
-            self.proj_line.setText(
-                f"Project {self.ctx.get('project','')}   ·   " +
-                (f"Plate {plate[0]}×{plate[1]}   ·   {fdesc}" if plate else "no render standard yet (tab Project)") +
-                (f"   ·   {pdesc}" if pdesc else "") +
-                (f"   ·   Overscan Modifier on {osc}" if osc else ""))
-        else:
-            self.proj_line.setText("")
+        if hasattr(self, "proj_line"):
+            fdesc = f"Final {self.RR.describe_size(prj.get('final'))} → {fr[0]}×{fr[1]}" if fr else ""
+            pdesc = f"Preview {self.RR.describe_size(pv.get('size'))} → {pr[0]}×{pr[1]}" if pr else ""
+            if self.ctx:
+                self.proj_line.setText(
+                    f"Project {self.ctx.get('project','')}   ·   " +
+                    (f"Plate {plate[0]}×{plate[1]}   ·   {fdesc}" if plate else "no render standard yet (tab Project)") +
+                    (f"   ·   {pdesc}" if pdesc else "") +
+                    (f"   ·   Overscan Modifier on {osc}" if osc else ""))
+            else:
+                self.proj_line.setText("")
         self.quality_lbl.setStyleSheet("color: #ff9a3c; font-weight: 600;" if q == "preview" else "")
         if q == "preview":
             self.quality_lbl.setText("THIS SHOT IS IN PREVIEW — Final before sending it to render")
@@ -230,7 +234,10 @@ class LightRigRenderControls:
             bits += ["with passes" if not pv_off else "without passes"]
             self.quality_lbl.setText("Preview: " + ", ".join(bits) if bits else "Preview profile empty")
         else:
-            self.quality_lbl.setText("No Preview profile yet — Project › Make these settings Preview")
+            self.quality_lbl.setText("No Preview profile yet — set it in Project")
+        if hasattr(self,"_project_summary"):
+            self._project_summary(plate,fr,pr,osc)
+            return
         std = prj.get("passes") or []
         pvs = []
         if pr: pvs.append(f"{self.RR.describe_size(pv.get('size'))} of the plate → {pr[0]}×{pr[1]}")
@@ -1896,15 +1903,15 @@ class LightRigDialog(StmToolDialog, LightRigRenderControls):
         old_root = self.root if old else None
         n_old = sum(len(self.R.list_versions(old_root, r)) for r in self.R.list_rigs(old_root)) if old_root else 0
         new_root = self.ctx["root_of"](shot)
-        msg = f"Make {shot} the sequence shot of {self.ctx['seq']}?\n\nThe rigs are kept in its lighting folder:\n{new_root}"
+        msg = f"Store the published rigs for sequence {self.ctx['seq']} in {shot}?\n\nThe rigs are kept in its lighting folder:\n{new_root}"
         if create:
             msg = (f"Create the shot {shot} in sequence {self.ctx['seq']} (with its {self.ctx['task']} task, like any new "
-                   f"shot of the pipeline) and make it the sequence shot?\n\n{new_root}")
+                   f"shot of the pipeline) and store the shared rigs there?\n\n{new_root}")
         if old:
-            msg += (f"\n\nThe current sequence shot is {old}: its {n_old} rig version(s) are copied (nothing overwritten, "
+            msg += (f"\n\nThe current location is {old}. Its {n_old} rig version(s) are copied (nothing overwritten, "
                     "its files stay), so every shot keeps finding them.")
-        msg += "\n\nNobody needs to open it: light the key shot and Publish."
-        if QtWidgets.QMessageBox.question(self, "Light Rig · Sequence shot", msg,
+        msg += "\n\nThis changes the shared location for the whole sequence. Shot lighting files stay in their own shots."
+        if QtWidgets.QMessageBox.question(self, "Light Rig · Published rig location", msg,
                                           QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
             return False
         try:

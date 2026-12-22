@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.6.1
+- Lookdev Rig attaches Shading filters to their page before showing them. This removes four transient windows at startup.
+- Light Rig separates Render settings and Storage in Project. Published rigs show the shared location and Shot lighting shows the current shot. Hover for paths. Change the shared location explicitly or open Settings for custom storage.
+
 ## v4.6.0
 - Light Rig (Project) and Lookdev Rig (Shading) share Storage. Keep automatic pipeline detection or choose a custom folder and optional shot name per scene. Save the .max to keep that choice.
 - Save shot lighting writes a versioned JSON of evaluated lights, active and parked setups, links, local edits, render settings and passes. Animation controllers remain in the .max. Referenced textures must stay accessible.

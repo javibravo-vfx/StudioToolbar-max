@@ -140,7 +140,21 @@ def materials(folder):
 
 def search():
     app=W.QApplication.instance() or W.QApplication([])
-    tab=ShadingTab(W.QWidget())
+    from PySide6 import QtCore
+    stray=[]
+    class Watch(QtCore.QObject):
+        def eventFilter(self, obj, ev):
+            if ev.type()==QtCore.QEvent.Show and isinstance(obj,W.QWidget) and obj.isWindow():
+                stray.append(type(obj).__name__)
+            return False
+    watch=Watch()
+    app.installEventFilter(watch)
+    try:
+        tab=ShadingTab(W.QWidget())
+    finally:
+        app.removeEventFilter(watch)
+    assert not stray, stray
+    print("PASS Shading builds without temporary windows")
     tab._asset=lambda:"AMB"
     tab.tabs.setCurrentIndex(1)
     rows=[dict(id=k,name=k) for k in ["front","rear","wheel"]]

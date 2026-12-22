@@ -758,20 +758,161 @@ def build(Base, Classic, S, presentation):
                 ):
                     self.refresh_lights()
 
+        def _build_project_page(self, layout):
+            page = W.QWidget()
+            stack = W.QVBoxLayout(page)
+            stack.setContentsMargins(4, 6, 4, 6)
+            stack.setSpacing(12)
+            layout.addWidget(presentation.scroll(page))
+            self.fields = {}
+
+            def section(title):
+                frame = W.QFrame()
+                frame.setObjectName("projectSection")
+                frame.setStyleSheet(
+                    "QFrame#projectSection QLabel {background:transparent;} QFrame#projectSection {background:#282828;border:1px solid #414141;border-radius:5px;}"
+                )
+                grid = W.QGridLayout(frame)
+                grid.setContentsMargins(14, 12, 14, 14)
+                grid.setVerticalSpacing(10)
+                grid.setHorizontalSpacing(18)
+                grid.setColumnStretch(1, 1)
+                cap = self.label(title, "value")
+                cap.setStyleSheet("color:#eee;font-weight:bold;font-size:11pt;")
+                grid.addWidget(cap, 0, 0, 1, 2)
+                stack.addWidget(frame)
+                return grid
+
+            def field(grid, index, name, action=None):
+                key = self.label(name, "field_lbl")
+                key.setMinimumWidth(130)
+                grid.addWidget(key, index, 0)
+                value = self.label("", "value")
+                value.setWordWrap(True)
+                value.setTextFormat(Qt.PlainText)
+                value.setMinimumWidth(1)
+                value.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                self.fields[name] = value
+                grid.addWidget(value, index, 1, 1, 1 if action else 2)
+                if action:
+                    grid.addWidget(action, index, 2)
+
+            render = section("Render settings")
+            self.project_name = self.label("", "hint")
+            render.addWidget(self.project_name, 0, 2, Qt.AlignRight)
+            field(
+                render,
+                1,
+                "Plate",
+                self.flat_button(
+                    "Set standard…",
+                    self._make_standard,
+                    "Set the plate, Final size and standard passes from this scene.",
+                ),
+            )
+            field(render, 2, "Final", self.flat_button("Use scene as Final…", self._make_final))
+            field(render, 3, "Preview", self.flat_button("Use scene as Preview…", self._make_preview))
+            field(render, 4, "Standard passes")
+            self.proj_file_lbl = self._hint("")
+            render.addWidget(self.proj_file_lbl, 5, 0, 1, 3)
+            locations = section("Storage")
+            self.storage_btn = self.flat_button("Settings…", self.storage)
+            self.storage_btn.setToolTip(
+                "Choose automatic pipeline detection or a custom folder for Light Rig and Lookdev Rig."
+            )
+            locations.addWidget(self.storage_btn, 0, 2, Qt.AlignRight)
+            self.change_folder = self.flat_button("Change…", self.choose_library)
+            self.change_folder.setToolTip("Choose where all shots in this sequence find published rigs.")
+            field(locations, 1, "Published rigs", self.change_folder)
+            field(locations, 2, "Shot lighting")
+            self.folder_hint = self._hint("")
+            locations.addWidget(self.folder_hint, 3, 0, 1, 3)
+            self.cb_seq = W.QComboBox(self)
+            self.cb_seq.hide()
+            stack.addStretch()
+
+        def choose_library(self):
+            if not self.valid() or not self.ctx or self.ctx.get("custom"):
+                return
+            names = [self.cb_seq.itemText(i) for i in range(self.cb_seq.count())]
+            name, ok = W.QInputDialog.getItem(
+                self,
+                "Published rigs · Shared folder",
+                "Which shot should store the published rigs for this sequence?",
+                names,
+                max(0, self.cb_seq.currentIndex()),
+                False,
+            )
+            if ok and self.valid():
+                self._seq_picked(names.index(name))
+
+        def _project_summary(self, plate, fr, pr, osc):
+            ctx = self.ctx or {}
+            project = self.project or {}
+            pv = project.get("preview") or {}
+            self.project_name.setText(ctx.get("project", ""))
+
+            def size(res):
+                return f"{res[0]} × {res[1]}" if res else "Not configured"
+
+            def profile(res, spec):
+                return size(res) + ("   ·   " + self.RR.describe_size(spec) if res else "")
+
+            self.fields["Plate"].setText(
+                size(plate) + (f"   ·   Pixel aspect {plate[2]:g}" if plate and len(plate) > 2 else "")
+            )
+            self.fields["Final"].setText(profile(fr, project.get("final")))
+            self.fields["Preview"].setText(profile(pr, pv.get("size")))
+            self.fields["Preview"].setToolTip(
+                "\n".join(f"{k} = {self._short(v)}" for k, v in (pv.get("renderer") or {}).items())
+            )
+            passes = [p["name"] for p in project.get("passes") or []]
+            self.fields["Standard passes"].setText(", ".join(passes) or "None")
+            saved = project.get("saved")
+            self.proj_file_lbl.setText(
+                (
+                    f"Saved {str(saved).replace('T', ' ')[:16]} by {project.get('user', '?')}"
+                    if saved
+                    else "Set the project standard to share render settings across shots."
+                )
+                + (f"   ·   Overscan on {osc}" if osc else "")
+            )
+            self.proj_file_lbl.setToolTip(
+                self.RR.project_file(ctx["project_dir"]) if ctx.get("project_dir") else ""
+            )
+            custom = ctx.get("custom")
+            self.change_folder.setVisible(bool(ctx.get("shots")) and not custom)
+            library = self.fields["Published rigs"]
+            shot = self.fields["Shot lighting"]
+            library.setText(
+                (
+                    "Rigs   ·   Custom folder"
+                    if custom
+                    else (ctx.get("master") or "Choose a storage location")
+                    + "   ·   Shared across the sequence"
+                )
+                if ctx
+                else "Choose a folder in Settings"
+            )
+            library.setToolTip(self.root or "")
+            shot.setText(ctx["shot"] + "   ·   Saved lighting versions" if ctx else "No shot selected")
+            shot.setToolTip(
+                str(snapshots.directory(ctx, ctx["shot"]))
+                if ctx.get("projects") and ctx["shot"] in ctx.get("shots", [])
+                else ""
+            )
+            self.folder_hint.setText(
+                ("Custom folder   ·   " + ctx["project_dir"])
+                if custom
+                else "Changing the shared folder copies published rigs. Shot lighting stays with each shot."
+                if ctx
+                else "Use Settings to select a custom folder outside the studio pipeline."
+            )
+            self.folder_hint.setMinimumWidth(1)
+
         def _build_pages(self):
             self._build_render_tabs()
             self.rtree.setStyleSheet(self.list.styleSheet())
-            self.cb_seq = W.QComboBox()
-            self.cb_seq.activated.connect(self._seq_picked)
-            seq = W.QHBoxLayout()
-            self.storage_btn = self.flat_button("Storage…", self.storage)
-            seq.addWidget(self.storage_btn)
-            self.seq_label = self.label("Sequence shot", "field_lbl")
-            seq.addWidget(self.seq_label)
-            seq.addWidget(self.cb_seq, 1)
-            self.tabs.widget(2).layout().insertLayout(0, seq)
-            self.proj_line = self._hint("")
-            self.tabs.widget(2).layout().insertWidget(0, self.proj_line)
             row = W.QHBoxLayout()
             row.addWidget(self.label("Render source", "field_lbl"))
             self.render_source = W.QComboBox()
@@ -950,14 +1091,10 @@ def build(Base, Classic, S, presentation):
             self.rigs.setEnabled(bool(names or m.data.get("parked")))
             self.cb_seq.clear()
             ctx = self.ctx or {}
-            self.cb_seq.setVisible(not ctx.get("custom"))
-            self.seq_label.setText(ctx["project_dir"] if ctx.get("custom") else "Sequence shot")
-            self.seq_label.setWordWrap(True)
-            self.seq_label.setMinimumWidth(1)
             for shot in ctx.get("shots", []):
                 self.cb_seq.addItem(shot, shot)
             if ctx.get("shots"):
-                self.cb_seq.addItem("+ New sequence shot…", "new:")
+                self.cb_seq.addItem("+ Create storage shot…", "new:")
             self.cb_seq.setCurrentIndex(self.cb_seq.findData(ctx.get("master") or ""))
             self._show_inbox()
 
@@ -1163,7 +1300,9 @@ def build(Base, Classic, S, presentation):
                 self.ctx = self._context()
                 self.root = (self.ctx or {}).get("root")
                 self.project = S.RR.load_project((self.ctx or {}).get("project_dir"))
-                self.shot.setText((self.ctx or {}).get("shot") or "Outside pipeline · Project → Storage")
+                self.shot.setText(
+                    (self.ctx or {}).get("shot") or "Outside pipeline · Project → Storage → Settings"
+                )
 
                 self.cb_rig.clear()
                 if self.root:

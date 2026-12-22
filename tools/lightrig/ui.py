@@ -160,6 +160,9 @@ class LightRigDialog(StmToolDialog):
         row.addWidget(self.flat_button("Delete rig…", self._delete_rig,
                                        "Deletes the rig from the whole sequence: its versions and every shot's setup file"))
         c.addLayout(row)
+        self.clean_btn = self.flat_button("Clean Sync…",self._clean_sync,
+            "Load only the latest key shot lights into an empty rig. Back up the shot setup first.")
+        row.addWidget(self.clean_btn)
         self.rig_info = self.label("", "hint"); self.rig_info.setWordWrap(True)
         c.addWidget(self.rig_info)
         row = QtWidgets.QHBoxLayout()
@@ -698,6 +701,7 @@ class LightRigDialog(StmToolDialog):
     def _show_mode(self):
         self._source_controls()
         key = self.mode == "key"
+        self.clean_btn.setVisible(bool(not key and self.ctx and self._versions()))
         self.btn_key.setChecked(key); self.btn_shotmode.setChecked(not key)
         self.badge.setText("KEY SHOT" if key else "SHOT")
         warn = bool(self.ctx) and not self.ctx.get("master")
@@ -1442,12 +1446,13 @@ class LightRigDialog(StmToolDialog):
             if ks:
                 self.S.keep_render_overrides(ks)
             return True
-        if not self._run("Update", prepare):
-            return
         no_new = {i[2:] for i in skip if i.startswith("A:")}
         ids = [l["id"] for l in new["lights"] if l["id"] not in no_new] if no_new else None
         shot = self._load_shot()
-        out = self._run("Update", lambda: self.S.sync(new, ids=ids, shot=shot))
+        recover = self._recover_choice(shot,ids,new)
+        if recover is None or self._scene_path()!=self._ctx_path or not self._run("Update",prepare):
+            return
+        out = self._run("Update", lambda: self.S.sync(new, ids=ids, shot=shot,recover=recover))
         if out:
             rout = self._sync_render(shot=shot, rig_render=new.get("render") or {})
             if rout:
@@ -1954,6 +1959,82 @@ class LightRigDialog(StmToolDialog):
             return True
         return pick is b_go
 
+    def _clean_sync(self):
+        if not self.ctx or self.mode!="shot" or self._scene_path()!=self._ctx_path:
+            self.refresh()
+            return
+        versions = self._versions()
+        if not versions:
+            return
+        version,path = versions[-1]
+        rig = self._run("Read key shot",lambda:self.R.load_rig(path))
+        if not rig:
+            return
+        setup = self._shot_path()
+        if not setup:
+            return
+        origin = (rig.get("source") or {}).get("shot") or "key shot"
+        msg = ("Load only %d lights from %s v%03d into %s?\n\n"
+               "Requires an empty rig. No scene lights are deleted. This resets lighting links, "
+               "exclusions and saved light overrides, and pins the latest rig version. "
+               "Render settings stay as they are. The previous shot file is backed up." %
+               (len(rig["lights"]),origin,version,self.ctx["shot"]))
+        if QtWidgets.QMessageBox.question(self,"Clean Sync",msg)!=QtWidgets.QMessageBox.Yes:
+            return
+        if self._scene_path()!=self._ctx_path:
+            self.refresh()
+            return
+        def apply():
+            import shutil, uuid
+            backup = None
+            self.S.check_clean_rig(rig)
+            if os.path.isfile(setup):
+                backup = setup+".before-clean-"+uuid.uuid4().hex+".bak"
+                shutil.copy2(setup,backup)
+            log = self.S.sync(rig,clean=True)[2]
+            rt.redrawViews()
+            log += self.S.verify_power(rig)
+            previous = self.S.get_excluded(rig["name"])
+            try:
+                self.S.set_excluded(rig["name"],[])
+                if self.S.get_excluded(rig["name"]):
+                    raise RuntimeError("Could not reset the scene exclusions")
+                self.S.save_shot(setup,rig,shot=self.ctx["shot"],mode="shot")
+            except Exception:
+                self.S.set_excluded(rig["name"],previous)
+                raise
+            if backup:
+                log.append("  Backup: "+backup)
+            return log
+        log = self._run("Clean Sync",apply)
+        if log:
+            self.pinned = version
+            self._rig_changed(self.cb_rig.currentText())
+            self._report(log)
+
+    def _recover_choice(self,shot,ids,rig=None):
+        if not shot or not (shot.get("shot_lights") or shot.get("overrides")):
+            return False
+        counts = self._run("Check saved lights",lambda:self.S.recovery_counts(rig or self.rig,shot,ids))
+        if counts is None:
+            return None
+        if not any(counts):
+            return False
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("Light Rig · Missing lights")
+        box.setText("The shot file contains overrides for %d missing rig lights and %d missing local lights. "
+                    "Restoring them can bring back old intensities. Sync only uses the selected source for missing lights."%counts)
+        skip = box.addButton("Sync only",QtWidgets.QMessageBox.AcceptRole)
+        restore = box.addButton("Restore saved lights",QtWidgets.QMessageBox.ActionRole)
+        box.addButton(QtWidgets.QMessageBox.Cancel)
+        box.setDefaultButton(skip)
+        box.exec()
+        if box.clickedButton()==skip:
+            return False
+        if box.clickedButton()==restore:
+            return True
+        return None
+
     def _sync(self, revert=False):
         """Nothing selected → what the Lights / Render checks say. Something selected → only that, in the tab you're
         on. Before a render Sync changes what the shot already has, it asks."""
@@ -1993,7 +2074,12 @@ class LightRigDialog(StmToolDialog):
         log, ok = [], False
         if do_l:
             ids = [r["id"] for r in lrows] or None
-            out = self._run("Sync", lambda: self.S.sync(self.rig, ids=ids, revert=revert, shot=shot))
+            recover = False if revert else self._recover_choice(shot,ids)
+            if recover is None or self._scene_path()!=self._ctx_path:
+                return
+            out = self._run("Sync", lambda: self.S.sync(self.rig, ids=ids, revert=revert, shot=shot,recover=recover))
+            if not out:
+                return
             if out:
                 ok, log = True, log + out[2]
         if do_r:

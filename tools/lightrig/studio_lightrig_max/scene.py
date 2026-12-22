@@ -215,6 +215,14 @@ def read_light(node):
         j = to_json(_get(node, p), p)
         if j is not None:
             params[p] = j
+    if str(_cls(node)).casefold()=="vraylight":
+        # Some plugin versions expose these through getProperty only.
+        known = {k.casefold().replace("_","") for k in params}
+        for key in ("normalizeColor","multiplier"):
+            if key.casefold() not in known:
+                value = _get(node,key)
+                if isinstance(value,(float,int)):
+                    params[key] = value
     tgt = _get(node, "target")
     parent = node.parent
     try:
@@ -609,25 +617,75 @@ def make_global(node, rig_name):
     move_to_layer(node, R.LAYER_PREFIX + name)
 
 
-def sync(rig, ids=None, revert=False, shot=None):
+def recovery_counts(rig, shot, ids=None):
+    """Only missing nodes are candidates for recovery from a saved shot."""
+    live = {r["id"] for r in read_lights() if r.get("id")}
+    missing = {r["id"] for r in rig["lights"] if ids is None or r["id"] in ids} - live
+    saved = (shot or {}).get("overrides") or {}
+    extra = [l for l in (shot or {}).get("shot_lights",[]) if ids is None and l["id"] not in live]
+    return len(missing.intersection(saved)), len(extra)
+
+
+def check_clean_rig(rig):
+    names = set()
+    ids = set()
+    for light in rig["lights"]:
+        key = light["name"].strip().casefold()
+        if not key or not light.get("id") or key in names or light["id"] in ids:
+            raise ValueError("Missing or duplicate name/ID in publication: "+light["name"])
+        names.add(key)
+        ids.add(light["id"])
+        if light["class"].casefold()=="vraylight" and not any(
+                k.casefold()=="multiplier" for k in light.get("params",{})):
+            raise ValueError("Republish with this version. Missing multiplier for "+light["name"])
+    if not names:
+        raise ValueError("No lights in this publication.")
+    conflicts = [d["name"] for d in read_lights() if d["id"] in ids or
+                 d["name"].strip().casefold() in names or
+                 (d.get("rig") or "").casefold()==rig["name"].casefold() or
+                 (d.get("layer") or "").casefold()==(R.LAYER_PREFIX+rig["name"]).casefold()]
+    if conflicts:
+        raise ValueError("Clean Sync requires an empty rig. No lights deleted. Check: "+", ".join(conflicts[:10]))
+
+
+def verify_power(rig):
+    log = []
+    for light in rig["lights"]:
+        if light["class"].casefold()!="vraylight":
+            continue
+        node = node_by_id(light["id"])
+        for k,v in light["params"].items():
+            if k.casefold().replace("_","") not in ("multiplier","normalizecolor","units"):
+                continue
+            actual = _get(node,k)
+            msg = "%s.%s published=%s scene=%s"%(light["name"],k,v,actual)
+            if not R.same(v,actual,tol=1e-6):
+                raise RuntimeError(msg)
+            log.append("  "+msg)
+    return log
+
+
+def sync(rig, ids=None, revert=False, shot=None, recover=False, clean=False):
     """
     Shot ← rig. ids: only these lights (default all). Missing lights are created; a light of
     the shot with the same name and no id is adopted. revert=True clears the overrides first.
     Lights of the shot that left the rig are not deleted (they show as 'removed').
-    shot: the shot setup file (rig.load_shot_setup). A light that has no overrides in the scene
-    (new scene, light recreated) gets the shot's override values back, and the shot's own lights
-    that are missing are created. Ignored with revert.
+    recover=True explicitly restores missing shot lights and overrides on newly created lights.
+    clean=True requires an empty rig and ignores saved shot data and exclusions.
     Returns (created, updated, log).
     """
     log, created, updated = [], 0, 0
-    shot_ovr = (shot or {}).get("overrides", {}) if not revert else {}
+    if clean:
+        check_clean_rig(rig)
+        ids, shot, recover = None, None, False
+    shot_ovr = (shot or {}).get("overrides", {}) if recover and not revert else {}
     u = units()
     if rig.get("units") and u and (rig["units"].get("type") != u.get("type")
                                    or abs(float(rig["units"].get("scale", 1)) - u.get("scale", 1)) > 1e-6):
         log.append("  ! system units differ from the rig's (%s ×%s) — positions may be off"
                    % (rig["units"].get("type"), rig["units"].get("scale")))
     name, ver = rig["name"], rig.get("version", 0)
-    excl = set(get_excluded(name))
+    excl = set() if clean else set(get_excluded(name))
     if not excl and shot and (shot.get("excluded") or []):
         excl = set(shot["excluded"]); set_excluded(name, excl)
     failure = None
@@ -648,6 +706,7 @@ def sync(rig, ids=None, revert=False, shot=None):
                         node = cand
                         set_tag(node, UP_ID, rl["id"])
                         log.append("  adopted %s" % node.name)
+                was_missing = node is None
                 if node is None:
                     node = create_light(rl, name, log)
                     if node is None:
@@ -666,17 +725,28 @@ def sync(rig, ids=None, revert=False, shot=None):
                         values.pop(key,None)
                 write_light(node, values, log)
                 so = shot_ovr.get(rl["id"])
-                if so and not ovr and so.get("values"):
+                if was_missing and so and not ovr and so.get("values"):
                     write_light(node, so["values"], log)
                     set_overrides(node, list(so["values"]))
                     log.append("  restored %d override(s) of %s from the shot file" % (len(so["values"]), node.name))
                 set_tag(node, UP_RIG, name)
                 set_tag(node, UP_VER, ver)
             restored = 0
-            if shot and not revert and ids is None:
+            if clean:
+                if created!=len(rig["lights"]):
+                    raise RuntimeError("Not all lights could be created. "+", ".join(log[-4:]))
+                verify_power(rig)
+            if recover and shot and not revert and ids is None:
+                occupied = {l["name"].strip().casefold() for l in rig["lights"]}
+                occupied.update(l["name"].strip().casefold() for l in read_lights())
                 for sl in shot.get("shot_lights", []):
                     if node_by_id(sl["id"]) is not None:
                         continue
+                    key = sl["name"].strip().casefold()
+                    if key in occupied:
+                        log.append("  ! Skipped duplicate saved light: "+sl["name"])
+                        continue
+                    occupied.add(key)
                     node = create_light(sl, name, log)
                     if node is None:
                         continue

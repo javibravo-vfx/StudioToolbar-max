@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.10.2
+- Light Rig · Sync and Update now ask before restoring missing local lights or replaying saved overrides on recreated lights. Sync only keeps live overrides. Explicit recovery skips duplicate saved names.
+- Clean Sync in Shot mode loads the latest key publication into an empty rig, backs up the shot file and resets lighting links, exclusions and saved light overrides. It pins the latest version without applying render settings.
+- Read VRayLight unit mode and multiplier explicitly when omitted from property lists. Clean Sync verifies published power after redraw and prints the comparison in the Listener.
+
 ## v3.10.1
 - Light Rig restores VRayLight multiplier after units, dimensions and transforms, then checks the actual value. Partial updates preserve a local multiplier when V-Ray recalculates it.
 - To repair previously imported lights, select them and right-click → Restore from lighting source → Intensity. Check the source version and exclude intentional intensity overrides first.

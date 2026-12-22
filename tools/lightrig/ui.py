@@ -65,6 +65,8 @@ class LightRigDialog(StmToolDialog):
         self.S, self.R = _lightrig_modules()
         from studio_lighting import render as _RR
         self.RR = _RR
+        from studio_lightrig_max import shot_sources
+        self.F = shot_sources
         self.project = {}          # the project's render standard (<project>/.lightrig/project.json)
         self.rrows = []            # render rows
         self.cfg = {}
@@ -153,6 +155,18 @@ class LightRigDialog(StmToolDialog):
         c.addWidget(self.tabs, 1)
         page = QtWidgets.QWidget(); c = QtWidgets.QVBoxLayout(page); c.setContentsMargins(0, 8, 0, 0); c.setSpacing(6)
         self.tabs.addTab(page, "Lights")
+        self.source_bar = QtWidgets.QWidget()
+        line = QtWidgets.QHBoxLayout(self.source_bar)
+        line.setContentsMargins(0,0,0,0)
+        line.addWidget(self.label("Lighting source","field_lbl"))
+        self.source_combo = QtWidgets.QComboBox()
+        self.source_combo.setToolTip("Changes the source for all lights, including per-light links. Right-click lights for individual sources.")
+        self.source_combo.activated.connect(lambda i:self._change_source(self.source_combo.itemData(i)))
+        line.addWidget(self.source_combo,1)
+        self.source_update = self.flat_button("Check updates…",lambda:self._change_source(),"Review published shot lighting")
+        line.addWidget(self.source_update)
+        line.addWidget(self.flat_button("Publish shot lights…",self._share_lights,"Share lighting without changing the sequence rig"))
+        c.addWidget(self.source_bar)
         self.inbox_box = QtWidgets.QFrame(); self.inbox_box.setObjectName("inbox")
         ib = QtWidgets.QHBoxLayout(self.inbox_box); ib.setContentsMargins(8, 5, 8, 5)
         self.inbox_lbl = self.label("", "result"); self.inbox_lbl.setWordWrap(True); ib.addWidget(self.inbox_lbl, 1)
@@ -412,14 +426,141 @@ class LightRigDialog(StmToolDialog):
         self.cb_ver.blockSignals(False)
         self._ver_changed()
 
+    def _source_controls(self):
+        enabled = bool(self.ctx and self.ctx.get("root") and self.mode=="shot" and self.rig)
+        self.source_bar.setVisible(enabled)
+        if not enabled:
+            return
+        cfg = self.F.state(self.rig)
+        self.source_combo.clear()
+        self.source_combo.addItem("Key shot",self.F.KEY)
+        self.source_combo.addItem("Independent",self.F.FREE)
+        for sh in self.ctx["shots"]:
+            if sh!=self.ctx["shot"]:
+                self.source_combo.addItem(sh,sh)
+        self.source_combo.setCurrentIndex(self.source_combo.findData(cfg["default"]))
+        latest = self.F.available(self.ctx,self.rig["name"],cfg)
+        pending = [s for s,v in latest.items() if v>cfg["pins"].get(s,0)]
+        self.source_update.setText("Update available…" if pending else "Check updates…")
+        self.source_update.setEnabled(bool(latest))
+        self.source_update.setToolTip("\n".join("%s   v%03d → v%03d"%(s,cfg["pins"][s],v)
+                                                 for s,v in latest.items()))
+        self.source_bar.setEnabled(not self.pinned or self.rig["version"]==self.pinned)
+
+    def _source_ready(self):
+        if self._scene_path()!=self._ctx_path:
+            self.refresh()
+            return False
+        return bool(self.ctx and self.mode=="shot" and self.rig and
+                    (not self.pinned or self.rig["version"]==self.pinned))
+
+    def _share_lights(self):
+        if not self._source_ready():
+            return
+        if QtWidgets.QMessageBox.question(self,"Publish shot lights",
+                "Publish the current lighting of %s for other shots? Render settings and lights marked Only in this shot stay local." %
+                self.ctx["shot"])!=QtWidgets.QMessageBox.Yes:
+            return
+        self._refresh_diff()
+        def share():
+            self.S.save_shot(self._shot_path(),self.rig,shot=self.ctx["shot"],mode=self.mode)
+            return self.F.publish(self.ctx,self.rig,self.F.snapshot(self.S,self.rig))
+        version = self._run("Publish shot lights",share)
+        if version:
+            self.sum_lbl.setText("Published %s lighting v%03d for other shots"%(self.ctx["shot"],version))
+
+    def _change_source(self,source=None,ids=None):
+        if not self._source_ready():
+            return
+        def prepare():
+            base = self.R.load_rig(self.cb_ver.currentData())
+            if source is not None:
+                frozen = self.F.snapshot(self.S,self.rig) if source==self.F.FREE else None
+                new = self.F.configure(self.ctx,base,self.rig,source,ids,frozen)
+            else:
+                cfg = self.F.state(self.rig)
+                self.F.check_cycle(self.ctx,base["name"],cfg)
+                for shot,ver in self.F.available(self.ctx,base["name"],cfg).items():
+                    if ver < cfg["pins"][shot]:
+                        raise ValueError("Source unavailable: "+shot)
+                    cfg["pins"][shot] = ver
+                new = self.F.compose(self.ctx,base,cfg)
+            rows = self.F.differences(self.S,self.rig,new,ids)
+            return new,rows
+        result = self._run("Compare shot lights",prepare)
+        self._source_controls()
+        if not result:
+            return
+        new,rows = result
+        cfg = self.F.state(new)
+        versions = ", ".join("%s v%03d"%(s,v) for s,v in cfg["pins"].items())
+        take = self._source_review(("Selected lights · " if ids else "All lights · ")+
+            ("Independent" if source==self.F.FREE else "Key shot" if source==self.F.KEY else versions),rows)
+        if take is None or not self._source_ready():
+            return
+        def apply():
+            return self.F.apply(self.S,new,rows,take,save=lambda: self.S.save_shot(
+                self._shot_path(),new,shot=self.ctx["shot"],mode=self.mode))
+        out = self._run("Apply shot lights",apply)
+        if out:
+            self._rig_changed(self.cb_rig.currentText())
+            self._report(out)
+
+    def _source_review(self,title,rows):
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle("Light Rig · Shot lights")
+        dlg.setStyleSheet(self.styleSheet())
+        layout = QtWidgets.QVBoxLayout(dlg)
+        layout.addWidget(self.label(title,"value"))
+        mode = QtWidgets.QComboBox()
+        mode.addItems(["Update changes · keep local overrides","Update selected","Replace all linked values","Keep local values"])
+        layout.addWidget(mode)
+        tree = QtWidgets.QTreeWidget()
+        tree.setHeaderLabels(["Light","Property","Status"])
+        tree.setColumnWidth(0,255)
+        tree.setColumnWidth(1,210)
+        tree.setMinimumSize(670,300)
+        tree.setRootIsDecorated(False)
+        layout.addWidget(tree)
+        for uid,name,k,incoming,local in rows:
+            label = "New light" if k=="@new" else self._key_label(k)
+            status = "Conflict" if local and incoming else "Override" if local else "Source change" if incoming else "Different"
+            it = QtWidgets.QTreeWidgetItem([name,label,status])
+            it.setFlags(it.flags()|QtCore.Qt.ItemIsUserCheckable)
+            tree.addTopLevelItem(it)
+        def preset(i):
+            tree.blockSignals(True)
+            for j,(_,_,_,incoming,local) in enumerate(rows):
+                tree.topLevelItem(j).setCheckState(0,QtCore.Qt.Checked if i==2 or
+                      (i==0 and incoming and not local) else QtCore.Qt.Unchecked)
+            tree.blockSignals(False)
+        preset(0)
+        mode.activated.connect(preset)
+        tree.itemChanged.connect(lambda *_:mode.setCurrentIndex(1))
+        layout.addWidget(self._hint("Checked properties come from the source. Unchecked differences stay local. "
+            "No lights are deleted. OK pins the version even when keeping local values." if rows else
+            "No different values. OK saves this lighting source and version."))
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        layout.addWidget(bb)
+        if dlg.exec()!=QtWidgets.QDialog.Accepted:
+            return None
+        return {(uid,k) for i,(uid,_,k,_,_) in enumerate(rows)
+                if tree.topLevelItem(i).checkState(0)==QtCore.Qt.Checked}
+
     def _ver_changed(self, *a):
         p = self.cb_ver.currentData()
         self.rig = None
         if p:
             try:
-                self.rig = self.R.load_rig(p)
+                base = self.R.load_rig(p)
+                self.rig = self.F.compose(self.ctx,base,self.F.state(self._load_shot())) if self.mode=="shot" else base
             except Exception as e:
                 self.rig_info.setText(f"Could not read {p}: {e}")
+                self._show_mode()
+                self.tree.clear()
+                return
         if self.rig:
             src = self.rig.get("source", {})
             note = f"  ·  {self.rig['note']}" if self.rig.get("note") else ""
@@ -436,6 +577,7 @@ class LightRigDialog(StmToolDialog):
         self._refresh_diff()
 
     def _show_mode(self):
+        self._source_controls()
         key = self.mode == "key"
         self.btn_key.setChecked(key); self.btn_shotmode.setChecked(not key)
         self.badge.setText("KEY SHOT" if key else "SHOT")
@@ -526,6 +668,7 @@ class LightRigDialog(StmToolDialog):
         sel = {it.data(0, QtCore.Qt.UserRole) for it in self.tree.selectedItems()}
         self.tree.blockSignals(True); self.tree.clear()
         order = {"changed": 0, "missing": 1, "override": 2, "untracked": 3, "ok": 4, "removed": 5}
+        config = self.F.state(self.rig)
         for i, r in sorted(enumerate(self.rows), key=lambda x: (order[x[1]["status"]], x[1]["name"].lower())):
             text, col = (self.ST_KEY.get(r["status"]) if key else None) or self.ST[r["status"]]
             diffs = ", ".join(self._key_label(k) for k in r["changed"] + (r["overridden"] if key else []))
@@ -552,6 +695,11 @@ class LightRigDialog(StmToolDialog):
                 diffs = ("from the rig — right-click › Back to the rig returns it" if sc_.get("from") else
                          "the key shot keeps it, Publish leaves it out — right-click › Move to the rig" if key else
                          "a light of this shot — right-click › Move to the rig")
+            if not key and r.get("rig"):
+                src = config["by_id"].get(r["id"],config["default"])
+                if src or r["id"] in config["by_id"]:
+                    tag = ("Independent" if src==self.F.FREE else "%s v%03d"%(src,config["pins"][src]) if src else "Key shot")
+                    diffs = tag + (" · "+diffs if diffs else "")
             it = QtWidgets.QTreeWidgetItem([r["name"] or "(unnamed)", text, diffs])
             it.setData(0, QtCore.Qt.UserRole, i)
             it.setForeground(1, QtGui.QColor(col))
@@ -1121,6 +1269,9 @@ class LightRigDialog(StmToolDialog):
         old_p = dict(vers).get(self.pinned)
         new = self.R.load_rig(latest_p)
         old = self.R.load_rig(old_p) if old_p else None
+        cfg = self.F.state(self.rig)
+        new = self.F.compose(self.ctx,new,cfg)
+        old = self.F.compose(self.ctx,old,cfg)
         changes = self.R.rig_changes(old, new)
         rchanges = self.RR.render_changes((old or {}).get("render"), new.get("render"))
         ovr = {r["id"]: set(r["overridden"]) for r in self.rows if r.get("overridden")}
@@ -1286,7 +1437,12 @@ class LightRigDialog(StmToolDialog):
         a.setEnabled(bool(pub) and self.rig is not None and self.mode == "shot")
         ids = {r["id"] for r in rows if r.get("rig") and not r["scene"].get("shot_only")}
         if ids and self.rig:
-            sub = m.addMenu("Restore from key shot · v%03d" % self.rig["version"])
+            if self.ctx and self.mode=="shot" and self.source_bar.isEnabled() and self.ctx.get("root"):
+                links = m.addMenu("Lighting source for selected lights")
+                for i in range(self.source_combo.count()):
+                    source = self.source_combo.itemData(i)
+                    links.addAction(self.source_combo.itemText(i),lambda checked=False,s=source:self._change_source(s,ids))
+            sub = m.addMenu("Restore from lighting source")
             for label, group in (("Position, rotation and link","pose"), ("Use published root","root"),
                                  ("Intensity","intensity"), ("Other light properties","properties"),
                                  ("Layer","layer")):
@@ -1371,7 +1527,7 @@ class LightRigDialog(StmToolDialog):
         except Exception as e:
             print(f"[Light Rig] {e}")
         self.pinned = ver
-        self._save_shot(self.R.load_rig(path))
+        self._save_shot(self.F.compose(self.ctx,self.R.load_rig(path),self.F.state(self.rig)))
         self._rig_changed(self.cb_rig.currentText())
         self.sum_lbl.setText(f"v{ver:03d} published from this shot — {len(what)} thing(s); other shots: Update")
 

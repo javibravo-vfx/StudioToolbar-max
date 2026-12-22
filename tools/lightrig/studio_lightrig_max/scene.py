@@ -681,6 +681,8 @@ def save_shot(path, rig, shot="", mode=R.SHOT):
         rovr, quality = {}, "final"
     data = R.make_shot_setup(rig, lights, shot, mode, render_overrides=rovr, quality=quality)
     data["excluded"] = get_excluded(rig.get("name", ""))
+    if mode==R.SHOT and rig.get("lighting_sources"):
+        data["lighting_sources"] = rig["lighting_sources"]
     return R.save_shot_setup(path, data), data
 
 

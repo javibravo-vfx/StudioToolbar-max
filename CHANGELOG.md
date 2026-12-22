@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.8.0
+- Light Rig · In Shot mode, use Publish shot lights to share a version of a shot's lighting without changing the sequence rig. Only-in-this-shot lights and render settings stay local.
+- Pick Lighting source in a second shot using the same rig, or right-click selected lights to mix sources. Independent freezes the current lights. Circular links are blocked.
+- Refresh and check updates after a new publication. Review changes per property, keep local overrides by default, replace linked values or keep the current look. Lights absent from the source are never deleted.
+
 ## v3.7.0
 - Light Rig saves relative transforms and target offsets for every ancestor. Republish linked lights once from the key shot. Sync uses the nearest uniquely named parent available in the shot and checks the layer of both the light and its target.
 - Right-click selected lights to restore pose and link, published root, intensity, other properties or layer independently. Old publishes retain world transforms.

@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.8.0
+- Light Rig adds independent Preview and Final render profile versions, shot sources, optional updates and a Motion Blur switch with per-quality overrides.
+
 ## v4.7.9
 - Light Rig controls the Render Elements master switch and pass flags in Preview, refreshes Render Setup and restores Final states. Set standard now includes Preview size by plate percentage, width or height. Sync render highlights pending settings in amber.
 

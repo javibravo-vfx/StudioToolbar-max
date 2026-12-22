@@ -319,6 +319,38 @@ def interface(root):
     assert L.RR.preview_res(p.project)[:2]==[720,404], p.project
     assert p.project["preview"]["renderer"]=={"samples":3}
     assert L.RR.final_res(p.project)[:2]==[1920,1080]
+    from studio_lightrig_max import render_profiles as profiles
+    prior_props = dict(props)
+    with patch.object(rt,"renderers",NS(current=NS(cam_mbOn=True)),create=True), \
+            patch.object(rt,"getPropNames",lambda obj:["cam_mbOn"]):
+        p.motion_state()
+        assert p.mb_button.isChecked()
+        p.mb_button.click()
+        assert not rt.renderers.current.cam_mbOn
+        p.mb_button.click()
+        assert rt.renderers.current.cam_mbOn
+        QtCore.QTimer.singleShot(0,lambda:W.QApplication.activeModalWidget().accept())
+        p.publish_buttons["final"].click()
+        assert p.render_source.currentData()=="current", p.sum_lbl.text()
+        assert p.profile_boxes["final"].currentData()==1
+        p.btn_prev.click()
+        assert p.publish_buttons["preview"].isEnabled() and not p.publish_buttons["final"].isEnabled()
+        QtCore.QTimer.singleShot(0,lambda:W.QApplication.activeModalWidget().accept())
+        p.publish_buttons["preview"].click()
+        assert p.profile_boxes["preview"].currentData()==1
+        assert p.profile_boxes["final"].currentData()==1
+        other=dict(p.ctx,shot="2500")
+        profiles.publish_live(L,other,"3100","",1)
+        L._set_file_prop(profiles.KEY,json.dumps(dict(pins=profiles.shot_pins(p.ctx,"3100"))))
+        p._load_sources("current")
+        assert p.render_source.findData("shot:2500")>=0
+        assert "v002 available" in p.profile_status["preview"].text()
+        assert p.profile_boxes["preview"].currentData()==1
+        p.btn_final.click()
+    props.clear()
+    props.update(prior_props)
+    p._load_sources("")
+    print("PASS Motion Blur button, independent publication buttons and pinned update indicator")
     p.tabs.setCurrentIndex(0)
     print("PASS integrated Render, Project and Preview/Final round trip")
     assert p.list.topLevelItemCount() == len(nodes)

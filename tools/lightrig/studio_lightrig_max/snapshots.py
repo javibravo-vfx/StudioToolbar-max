@@ -62,7 +62,7 @@ def save(ctx, data, backup=False):
 
 
 def settings(s):
-    return [s.UP_QUALITY, s.UP_ROVR, s.UP_FINAL_SNAP, s.UP_PV_PASSES, "lightrig_render_source_v4"]
+    return [s.UP_QUALITY, s.UP_ROVR, s.UP_FINAL_SNAP, s.UP_PV_PASSES, "lightrig_render_source_v4", "lightrig_render_profiles_v1"]
 
 
 def tags(s):

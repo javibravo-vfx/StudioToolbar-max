@@ -42,11 +42,8 @@ class LightRigRenderControls:
                       "The selected settings stay as they are in this shot (an undistort's resolution, a pass of its "
                       "own…): Sync and a new standard don't touch them. Revert gives them back"))
         c.addLayout(row)
-        c.addWidget(self._hint("Resolution (plate × Final scale) and the standard passes come from the project (tab "
-                               "Project); renderer settings and the look's passes (Light Selects…) from the rig. A camera "
-                               "with an active Overscan Modifier drives the resolution: Light Rig leaves it alone and "
-                               "Preview scales it. Sync creates the missing passes and asks before changing what this "
-                               "shot already has."))
+        c.addWidget(self._hint("Choose a render profile or shot to import published settings. Select a version and Sync render "
+                              "to apply it to the active quality. Publish saves the current settings in a new version."))
 
         page = QtWidgets.QWidget(); c = QtWidgets.QVBoxLayout(page); c.setContentsMargins(0, 8, 0, 0); c.setSpacing(6)
         self.tabs.addTab(page, "Project")
@@ -122,7 +119,11 @@ class LightRigRenderControls:
             pv_off = self.S.get_preview_passes_off()
         except Exception:
             pv_off = True
-        want = self.RR.expected(self.project, self._rig_render(), q, res_owner=self._overscan(), passes_off=pv_off)
+        profile = getattr(self,"profile_frame",None)
+        if profile:
+            want,ovr = self.profile_target(profile,q)
+        else:
+            want = self.RR.expected(self.project, self._rig_render(), q, res_owner=self._overscan(), passes_off=pv_off)
         if q == "preview" and self.RR.RES in ovr and self.RR.RES in want:
             want.pop(self.RR.RES)            # its own size, scaled by Preview: nothing to compare
         self.rrows = self.RR.diff(want, scene, ovr)
@@ -196,6 +197,9 @@ class LightRigRenderControls:
                     k.startswith(self.RR.PP) and v.get("enabled",True) for k,v in scene.items()))):
                 pending = max(1, pending)
                 self.rsum_lbl.setText("Preview passes out of sync · Sync render to reapply")
+        if profile and self.profile_pending(q):
+            pending=max(1,pending)
+            self.rsum_lbl.setText(f"{q.capitalize()} · Sync render to apply the selected version")
         self.tabs.setTabText(1, "Render" + (" ●" if pending else ""))
         if hasattr(self, "sync_render_button"):
             self._mark_render_sync(pending)

@@ -7,7 +7,8 @@ try:
     from PySide6 import QtCore, QtGui, QtWidgets as W
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets as W
-from . import mix, snapshots
+from . import mix, snapshots, render_profiles as P
+from .profile_panel import ProfilePanel
 
 Qt = QtCore.Qt
 
@@ -282,7 +283,7 @@ def review(parent, model, rows):
 
 
 def build(Base, Classic, S, presentation):
-    class Panel(Base, Classic.RenderControls):
+    class Panel(ProfilePanel, Base, Classic.RenderControls):
         CFG = Classic.CFG
 
         @staticmethod
@@ -464,7 +465,11 @@ def build(Base, Classic, S, presentation):
             self.btn_final.clicked.connect(lambda: self.valid() and self._set_quality("final"))
             self.chk_pv_passes = W.QCheckBox("Passes in Preview")
             self.chk_pv_passes.toggled.connect(lambda on: self.valid() and self._pv_passes_toggled(on))
-            line(head, self.shot, None, self.btn_prev, self.btn_final, self.chk_pv_passes)
+            self.mb_button = W.QPushButton("Motion Blur —")
+            self.mb_button.setObjectName("seg")
+            self.mb_button.setCheckable(True)
+            self.mb_button.clicked.connect(self.toggle_mb)
+            line(head, self.shot, None, self.btn_prev, self.btn_final, self.chk_pv_passes, self.mb_button)
             self.quality_lbl = self._hint("")
             head.addWidget(self.quality_lbl)
             self.tabs = W.QTabWidget()
@@ -759,6 +764,7 @@ def build(Base, Classic, S, presentation):
                 and hasattr(self, "_ctx_path")
                 and not self._busy
             ):
+                self.motion_state()
                 if self._scene_path() != self._ctx_path:
                     self.refresh()
                 elif (
@@ -778,7 +784,7 @@ def build(Base, Classic, S, presentation):
                 elif (self.model and self.tabs.currentIndex() == 1 and not self.rtree.selectedItems()
                       and not W.QApplication.activePopupWidget() and not W.QApplication.activeModalWidget()):
                     # Compare on return from Render Setup without interrupting partial selections.
-                    self._refresh_render()
+                    self._load_sources(self.render_source.currentData())
 
         def _build_project_page(self, layout):
             page = W.QWidget()
@@ -945,6 +951,7 @@ def build(Base, Classic, S, presentation):
             self._normal_sync_style = self.sync_render_button.styleSheet()
             row.addWidget(self.sync_render_button)
             self.tabs.widget(1).layout().insertLayout(0, row)
+            self.build_profiles()
             self.tabs.currentChanged.connect(self._page_changed)
 
         def _mark_render_sync(self, pending):
@@ -961,7 +968,14 @@ def build(Base, Classic, S, presentation):
 
         def _refresh_render(self):
             if not self.source_error:
-                Classic.RenderControls._refresh_render(self)
+                try:
+                    self.show_profiles()
+                    Classic.RenderControls._refresh_render(self)
+                except Exception as exc:
+                    self.rsum_lbl.setText(str(exc))
+                    self.rtree.clear()
+                    self.rrows=[]
+                    self._mark_render_sync(0)
 
         def _page_changed(self, index):
             if index == 0:
@@ -972,7 +986,7 @@ def build(Base, Classic, S, presentation):
             if self.valid():
                 self._show_quality()
                 if index == 1:
-                    self._refresh_render()
+                    self._load_sources(self.render_source.currentData())
 
         def _load_sources(self, previous):
             box = self.render_source
@@ -993,6 +1007,12 @@ def build(Base, Classic, S, presentation):
                         self.sources[key] = (name, v, None)
                         box.addItem(f"{name}  ·  v{v:03d}  ·  Published", key)
             saved = previous if previous is not None else S._file_prop("lightrig_render_source_v4", "")
+            try:
+                self.add_profiles(box)
+                if previous is None and P.state(S)["pins"] and not saved:
+                    saved="current"
+            except (ValueError,OSError) as exc:
+                self.sum_lbl.setText("Cannot list render profiles: "+str(exc))
             box.setCurrentIndex(max(0, box.findData(saved)))
             box.blockSignals(False)
             self._source_changed()
@@ -1003,6 +1023,12 @@ def build(Base, Classic, S, presentation):
             self.rtree.clear()
             self.rrows = []
             self._show_quality()
+            try:
+                self.profile_choices()
+            except Exception as exc:
+                self.source_error = str(exc)
+                self.rsum_lbl.setText(self.source_error)
+                return
             source = self.sources.get(self.render_source.currentData())
             if source:
                 name, v, gid = source
@@ -1043,6 +1069,11 @@ def build(Base, Classic, S, presentation):
             if (revert or self.rtree.selectedItems()) and not keys:
                 W.QMessageBox.information(self, "Render", "Select individual settings or passes first.")
                 return
+            if self.managed():
+                if self._quality() not in self.profile_refs:
+                    self.sum_lbl.setText("No published version for this quality.")
+                    return
+                return self.sync_profile(self._quality(), keys=keys or None, revert=revert)
             if revert:
                 if (
                     W.QMessageBox.question(
@@ -1071,7 +1102,7 @@ def build(Base, Classic, S, presentation):
                 return
             menu = W.QMenu(self)
             publishable = [k for k in keys if k != self.RR.RES]
-            if publishable:
+            if publishable and not self.managed():
                 menu.addAction("Publish settings to rig…").triggered.connect(
                     lambda: self.publish(keys=publishable)
                 )
@@ -1244,13 +1275,13 @@ def build(Base, Classic, S, presentation):
                     base = self.R.load_rig(self.R.latest(self.root, name)[1])
                     sc = self._as_final(lambda: self.RR.flat(S.read_render()))
                     render = self.RR.look_with(base.get("render"), sc, keys)
-                elif full:
+                elif full and not P.state(S)["pins"]:
                     render = self._as_final(
                         lambda: self.RR.rig_render_from_scene(S.read_render(), self.project)
                     )
                 new, mapping = model.publication(name, rows, self.ctx["shot"], render, full)
                 summary = (
-                    "Replace the published light list and render settings with the active scene"
+                    ("Replace the published light list" if render is None else "Replace the published light list and render settings with the active scene")
                     if full
                     else "Update selected entries only"
                 )

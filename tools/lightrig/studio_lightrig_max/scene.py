@@ -1276,12 +1276,20 @@ def _ids_of(nodes_json):
     return out
 
 
+def profile_property(name):
+    # Include V-Ray camera rollout motion controls, never camera transforms/paths.
+    token = "".join(c for c in name.lower() if c.isalnum())
+    return RR.renderer_prop_travels(name) or token in (
+        "camerambon", "camerambduration", "camerambintervalcenter",
+        "cameramotionbluron", "cameramotionblurduration", "cameramotionblurintervalcenter")
+
+
 def read_render():
     """The scene's render (see studio_lighting/render.py)."""
     r = rt.renderers.current
     props = {}
     for p in _prop_names(r):
-        if not RR.renderer_prop_travels(p):
+        if not profile_property(p):
             continue
         j = to_json(_get(r, p), p)
         if j is not None and not (isinstance(j, dict) and ("map" in j or "nodes" in j)):
@@ -1610,8 +1618,8 @@ def preview_elements(snap, off):
         flags.setdefault(key, entry.get("enabled", True if _undef(enabled) else bool(enabled)))
         if off:
             _set_enabled(el, False)
-        elif _FLAGS in snap or entry:
-            _set_enabled(el, flags[key])
+        elif _FLAGS in snap or entry or "@profile_enabled" in snap:
+            _set_enabled(el, snap.get("@profile_enabled",{}).get(key[0],flags[key]))
     snap[_FLAGS] = [list(key)+[value] for key,value in flags.items()]
     if snap[_MASTER] is not None:
         set_elements_active(not off)

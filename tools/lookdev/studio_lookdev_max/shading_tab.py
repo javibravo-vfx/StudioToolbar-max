@@ -119,6 +119,9 @@ class ShadingTab(QtWidgets.QWidget):
         self.info_toggle = QtWidgets.QToolButton()
         self.info_toggle.setText("Details")
         self.info_toggle.setCheckable(True)
+        storage = QtWidgets.QPushButton("Storage…")
+        storage.clicked.connect(lambda: presentation.storage_dialog(self,rt) and self.refresh())
+        row.addWidget(storage)
         row.addWidget(self.info_toggle)
         self.badge = _label("", "badge"); row.addWidget(self.badge)
         v.addLayout(row)
@@ -458,6 +461,9 @@ class ShadingTab(QtWidgets.QWidget):
 
     # ── context: shot, scopes ──
     def _context(self):
+        custom = presentation.custom_context(rt)
+        if custom:
+            return custom
         P = self.P
         path = os.path.join(str(rt.maxFilePath), str(rt.maxFileName)) if str(rt.maxFileName) else ""
         info = P.parse_path(path) if (P and path) else None
@@ -497,7 +503,7 @@ class ShadingTab(QtWidgets.QWidget):
 
     # ── refresh ──
     def _scene_file(self):
-        return os.path.normcase(os.path.join(str(rt.maxFilePath), str(rt.maxFileName)))
+        return os.path.normcase(os.path.join(str(rt.maxFilePath), str(rt.maxFileName))), presentation.location(rt)
 
     def _scene_changed(self):
         if self._scene_file() == getattr(self, "_loaded_file", None):
@@ -509,11 +515,17 @@ class ShadingTab(QtWidgets.QWidget):
     def refresh(self):
         self._loaded_file = self._scene_file()
         self._last_sel = None
-        self.ctx = self._context()
+        try:
+            self.ctx = self._context()
+        except (ValueError, OSError) as e:
+            self.ctx = None
+            self.cb_asset.clear()
+            self.shot_lbl.setText(str(e))
+            return
         if self.ctx:
             self.shot_lbl.setText(f"{self.ctx['project']}  ·  {self.ctx['seq']}  ·  {self.ctx['shot']}")
         else:
-            self.shot_lbl.setText("Scene outside the pipeline — save it in a shot to publish assets")
+            self.shot_lbl.setText("Outside pipeline — choose Storage to publish assets")
         keep = self.cb_asset.currentData()
         names = {}
         for a, scope in R.all_assets(self._roots()):

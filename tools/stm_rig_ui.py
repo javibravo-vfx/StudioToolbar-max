@@ -4,7 +4,7 @@ try:
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets as W
 
-VERSION = "4.5.1"
+VERSION = "4.6.0"
 
 STYLE = """
 QWidget#rigPage, QWidget#page, QWidget#rigArea, QWidget#footer {background:#282828; color:#dedede;}
@@ -127,3 +127,105 @@ def header(tabs):
     tabs.tabBar().hide()
     line.addWidget(nav)
     return bar
+
+
+# Shared by both panels, scoped to the open Max file.
+import json
+import os
+import re
+
+LOCATION = "studio_rig_location_v1"
+
+
+def location(rt):
+    if not hasattr(rt, "fileProperties"):
+        return ""
+    fp, group = rt.fileProperties, rt.Name("custom")
+    i = fp.findProperty(group, LOCATION)
+    return str(fp.getPropertyValue(group, i)) if i and int(i) > 0 else ""
+
+
+def shot_name(value):
+    if (not value or value.endswith((".", " ")) or re.search(r'[\\/:*?"<>|\x00-\x1f]', value)
+            or re.match(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)', value, re.I)):
+        raise ValueError("Choose a valid shot name.")
+    return value
+
+
+def custom_context(rt):
+    raw = location(rt)
+    if not raw:
+        return None
+    config = json.loads(raw)
+    root = config["folder"]
+    if not os.path.isabs(root) or not os.path.isdir(root):
+        raise ValueError("Rig folder offline. Reconnect or choose a folder in Storage.")
+    shot = shot_name(config["shot"] or os.path.splitext(str(rt.maxFileName))[0])
+    join = os.path.join
+    shots = join(root, "Shots")
+    names = [d.name for d in os.scandir(shots) if d.is_dir()] if os.path.isdir(shots) else []
+    rigs = join(root, "Rigs")
+    return dict(custom=True, project=os.path.basename(root) or root, project_dir=root,
+                seq="Custom", shot=shot, shots=sorted(set(names+[shot])), master=shot, seq_master="Custom",
+                root=rigs, own_root=rigs, root_of=lambda _: rigs, seq_root=join(root,"Library","Sequence"),
+                project_root=join(root,"Library","Project"), projects=join(shots,shot),
+                projects_of=lambda sh: join(shots,shot_name(sh)))
+
+
+def storage_dialog(parent, rt):
+    raw = location(rt)
+    try:
+        config = json.loads(raw or "{}")
+    except ValueError:
+        config = {}
+    dlg = W.QDialog(parent)
+    dlg.setWindowTitle("Storage · Light Rig and Lookdev Rig")
+    dlg.setMinimumWidth(480)
+    form = W.QFormLayout(dlg)
+    mode = W.QComboBox()
+    mode.addItems(["Automatic · Studio pipeline", "Custom folder"])
+    form.addRow("Location", mode)
+    line = W.QHBoxLayout()
+    folder = W.QLineEdit(config.get("folder",""))
+    pick = W.QPushButton("Browse…")
+    line.addWidget(folder)
+    line.addWidget(pick)
+    form.addRow("Project folder", line)
+    shot = W.QLineEdit(config.get("shot",""))
+    shot.setPlaceholderText(str(rt.maxFileName) or "Enter a shot name or save the scene first")
+    form.addRow("Shot name", shot)
+    form.addRow(W.QLabel("Blank uses the scene filename. Save the .max to keep this choice.\nChanging folders does not move existing publications."))
+    btn = W.QDialogButtonBox(W.QDialogButtonBox.Ok | W.QDialogButtonBox.Cancel)
+    form.addRow(btn)
+    def browse():
+        path = W.QFileDialog.getExistingDirectory(dlg, "Project folder", folder.text())
+        if path:
+            folder.setText(path)
+    def toggle():
+        for field in (pick,folder,shot):
+            field.setEnabled(bool(mode.currentIndex()))
+    def save():
+        try:
+            val = ""
+            if mode.currentIndex():
+                path = folder.text().strip()
+                if not os.path.isabs(path) or not os.path.isdir(path):
+                    raise ValueError("Choose an existing project folder.")
+                name = shot.text().strip()
+                shot_name(name or os.path.splitext(str(rt.maxFileName))[0])
+                val = json.dumps(dict(folder=os.path.normpath(path),shot=name))
+            if location(rt) != raw:
+                raise ValueError("Scene settings changed. Reopen Storage.")
+            rt.fileProperties.addProperty(rt.Name("custom"),LOCATION,val)
+            if location(rt) != val:
+                raise ValueError("Could not save the project folder.")
+            dlg.accept()
+        except Exception as exc:
+            W.QMessageBox.warning(dlg,"Storage",str(exc))
+    pick.clicked.connect(browse)
+    mode.currentIndexChanged.connect(toggle)
+    mode.setCurrentIndex(int(bool(raw)))
+    toggle()
+    btn.accepted.connect(save)
+    btn.rejected.connect(dlg.reject)
+    return (dlg.exec if hasattr(dlg,"exec") else dlg.exec_)()

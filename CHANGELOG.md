@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.6.0
+- Light Rig (Project) and Lookdev Rig (Shading) share Storage. Keep automatic pipeline detection or choose a custom folder and optional shot name per scene. Save the .max to keep that choice.
+- Save shot lighting writes a versioned JSON of evaluated lights, active and parked setups, links, local edits, render settings and passes. Animation controllers remain in the .max. Referenced textures must stay accessible.
+- Load shot lighting can restore another shot, with render settings optional. It replaces scene lights after confirmation and saves a recovery snapshot first. Load trusted studio files only.
+
 ## v4.5.1
 - Light Rig follows viewport selections in the Lights list. Sync selection works both ways and preserves mixed geometry selections when filtering.
 

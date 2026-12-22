@@ -7,7 +7,7 @@ try:
     from PySide6 import QtCore, QtGui, QtWidgets as W
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets as W
-from . import mix
+from . import mix, snapshots
 
 Qt = QtCore.Qt
 
@@ -284,8 +284,137 @@ def review(parent, model, rows):
 def build(Base, Classic, S, presentation):
     class Panel(Base, Classic.RenderControls):
         CFG = Classic.CFG
-        _scene_path = staticmethod(Classic._scene_path)
-        _context = Classic._context
+
+        @staticmethod
+        def _scene_path():
+            return (Classic._scene_path(), presentation.location(S.rt))
+
+        def _context(self):
+            return presentation.custom_context(S.rt) or Classic._context(self)
+
+        def storage(self):
+            if presentation.storage_dialog(self, S.rt):
+                self.refresh()
+
+        def snapshot_context(self):
+            if not self.valid():
+                return
+            if not self.ctx or not self.ctx.get("projects"):
+                self.storage()
+            if self.ctx and self.ctx.get("projects") and self.valid():
+                return self.ctx
+
+        def save_lighting(self):
+            ctx = self.snapshot_context()
+            if not ctx:
+                return
+
+            def save():
+                data = snapshots.capture(S)
+                data["settings"]["lightrig_render_source_v4"] = self.render_source.currentData() or ""
+                path = snapshots.save(ctx, data)
+                self._report([f"Saved {path.name} · {len(data['lights'])} lights", str(path)])
+                self.sum_lbl.setToolTip(str(path))
+
+            self._run("Save shot lighting", save)
+
+        def load_lighting(self):
+            ctx = self.snapshot_context()
+            if not ctx:
+                return
+            dlg = W.QDialog(self)
+            dlg.setWindowTitle("Load shot lighting")
+            dlg.setMinimumWidth(460)
+            form = W.QFormLayout(dlg)
+            shots = W.QComboBox()
+            shots.addItems(ctx["shots"])
+            shots.setCurrentText(ctx["shot"])
+            files = W.QComboBox()
+            render = W.QCheckBox("Include render settings, resolution and passes")
+            form.addRow("From shot", shots)
+            form.addRow("Version", files)
+            form.addRow(render)
+            note = W.QLabel(
+                "Replaces all scene lights, including local and hidden setups.\nA recovery file is saved first. Save the .max to preserve animation curves.\nLoad only trusted studio files."
+            )
+            form.addRow(note)
+            controls = W.QDialogButtonBox(W.QDialogButtonBox.Ok | W.QDialogButtonBox.Cancel)
+            form.addRow(controls)
+            ok = controls.button(W.QDialogButtonBox.Ok)
+            ok.setText("Review…")
+            controls.accepted.connect(dlg.accept)
+            controls.rejected.connect(dlg.reject)
+
+            def populate(*_):
+                files.clear()
+                shot = shots.currentText()
+                render.setChecked(shot == ctx["shot"])
+                try:
+                    for _, path in snapshots.versions(ctx, shot):
+                        files.addItem(path.name, str(path))
+                    folder = snapshots.directory(ctx, shot)
+                    for path in sorted(folder.glob("before_load_*.json"), reverse=True):
+                        files.addItem("Recovery · " + path.name, str(path))
+                    if not files.count():
+                        files.addItem("No saved lighting for this shot")
+                    files.setToolTip(str(folder))
+                except Exception as e:
+                    files.addItem(str(e))
+                ok.setEnabled(bool(files.currentData()))
+
+            shots.currentIndexChanged.connect(populate)
+            populate()
+            if not (dlg.exec if hasattr(dlg, "exec") else dlg.exec_)() or not self.valid():
+                return
+
+            def apply():
+                with open(files.currentData(), encoding="utf8") as f:
+                    data = json.load(f)
+                include = render.isChecked()
+                snapshots.check(S, data, include)
+                snapshots.replaceable(S)
+                warnings = snapshots.warnings(data, self.root, S)
+                count = len(S.all_light_nodes())
+                message = (
+                    f"{files.currentText()}\nReplace {count} scene lights with {len(data['lights'])} saved lights?\n"
+                    + (
+                        "Render settings and saved passes will be applied."
+                        if include
+                        else "Keep current render settings."
+                    )
+                )
+                if warnings:
+                    message += "\n\n" + "\n".join(warnings[:4])
+                if (
+                    W.QMessageBox.question(
+                        self,
+                        "Load shot lighting",
+                        message,
+                        W.QMessageBox.Yes | W.QMessageBox.Cancel,
+                        W.QMessageBox.Cancel,
+                    )
+                    != W.QMessageBox.Yes
+                    or not self.valid()
+                ):
+                    return
+                recovery = snapshots.capture(S)
+                recovery["settings"]["lightrig_render_source_v4"] = self.render_source.currentData() or ""
+                backup = snapshots.save(ctx, recovery, backup=True)
+                print("[Light Rig] Recovery", backup)
+                log = warnings + snapshots.restore(S, data, include)
+                if include:
+                    self._ctx_path = None
+                self.refresh()
+                issues = [m for m in log if m.strip().startswith("!")]
+                self._report(["Loaded " + files.currentText() + ". Save the .max to keep it."] + log)
+                if issues:
+                    W.QMessageBox.warning(
+                        self,
+                        "Lighting loaded with warnings",
+                        "\n".join(issues[:8]) + "\nSee F11 for details.",
+                    )
+
+            self._run("Load shot lighting", apply)
 
         def _collect_data(self, rig):
             for light in rig.get("lights", []):
@@ -439,6 +568,12 @@ def build(Base, Classic, S, presentation):
             self.sum_lbl = self.label("", "result")
             self.sum_lbl.setWordWrap(True)
             self.foot.addWidget(self.sum_lbl, 1)
+            save = self.flat_button("Save shot lighting", self.save_lighting)
+            save.setToolTip(
+                "Save evaluated light values, rigs and render settings in a new version. Animation curves stay in the .max."
+            )
+            self.foot.addWidget(save)
+            self.foot.addWidget(self.flat_button("Load shot lighting…", self.load_lighting))
             self.foot.addWidget(self.flat_button("Refresh", self.refresh))
             self.foot.addWidget(self.flat_button("Close", self.close))
             self._build_pages()
@@ -629,7 +764,10 @@ def build(Base, Classic, S, presentation):
             self.cb_seq = W.QComboBox()
             self.cb_seq.activated.connect(self._seq_picked)
             seq = W.QHBoxLayout()
-            seq.addWidget(self.label("Sequence shot", "field_lbl"))
+            self.storage_btn = self.flat_button("Storage…", self.storage)
+            seq.addWidget(self.storage_btn)
+            self.seq_label = self.label("Sequence shot", "field_lbl")
+            seq.addWidget(self.seq_label)
             seq.addWidget(self.cb_seq, 1)
             self.tabs.widget(2).layout().insertLayout(0, seq)
             self.proj_line = self._hint("")
@@ -812,6 +950,10 @@ def build(Base, Classic, S, presentation):
             self.rigs.setEnabled(bool(names or m.data.get("parked")))
             self.cb_seq.clear()
             ctx = self.ctx or {}
+            self.cb_seq.setVisible(not ctx.get("custom"))
+            self.seq_label.setText(ctx["project_dir"] if ctx.get("custom") else "Sequence shot")
+            self.seq_label.setWordWrap(True)
+            self.seq_label.setMinimumWidth(1)
             for shot in ctx.get("shots", []):
                 self.cb_seq.addItem(shot, shot)
             if ctx.get("shots"):
@@ -1013,6 +1155,7 @@ def build(Base, Classic, S, presentation):
             )
             self._ctx_path = self._scene_path()
             self.model = None
+            self.ctx = self.root = None
             self.list.clear()
             self.instances.clear()
             self.sum_lbl.clear()
@@ -1020,7 +1163,7 @@ def build(Base, Classic, S, presentation):
                 self.ctx = self._context()
                 self.root = (self.ctx or {}).get("root")
                 self.project = S.RR.load_project((self.ctx or {}).get("project_dir"))
-                self.shot.setText((self.ctx or {}).get("shot") or "Outside pipeline")
+                self.shot.setText((self.ctx or {}).get("shot") or "Outside pipeline · Project → Storage")
 
                 self.cb_rig.clear()
                 if self.root:

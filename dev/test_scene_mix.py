@@ -436,6 +436,22 @@ def interface(root):
     dest, plan = panel.choose_copy(p, p.model, p.model.managed())
     assert dest != "D" and len(plan[1]) == 2
     print("PASS Restore rig and Clear rig buttons, confirmation and parked setup recovery")
+    from studio_lightrig_max import snapshots
+
+    p.ctx.update(projects=root, shots=["3100"], projects_of=lambda sh: root)
+    p.save_lighting()
+    assert snapshots.versions(p.ctx, "3100")[0][0] == 1, p.sum_lbl.text()
+    original = L.scene_light_nodes()[0].multiplier
+    L.scene_light_nodes()[0].multiplier = original + 20
+    try:
+        W.QMessageBox.question = lambda *_: W.QMessageBox.Yes
+        QtCore.QTimer.singleShot(15, accept)
+        p.load_lighting()
+        assert L.scene_light_nodes()[0].multiplier == original, p.sum_lbl.text()
+        assert list(Path(root).glob("lightrig/snapshots/before_load_*.json"))
+    finally:
+        W.QMessageBox.question = question
+    print("PASS save and load dialogs and automatic recovery backup")
     p.close()
     print("PASS scene panel, selection, import and review dialogs")
 
@@ -655,6 +671,92 @@ def copy_rigs(root):
     print("PASS copy to loaded and unloaded rigs, unique names, links and most recent active rig")
 
 
+def roundtrip(root):
+    import stm_rig_ui as ui
+    from studio_lightrig_max import snapshots as ss
+
+    nodes.clear()
+    props.clear()
+    fp = NS(value="", findProperty=lambda *_: 1, getPropertyValue=lambda *_: fp.value)
+    host = NS(fileProperties=fp, Name=str, maxFileName="2700.max")
+    assert ui.custom_context(host) is None
+    fp.value = json.dumps(dict(folder=root, shot=""))
+    ctx = ui.custom_context(host)
+    assert ctx["shot"] == "2700" and ctx["root"] == os.path.join(root, "Rigs")
+    fp.value = json.dumps(dict(folder=root, shot="../bad"))
+    try:
+        ui.custom_context(host)
+        assert False
+    except ValueError:
+        pass
+    for name in ("Main", "Night"):
+        publish(ctx["root"], name, [2500.0, 24.0])
+
+    def model():
+        return mix.SceneMix(L, ctx["root"])
+
+    model().activate("Main")
+    nodes[0].multiplier = 2700.0
+    model().activate("Night")
+    local = Light()
+    local.name = "Local"
+    local.parent = L.scene_light_nodes()[0]
+    local.multiplier = 18.0
+    L.set_quality("preview")
+    snap = ss.capture(L)
+    assert not ss.warnings(snap, ctx["root"], L)
+    assert ss.warnings(snap, None, L)
+    missing = copy.deepcopy(snap)
+    missing["lights"]["1"]["params"]["texture"] = {
+        "map": "Bitmap",
+        "props": {"filename": os.path.join(root, "no.hdr")},
+    }
+    assert "no.hdr" in ss.warnings(missing, ctx["root"], L)[0]
+    path = ss.save(ctx, snap)
+    ss.save(ctx, snap)
+    assert [i for i, _ in ss.versions(ctx, "2700")] == [2, 1]
+    snap = json.loads(path.read_text(encoding="utf8"))
+    nodes.clear()
+    props.clear()
+    start = Light.__init__
+
+    def offset(n):
+        start(n)
+        n.handle += 100
+
+    Light.__init__ = offset
+    try:
+        ss.restore(L, snap)
+        assert L.get_quality() == "preview" and model().active_name() == "Night"
+        assert nodes[-1].parent is nodes[2] and nodes[-1].multiplier == 18.0
+        assert len(nodes) == 5 and len(L.scene_light_nodes()) == 3
+        model().activate("Main")
+        assert L.scene_light_nodes()[0].multiplier == 2700.0
+        assert model().managed()[0]["status"] == "Override"
+        L.set_quality("final")
+        ss.restore(L, snap, False)
+        assert len(nodes) == 5 and L.get_quality() == "final"
+        prior = copy.deepcopy(props)
+        bad = copy.deepcopy(snap)
+        bad["lights"]["5"]["parent_id"] = "5"
+        try:
+            ss.restore(L, bad)
+            assert False
+        except ValueError:
+            assert props == prior and len(nodes) == 5
+        bad["units"] = {"scale": 999}
+        try:
+            ss.restore(L, bad)
+            assert False
+        except ValueError as exc:
+            assert "units" in str(exc)
+    finally:
+        Light.__init__ = start
+    print(
+        "PASS custom storage, snapshots, empty scene, remapped handles, hidden rigs, overrides, render opt-out, rollback"
+    )
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         check(root)
@@ -663,3 +765,4 @@ if __name__ == "__main__":
         restore_and_clear(root)
         hierarchy(root)
         copy_rigs(root)
+        roundtrip(root)

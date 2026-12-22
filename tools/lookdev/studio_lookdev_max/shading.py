@@ -817,7 +817,7 @@ def _xref_node(node):
         return False
 
 
-def converted_id_plan(rig, skipped):
+def converted_id_plan(rig, skipped, baseline=None):
     """Only legacy 12-hex IDs with a numeric/time-shaped orphan on the same named part."""
     from collections import Counter, defaultdict
     asset = R.safe_name(rig["name"])
@@ -825,6 +825,16 @@ def converted_id_plan(rig, skipped):
     names = Counter(r["name"].casefold() for r in rows)
     ids = Counter(r["id"] for r in rows)
     blocked = set(rig.get("removed_ids", [])) | set(get_overrides(asset)["assign"])
+    # Across versions, require the same unique identity in the scene publication too.
+    if baseline is not None:
+        if R.safe_name(baseline["name"]).casefold() != asset.casefold():
+            raise ValueError("Scene version belongs to a different asset.")
+        prior = baseline["objects"]
+        prior_names = Counter(r["name"].casefold() for r in prior)
+        prior_ids = Counter(r["id"] for r in prior)
+        shared = {(r["id"], r["name"].casefold()) for r in prior
+                  if prior_names[r["name"].casefold()] == 1 and prior_ids[r["id"]] == 1}
+        blocked.update(baseline.get("removed_ids", []))
     candidates = defaultdict(list)
     used = Counter()
     for node in rt.objects:
@@ -837,12 +847,16 @@ def converted_id_plan(rig, skipped):
     result = {}
     for row in rows:
         key, name, target = row["name"].casefold(), row["name"], row["id"]
+        if baseline is not None and (target, key) not in shared:
+            continue
         if (name not in skipped or names[key] != 1 or ids[target] != 1 or used[target]
                 or target in blocked or len(candidates[key]) != 1
                 or not re.fullmatch(r"[0-9][0-9a-f]{11}", target)):
             continue
         node, owner, old = candidates[key][0]
         mat = _get(node, "material")
+        if baseline is not None and old in prior_ids:
+            continue
         if (owner != asset.casefold() or old in ids or old in blocked or used[old] != 1
                 or _xref_node(node) or is_xref_mtl(mat) or not row.get("material")
                 or str(_get(mat, "name")) != row["material"]):
@@ -856,10 +870,10 @@ def converted_id_plan(rig, skipped):
     return result
 
 
-def repair_converted_ids(rig, approved):
+def repair_converted_ids(rig, approved, baseline=None):
     """Retag only. Keep assignments, materials, controllers and shot data intact."""
     _, skipped, _ = recovery_plan(rig)
-    if not approved or converted_id_plan(rig, skipped) != approved:
+    if not approved or converted_id_plan(rig, skipped, baseline) != approved:
         raise ValueError("The matches changed. Refresh before repairing.")
     nodes = {int(n.handle): n for n in rt.objects}
     saved, failure = [], None

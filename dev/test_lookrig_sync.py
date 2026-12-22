@@ -161,6 +161,16 @@ def test_converted_ids():
     first.props[S.UP_ID]="inf"
     preview=plan()
     assert len(preview)==len(cases)
+    rig["version"]=10
+    baseline=dict(rig,version=9)
+    def cross(prior):
+        return S.converted_id_plan(rig,S.recovery_plan(rig)[1],dict(baseline,objects=prior))
+    assert cross(rows)==preview
+    assert len(cross(rows[1:]))==len(cases)-1
+    assert len(cross(rows+[rows[0]]))==len(cases)-1
+    assert len(cross([dict(rows[0],id="other")]+rows[1:]))==len(cases)-1
+    with patch.object(S,"get_overrides",lambda a:dict(assign=[rows[0]["id"]],mats={})):
+        assert len(cross(rows))==len(cases)-1
     first.props[S.UP_ID]="abcdefgh1234"
     assert len(plan())==len(cases)-1
     first.props[S.UP_ID]="inf"
@@ -190,7 +200,7 @@ def test_converted_ids():
             raise AssertionError("locked")
         except RuntimeError:
             assert plan()==preview
-    S.repair_converted_ids(rig,preview)
+    S.repair_converted_ids(rig,preview,baseline)
     assert not plan() and S.recovery_plan(rig)[2]==len(cases)
     assert all(o.material is m for o,m in zip(rt.objects,mats))
     print("PASS raw/quoted ID, 12 legacy numeric/time IDs, duplicate, XRef, rollback, stale preview, material identity")

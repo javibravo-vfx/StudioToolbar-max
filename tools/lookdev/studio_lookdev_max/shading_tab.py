@@ -1092,20 +1092,35 @@ class ShadingTab(QtWidgets.QWidget):
             if plan is None:
                 return
             matches, skipped, linked = plan
-            if skipped and self.pinned == self.rig["version"]:
-                repairs = self._run("Check legacy IDs", lambda: S.converted_id_plan(self.rig, skipped))
+            if skipped and self.pinned:
+                baseline = None
+                if self.pinned != self.rig["version"]:
+                    def read_baseline():
+                        path = dict(self._versions()).get(self.pinned)
+                        if not path:
+                            raise ValueError("The scene version is unavailable. Restore it before syncing.")
+                        return R.load_rig(path)
+                    baseline = self._run("Read scene version", read_baseline)
+                    if baseline is None:
+                        return
+                repairs = self._run("Check legacy IDs", lambda: S.converted_id_plan(self.rig, skipped, baseline))
                 if repairs is None:
                     return
                 if repairs:
                     examples = "\n".join(f"{name}   {old} -> {uid}" for uid, (_, name, old) in list(repairs.items())[:15])
-                    prompt = (f"Repair {len(repairs)} converted object IDs in {a}?\n"
+                    prompt = (f"Repair {len(repairs)} converted object IDs in {a} and continue Sync to v{self.rig['version']:03d}?\n"
                               "Names and assigned material names match the master.\n\n"
-                              f"{examples}\n\nOnly IDs will change. Review the result before running Sync again.")
-                    if self._ask("Lookdev Rig · Repair object IDs", prompt) and not self._scene_changed():
-                        log = self._run("Repair IDs", lambda: S.repair_converted_ids(self.rig, repairs))
-                        if log:
-                            self._report(log)
-                    return
+                              f"{examples}\n\nID repair is a separate undo step. Sync keeps local overrides.")
+                    if not self._ask("Lookdev Rig · Repair object IDs", prompt) or self._scene_changed():
+                        return
+                    log = self._run("Repair IDs", lambda: S.repair_converted_ids(self.rig, repairs, baseline))
+                    if not log:
+                        return
+                    self._report(log)
+                    plan = self._run("Recheck links", lambda: S.recovery_plan(self.rig))
+                    if plan is None:
+                        return
+                    matches, skipped, linked = plan
             if matches:
                 total = len(self.rig["objects"])
                 examples = ", ".join(str(n.name) for n in list(matches.values())[:3])

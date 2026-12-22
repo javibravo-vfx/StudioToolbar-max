@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.7.3
+- Whole-asset Sync can repair converted IDs while switching versions. It checks both publications, asks before changing IDs, then verifies links and continues syncing. Remaining warnings keep the previous version pinned.
+
 ## v4.7.2
 - Lookdev Rig reads object IDs as literal text and prefixes new IDs to prevent number and time conversion in Max.
 - Whole-asset Sync offers a separate, undoable ID repair for unique legacy matches on the pinned version. Assignments and materials stay untouched during repair.

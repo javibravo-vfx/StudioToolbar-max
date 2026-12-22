@@ -394,9 +394,15 @@ def interface(root):
         p.btn_clear.click()
     finally:
         W.QMessageBox.question = question
-    assert not L.scene_light_nodes() and not p.btn_clear.isEnabled()
+    assert p.rigs.currentData() == "D" and p.btn_clear.isEnabled()
     p.activate(p.rigs.findData("D"))
     assert len(L.scene_light_nodes()) == 2
+    assert not p.rigs.itemIcon(p.rigs.findData("D")).isNull()
+    assert p.rigs.itemIcon(p.rigs.findData("B")).isNull()
+    assert not p.rigs.itemIcon(p.rigs.findData("A")).isNull()
+    QtCore.QTimer.singleShot(15, accept)
+    dest, plan = panel.choose_copy(p, p.model, p.model.managed())
+    assert dest != "D" and len(plan[1]) == 2
     print("PASS Restore rig and Clear rig buttons, confirmation and parked setup recovery")
     p.close()
     print("PASS scene panel, selection, import and review dialogs")
@@ -507,7 +513,7 @@ def restore_and_clear(root):
     before = Path(L.R.latest(root, "Saved2500")[1]).read_bytes()
     m = read()
     m.clear_active()
-    assert L.scene_light_nodes() == [local] and not read().groups
+    assert read().active_name() == "Saved2700" and local.isNodeHidden
     assert before == Path(L.R.latest(root, "Saved2500")[1]).read_bytes()
     read().activate("Saved2700")
     assert len(L.scene_light_nodes()) == 2
@@ -568,6 +574,55 @@ def hierarchy(root):
     print("PASS both clear orders, internal parents, protected external child and nonempty layer")
 
 
+def copy_rigs(root):
+    nodes.clear()
+    props.clear()
+
+    def read():
+        return mix.SceneMix(L, root)
+
+    for name in ("From", "To", "Again"):
+        publish(root, name, [101.0, 202.0])
+    read().activate("From")
+    src, child = L.scene_light_nodes()
+    src.multiplier = 345.0
+    child.parent = src
+    child.name = "lamp0"
+    taken = Light()
+    taken.name = "LAMP0_copy_01"
+    m = read()
+    rows = m.managed()
+    plan = m.copy_plan(rows, "To")
+    assert plan[1] == ["Lamp0_copy_02", "lamp0_copy_03"]
+    m.copy_to_rig(rows, "To", plan)
+    assert L.scene_light_nodes() == [src, child, taken] and src.on
+    assert panel.setup_state(read(), "To") == "Off in scene"
+    assert panel.setup_state(read(), "Again") == "Published only"
+    before = len(nodes)
+    m = read()
+    rows = m.managed()[:1]
+    plan = m.copy_plan(rows, "To")
+    assert plan == (None, ["Lamp0_copy_04"])
+    m.copy_to_rig(rows, "To", plan)
+    assert len(nodes) == before + 1
+    read().activate("To")
+    active = {n.name: n for n in L.scene_light_nodes()}
+    assert len(active) == 5
+    clone = active["Lamp0_copy_02"]
+    assert clone.on and clone.multiplier == 345.0 and clone.layer.name == "LGT_To"
+    assert active["lamp0_copy_03"].parent is clone and not active["lamp0_copy_03"].on
+    clone.multiplier = 8.0
+    read().activate("From")
+    assert src.multiplier == 345.0
+    m = read()
+    m.copy_to_rig(m.managed(), "Again", m.copy_plan(m.managed(), "Again"))
+    assert read().next_setup() == "To"
+    read().clear_active()
+    assert read().active_name() == "To" and clone.multiplier == 8.0 and clone.on
+    assert L.R.latest(root, "To")[0] == 1
+    print("PASS copy to loaded and unloaded rigs, unique names, links and most recent active rig")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         check(root)
@@ -575,3 +630,4 @@ if __name__ == "__main__":
         linked_switch(root)
         restore_and_clear(root)
         hierarchy(root)
+        copy_rigs(root)

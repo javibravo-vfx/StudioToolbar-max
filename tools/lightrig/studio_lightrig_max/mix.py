@@ -292,7 +292,148 @@ class SceneMix:
         names = {r["rig"] for r in self.rows.values() if r["gid"] or r["status"] == "Classic"}
         return next(iter(names)) if len(names) == 1 and len(self.groups) <= 1 else ""
 
-    def activate(self, name):
+    def park_info(self, n, key, state, targets=None):
+        s = self.S
+        targets = set() if targets is None else targets
+        if s._undef(state):
+            raise ValueError(f"{n.name}: cannot read {key}.")
+        if hasattr(s.rt, "getPropertyController"):
+            ctrl = s.rt.getPropertyController(n, s.rt.Name(key))
+            if not s._undef(ctrl) and getattr(ctrl, "isAnimated", False):
+                raise ValueError(
+                    "Animated on/off switch on " + str(n.name) + ". Switch rigs in a separate scene."
+                )
+        info = dict(key=key, on=bool(state), hidden=bool(n.isNodeHidden), token=s.new_id())
+        target = s._get(n, "target")
+        if not s._undef(target) and handle(s, target) not in targets:
+            info["target"] = [handle(s, target), bool(target.isNodeHidden)]
+            targets.add(handle(s, target))
+        return info
+
+    def hide_node(self, n, h, info):
+        s = self.S
+        key = info["key"]
+        if "target" in info:
+            s._get(n, "target").isNodeHidden = True
+        s.set_tag(n, s.PARK, h + "/" + info["token"])
+        if not s.is_parked(n):
+            raise ValueError("Cannot mark " + str(n.name))
+        self.switch(n, key, False)
+        n.isNodeHidden = True
+
+    def next_setup(self):
+        parked = self.data.get("parked", {})
+        return next(
+            (
+                name
+                for name in reversed(parked)
+                if name and not name.startswith("@local") and parked[name].get("nodes")
+            ),
+            None,
+        )
+
+    def copy_plan(self, rows, name):
+        s = self.S
+        if not rows or name == self.active_name():
+            raise ValueError("Select lights and a different destination.")
+        parked = self.data.get("parked", {}).get(name)
+        version = None
+        occupied = {str(n.name).strip().casefold() for n in s.all_light_nodes()}
+        if parked is None:
+            version = self.latest(name)
+            lights = self.library(name, version)
+            self.validate_import(name, version, list(lights))
+            for light in lights.values():
+                occupied.add(light["name"].strip().casefold())
+        else:
+            for g in parked["groups"].values():
+                for r in g["items"].values():
+                    occupied.add(r["alias"].strip().casefold())
+
+        def reserve(base):
+            base = base.strip() or "Light"
+            result = base
+            index = 1
+            while any(
+                label.casefold() in occupied or not s._undef(s.rt.getNodeByName(label))
+                for label in (result, result + ".Target")
+            ):
+                result = f"{base}_copy_{index:02d}"
+                index += 1
+            occupied.update([result.casefold(), (result + ".Target").casefold()])
+            return result
+
+        return version, [reserve(r["name"]) for r in rows]
+
+    def copy_to_rig(self, rows, name, plan):
+        s = self.S
+        version, names = plan
+        if self.copy_plan(rows, name) != plan or (version and R.latest(self.root, name)[0] != version):
+            raise ValueError("Destination changed. Review the copy again.")
+        originals = [self.check_identity(r) for r in rows]
+        animate = getattr(s.pymxs, "animate", None)
+        with (
+            animate(False) if animate else nullcontext(),
+            transaction(s, self.data, "Copy lights to rig") as data,
+        ):
+            parked = data.setdefault("parked", {})
+            dest = parked.setdefault(name, dict(nodes={}, groups={}))
+            pending = []
+            if version:
+                # Preloading a copy destination is not a user activation. Prefer
+                # already visited rigs when Clear chooses where to return.
+                data["parked"] = {name: dest, **parked}
+                self.occupied.update(n.casefold() for n in names)
+                gid = self.insert(dest, name, version, list(self.library(name, version)), False)
+                newly = {r["handle"] for r in dest["groups"][gid]["items"].values()}
+                pending = [(n, None) for n in s.all_light_nodes() if handle(s, n) in newly]
+                if len(pending) != len(newly):
+                    raise ValueError("Could not load all destination lights.")
+            copies = {}
+            for row, node, alias in zip(rows, originals, names):
+                dup = s.rt.copy(node)
+                copies[handle(s, node)] = dup
+                target = s._get(node, "target")
+                if not s._undef(target) and (
+                    s._undef(s._get(dup, "target")) or s._get(dup, "target") == target
+                ):
+                    dup.target = s.rt.copy(target)
+                dup.name = alias
+                if str(dup.name) != alias:
+                    raise ValueError("Cannot assign name " + alias)
+                if not s._undef(s._get(dup, "target")):
+                    dup.target.name = alias + ".Target"
+                self.tag(dup, None, s.new_id(), None)
+                s.move_to_layer(dup, rig_layer(name))
+                pending.append((dup, self.logical(row) if row["gid"] else row["here"]))
+            for src in originals:
+                dup = copies[handle(s, src)]
+                for original, clone in [(src, dup), (s._get(src, "target"), s._get(dup, "target"))]:
+                    if s._undef(original) or s._undef(clone):
+                        continue
+                    parent = original.parent
+                    if not s._undef(parent) and handle(s, parent) in copies:
+                        clone.parent = copies[handle(s, parent)]
+                    elif not s._undef(parent) and s.is_light(parent):
+                        while not s._undef(parent) and s.is_light(parent):
+                            parent = parent.parent
+                        clone.parent = parent
+                    elif not s._undef(parent):
+                        clone.parent = parent
+            for node, source in pending:
+                h = handle(s, node)
+                key = power_key(s.read_light(node))
+                state = source["params"][key] if source else s._get(node, key)
+                info = self.park_info(node, key, state)
+                dest["nodes"][h] = info
+                self.hide_node(node, h, info)
+            for row, node in zip(rows, originals):
+                key = power_key(row["here"])
+                if bool(s._get(node, key)) != bool(row["here"]["params"][key]):
+                    raise ValueError("Copy shares its power control with " + row["name"])
+        return names
+
+    def activate(self, name, clearing=False):
         """Swap whole light sets without rebuilding live overrides, targets or controllers."""
         current = self.active_name()
         if current == name:
@@ -310,10 +451,10 @@ class SceneMix:
         # Instanced lights can share a controller. Snapshot every switch and target
         # before the first write. Only node identity must be stable here. Current
         # shading, transforms and intensity stay on the actual scene nodes.
-        snapshot = dict(groups=self.groups, nodes={})
+        snapshot = dict(groups={} if clearing else self.groups, nodes={})
         targets = set()
         for row in self.rows.values():
-            if not row["here"]:
+            if not row["here"] or (clearing and row["status"] != LOCAL):
                 continue
             here = row["here"]
             h = handle(s, here["_node"])
@@ -328,42 +469,28 @@ class SceneMix:
                 raise ValueError(f"{row['name']}: light identity changed. Refresh before switching.")
             key = power_key(here)
             state = s._get(n, key)
-            if s._undef(state):
-                raise ValueError(f"{n.name}: cannot read {key}.")
-            if hasattr(s.rt, "getPropertyController"):
-                ctrl = s.rt.getPropertyController(n, s.rt.Name(key))
-                if not s._undef(ctrl) and getattr(ctrl, "isAnimated", False):
-                    raise ValueError(
-                        "Animated on/off switch on " + str(n.name) + ". Switch rigs in a separate scene."
-                    )
-            info = dict(key=key, on=bool(state), hidden=bool(n.isNodeHidden), token=s.new_id())
-            snapshot["nodes"][h] = info
-            target = s._get(n, "target")
-            if not s._undef(target) and handle(s, target) not in targets:
-                info["target"] = [handle(s, target), bool(target.isNodeHidden)]
-                targets.add(handle(s, target))
+            snapshot["nodes"][h] = self.park_info(n, key, state, targets)
         animate = getattr(s.pymxs, "animate", None)
         with (
             animate(False) if animate else nullcontext(),
-            transaction(s, self.data, "Switch lighting") as data,
+            transaction(s, self.data, "Clear rig from scene" if clearing else "Switch lighting") as data,
         ):
             parked = data.setdefault("parked", {})
             if current in parked:
                 raise ValueError("Ambiguous active rig.")
-            for row in self.managed():
-                if row["here"]:
-                    s.move_to_layer(row["here"]["_node"], rig_layer(row["rig"]))
+            if clearing:
+                self.delete_rows(self.managed())
+                current = ""
+                while current in parked:
+                    current = "@local" if not current else current + "_"
+            else:
+                for row in self.managed():
+                    if row["here"]:
+                        s.move_to_layer(row["here"]["_node"], rig_layer(row["rig"]))
             for h, info in snapshot["nodes"].items():
                 n = nodes[h]
-                key = info["key"]
-                if "target" in info:
-                    s._get(n, "target").isNodeHidden = True
-                s.set_tag(n, s.PARK, h + "/" + info["token"])
-                if not s.is_parked(n):
-                    raise ValueError("Cannot mark " + str(n.name))
-                self.switch(n, key, False)
-                n.isNodeHidden = True
-            if self.live or self.groups:
+                self.hide_node(n, h, info)
+            if snapshot["nodes"] or snapshot["groups"]:
                 parked[current] = snapshot
             data["active"] = name
             data["groups"] = {}
@@ -546,6 +673,11 @@ class SceneMix:
 
     def clear_active(self):
         """Discard only the visible setup's managed lights. Parked setups are independent."""
+        next_name = self.next_setup()
+        if next_name:
+            layers = {rig_layer(r["rig"]) for r in self.managed()}
+            self.activate(next_name, clearing=True)
+            return self.cleanup_layers(layers)
         with transaction(self.S, self.data, "Clear rig from scene") as data:
             rows = self.managed()
             layers = {rig_layer(r["rig"]) for r in rows}

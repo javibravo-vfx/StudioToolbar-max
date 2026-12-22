@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.5.0
+- Light Rig returns to the previous loaded rig after Clear. Layer icons distinguish the active setup, hidden setups, mixed imports and publications.
+- Copy to rig previews unique names and adds independent local lights to another setup. An unloaded destination loads switched off. Save the .max to keep the copies and publish a version to share them.
+
 ## v4.4.0
 - The version picker replaces the primary instance without stacking copies. Fresh loads use latest. Restore rig resets the selected version directly, preserving the other setups.
 - Clear removes managed children first, preserves unrelated children and removes empty rig layers. Resolve light parents within their own instance when names overlap.

@@ -53,6 +53,99 @@ def buttons(dialog, layout, text):
     return ok
 
 
+def layer_icon(state):
+    if state == "Published only":
+        return QtGui.QIcon()
+    pix = QtGui.QPixmap(40, 40)
+    pix.setDevicePixelRatio(2)
+    pix.fill(Qt.transparent)
+    painter = QtGui.QPainter(pix)
+    try:
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        color = QtGui.QColor(
+            {"Active": "#57d4cf", "Off in scene": "#a2a2a2", "Imported in mix": "#e8bb67"}[state]
+        )
+        painter.setPen(QtGui.QPen(color, 1.5))
+        if state != "Off in scene":
+            painter.setBrush(color)
+        painter.drawPolygon(
+            QtGui.QPolygon([QtCore.QPoint(x, y) for x, y in [(2, 6), (10, 2), (18, 6), (10, 10)]])
+        )
+        for y in (10, 14):
+            painter.drawLine(2, y, 10, y + 4)
+            painter.drawLine(10, y + 4, 18, y)
+        if state == "Off in scene":
+            painter.setPen(QtGui.QPen(QtGui.QColor("#252525"), 4))
+            painter.drawLine(2, 18, 18, 2)
+            painter.setPen(QtGui.QPen(color, 1.6))
+            painter.drawLine(2, 18, 18, 2)
+    finally:
+        painter.end()
+    return QtGui.QIcon(pix)
+
+
+def setup_state(model, name):
+    if name == model.active_name():
+        return "Active"
+    if name in model.data.get("parked", {}):
+        return "Off in scene"
+    if any(row["rig"] == name and row["here"] for row in model.managed()):
+        return "Imported in mix"
+    return "Published only"
+
+
+def choose_copy(parent, model, rows):
+    parked = model.data.get("parked", {})
+    names = list(dict.fromkeys([*parked, *(model.S.R.list_rigs(model.root) if model.root else [])]))
+    names = [n for n in names if n and not n.startswith("@local") and n != model.active_name()]
+    if not names:
+        W.QMessageBox.information(parent, "Copy to rig", "No other rigs in this sequence.")
+        return
+    dlg = W.QDialog(parent)
+    dlg.setWindowTitle("Copy to rig")
+    box = W.QVBoxLayout(dlg)
+    dest = W.QComboBox()
+    for name in names:
+        dest.addItem(layer_icon(setup_state(model, name)), name, name)
+    box.addWidget(W.QLabel("Destination rig"))
+    box.addWidget(dest)
+    preview = tree(["Selected light", "Copy name"], [260])
+    box.addWidget(preview)
+    hint = W.QLabel()
+    hint.setWordWrap(True)
+    box.addWidget(hint)
+    ok = buttons(dlg, box, "Copy to rig")
+    plan = None
+
+    def update(*_):
+        nonlocal plan
+        preview.clear()
+        ok.setEnabled(False)
+        try:
+            plan = model.copy_plan(rows, dest.currentData())
+            for row, alias in zip(rows, plan[1]):
+                item = W.QTreeWidgetItem([row["name"], alias])
+                item.setToolTip(1, alias)
+                preview.addTopLevelItem(item)
+            action = (
+                f"Load v{plan[0]:03d} switched off." if plan[0] else "Keep the destination switched off."
+            )
+            hint.setText(
+                action
+                + " Add independent local copies. Save the .max to keep them. Publish version to share them."
+            )
+            ok.setEnabled(True)
+        except Exception as exc:
+            plan = None
+            hint.setText(str(exc))
+
+    dest.currentIndexChanged.connect(update)
+    update()
+    dlg.resize(590, 370)
+    if run_dialog(dlg) and plan:
+        return dest.currentData(), plan
+
+
 def choose(parent, model, change=False):
     rigs = model.S.R.list_rigs(model.root) if model.root else []
     if not rigs:
@@ -265,7 +358,9 @@ def build(Base, Classic, S, presentation):
                     event.ignore()
 
             self.rigs = RigChoice()
-            self.rigs.setToolTip("Switch all lighting. Right-click for rig and recovery actions.")
+            self.rigs.setToolTip(
+                "Teal: active  •  Gray: off in scene  •  Gold: imported in mix  •  No icon: published only. Right-click for rig actions."
+            )
             self.rigs.activated.connect(self.activate)
             self.rigs.setContextMenuPolicy(Qt.CustomContextMenu)
             self.rigs.customContextMenuRequested.connect(self.rig_menu)
@@ -693,12 +788,15 @@ def build(Base, Classic, S, presentation):
             self.rigs.clear()
             names = [self.cb_rig.itemText(i) for i in range(self.cb_rig.count())]
             for name in dict.fromkeys([active, *m.data.get("parked", {}), *names]):
+                state = setup_state(m, name)
                 self.rigs.addItem(
+                    layer_icon(state),
                     "Local lights" + str(name.count("_") or "")
                     if name.startswith("@local")
                     else name or "Scene mix",
                     name,
                 )
+                self.rigs.setItemData(self.rigs.count() - 1, state, Qt.ToolTipRole)
             self.rigs.setCurrentIndex(0)
             self.version_choices()
             self.cb_rig.setCurrentIndex(self.cb_rig.findText(active) if active else -1)
@@ -1121,6 +1219,7 @@ def build(Base, Classic, S, presentation):
             if all(r["here"] for r in rows):
                 add("Duplicate as local", "duplicate")
                 menu.addAction("Publish selected to rig…").triggered.connect(lambda: self.publish(rows))
+                menu.addAction("Copy to rig…").triggered.connect(lambda: self.copy_lights(rows))
                 menu.addAction("Copy to shots…").triggered.connect(
                     lambda: self._run(
                         "Copy", lambda: self._copy_to([dict(r, scene=r["here"]) for r in rows])
@@ -1152,6 +1251,24 @@ def build(Base, Classic, S, presentation):
             add("Remove from shot…", "remove")
             (menu.exec if hasattr(menu, "exec") else menu.exec_)(self.list.viewport().mapToGlobal(pos))
 
+        def copy_lights(self, rows):
+            if not self.valid():
+                return
+            model = self.model
+
+            def go():
+                result = choose_copy(self, model, rows)
+                if not result or not self.valid():
+                    return
+                name, plan = result
+                names = model.copy_to_rig(rows, name, plan)
+                self.refresh()
+                self.sum_lbl.setText(
+                    f"Copied {len(names)} light(s) to {name}. Switch rigs to review. Save the .max to keep them."
+                )
+
+            self._run("Copy to rig", go)
+
         def rig_action(self, clear=False):
             if not self.valid():
                 return
@@ -1171,8 +1288,10 @@ def build(Base, Classic, S, presentation):
                     count = sum(bool(r["here"]) for r in rows)
                     text = (
                         f"Remove {count} managed lights from this active setup, including temporary imports?\n\n"
-                        "Local lights, other hidden setups and published versions stay intact."
+                        "Local lights and published versions stay intact."
                     )
+                    if m.next_setup():
+                        text += f"\n\nActivate {m.next_setup()} and keep any local lights in a separate scene mix."
                 else:
                     if not version or version != self.versions.currentData() or name != m.active_name():
                         raise ValueError("The selected rig or version changed. Check the selector.")
@@ -1192,10 +1311,18 @@ def build(Base, Classic, S, presentation):
             result = self._run("Clear rig" if clear else "Restore rig", go)
             if result:
                 self.scope.setCurrentIndex(0)
+                if clear:
+                    self.status.setCurrentIndex(0)
+                    self.diff.setChecked(False)
+                    self.search.clear()
                 self.refresh()
                 self.sum_lbl.setText(
                     (
-                        "Cleared the active lighting setup. "
+                        (
+                            f"Activated {m.next_setup()}. "
+                            if m.next_setup()
+                            else "Cleared the active lighting setup. "
+                        )
                         + (" ".join(result) if isinstance(result, list) else "")
                     )
                     if clear

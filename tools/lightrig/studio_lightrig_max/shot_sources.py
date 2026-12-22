@@ -229,3 +229,15 @@ def apply(S,rig,rows,take,save=None):
     if failure is not None:
         raise RuntimeError(failure)
     return ["Shot lighting · %d applied, %d kept or skipped" % (len(take),len(rows)-len(take))]+log
+
+
+def remember_local(S,old,new,rows,take):
+    """Keep complete local lights before a source switch replaces their values."""
+    ids = {uid for uid,_,k,_,local in rows if (uid,k) in take and k!="@new" and
+           (local or old.get(FIELD,{}).get("by_id",{}).get(uid,old.get(FIELD,{}).get("default"))==FREE)}
+    if not ids:
+        return
+    live = [l for l in S.read_lights() if l["id"] in ids]
+    data = R.new_rig(old["name"],live)
+    S.record_links(data,live)
+    new[FIELD].setdefault("local_backup",{}).update({l["id"]:l for l in data["lights"]})

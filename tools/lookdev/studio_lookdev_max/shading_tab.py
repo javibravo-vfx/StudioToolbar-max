@@ -102,6 +102,10 @@ class ShadingTab(QtWidgets.QWidget):
         v = QtWidgets.QVBoxLayout(self); v.setContentsMargins(14, 12, 14, 10); v.setSpacing(6)
         row = QtWidgets.QHBoxLayout()
         self.shot_lbl = _label("", "title"); row.addWidget(self.shot_lbl); row.addStretch()
+        self.info_toggle = QtWidgets.QToolButton()
+        self.info_toggle.setText("Details")
+        self.info_toggle.setCheckable(True)
+        row.addWidget(self.info_toggle)
         self.badge = _label("", "badge"); row.addWidget(self.badge)
         v.addLayout(row)
         # asset
@@ -151,8 +155,12 @@ class ShadingTab(QtWidgets.QWidget):
         self.b_key.clicked.connect(lambda: self._switch_mode("key")); self.b_shot.clicked.connect(lambda: self._switch_mode("shot"))
         row.addWidget(self.b_key); row.addWidget(self.b_shot); row.addSpacing(10)
         self.mode_lbl = _label("", "dim", True); row.addWidget(self.mode_lbl, 1)
+        row.addStretch()
         v.addLayout(row)
         self.info_lbl = _label("", "dim", True); v.addWidget(self.info_lbl)
+        for detail in (self.mode_lbl,self.info_lbl):
+            detail.hide()
+            self.info_toggle.toggled.connect(detail.setVisible)
         self.xref_box = QtWidgets.QFrame()
         self.xref_box.setStyleSheet("QFrame { background: #2b2a20; border: 1px solid #6a5a24; border-radius: 3px; }"
                                     " QLabel { border: none; background: transparent; }")
@@ -176,7 +184,7 @@ class ShadingTab(QtWidgets.QWidget):
                                 "QTabBar::tab:selected { color: #e8e8e8; border-bottom: 2px solid #4ec9c9; } "
                                 "QTabBar::tab:hover:!selected { color: #d0d0d0; }")
         self.t_obj = self._tree(["Object", "Status", "Material  (this shot → the asset)"])
-        self.t_mat = self._tree(["Material", "Status", "Differs from the asset"], _MatTree)
+        self.t_mat = self._tree(["Material", "Status", "Differences","Source"], _MatTree)
         self.t_mat.setDragEnabled(True)
         self.t_mat.setDragDropMode(QtWidgets.QAbstractItemView.DragOnly)
         self.t_mat.setToolTip("Double-click: selects its objects · drag it out onto Max: opens it in the Material Editor "
@@ -196,9 +204,9 @@ class ShadingTab(QtWidgets.QWidget):
         self.tabs.addTab(self.t_obj, "Objects")
         controls = QtWidgets.QHBoxLayout()
         self.source = QtWidgets.QComboBox()
-        self.source.addItems(["Material source…","Key shot","Override · this shot"])
+        self.source.addItems(["Material source…","Key shot","Local · override","From shot…"])
         self.source.model().item(0).setEnabled(False)
-        self.source.setToolTip("Select materials on the pinned version. Key shot saves local edits before switching. Override restores them.")
+        self.source.setToolTip("Select materials on the pinned version. Key shot and From shot save local edits. Local restores them.")
         self.source.activated.connect(self._change_source)
         self.search = QtWidgets.QLineEdit()
         self.search.setClearButtonEnabled(True)
@@ -207,6 +215,29 @@ class ShadingTab(QtWidgets.QWidget):
         self.matches = QtWidgets.QPushButton("Select matches")
         self.matches.clicked.connect(self._select_matches)
         controls.addWidget(self.source)
+        self.find_row = QtWidgets.QLineEdit()
+        self.find_row.setPlaceholderText("Find materials or source…")
+        self.find_row.setClearButtonEnabled(True)
+        self.filter_row = QtWidgets.QComboBox()
+        self.filter_row.addItems(["All","Overrides","Updates","Missing"])
+        self.details = QtWidgets.QPushButton("Differences")
+        self.details.setCheckable(True)
+        self.details.setToolTip("Show or hide the differences column")
+        self.t_mat.header().moveSection(3,1)
+        self.t_mat.setColumnWidth(3,205)
+        self.t_mat.setColumnWidth(1,145)
+        self.t_mat.setColumnHidden(2,True)
+        self.details.toggled.connect(lambda on:self.t_mat.setColumnHidden(2,not on))
+        self.find_row.textChanged.connect(self._filter_list)
+        self.filter_row.currentIndexChanged.connect(self._filter_list)
+        controls.addWidget(self.find_row,1)
+        controls.addWidget(self.filter_row)
+        controls.addWidget(self.details)
+        self.link_update = QtWidgets.QPushButton()
+        self.link_update.clicked.connect(self._update_links)
+        self.link_update.hide()
+        self.pending = {}
+        controls.addWidget(self.link_update)
         controls.addWidget(self.search,1)
         controls.addWidget(self.matches)
         self.t_mat.itemSelectionChanged.connect(self._controls)
@@ -254,6 +285,9 @@ class ShadingTab(QtWidgets.QWidget):
 
     def _controls(self,*args):
         obj = self.tabs.currentIndex()==1
+        for w in (self.filter_row,self.find_row,self.details):
+            w.setVisible(not obj)
+        self.link_update.setVisible(not obj and bool(self.pending))
         self.search.setVisible(obj)
         self.matches.setVisible(obj)
         self.source.setVisible(not obj and self.mode=="shot")
@@ -262,23 +296,124 @@ class ShadingTab(QtWidgets.QWidget):
         states = {it.data(0,QtCore.Qt.UserRole+1) for it in rows}
         self.source.setCurrentIndex((states.pop() or 0) if len(states)==1 else 0)
 
-    def _change_source(self,index):
-        if not index or self._scene_changed() or not self.rig or self.mode!="shot":
-            return
+    def _filter_list(self,*args):
+        tree = self.t_mat
+        query = self.find_row.text().casefold().strip()
+        mode = self.filter_row.currentIndex()
+        blocked = tree.blockSignals(True)
+        try:
+            for i in range(tree.topLevelItemCount()):
+                item = tree.topLevelItem(i)
+                flags = item.data(0,QtCore.Qt.UserRole+2) or []
+                visible = (not mode or mode in flags) and query in " ".join(item.text(j) for j in (0,3,1)).casefold()
+                if not visible:
+                    item.setSelected(False)
+                item.setHidden(not visible)
+        finally:
+            tree.blockSignals(blocked)
+        self._controls()
+
+    def _source_ready(self):
+        return bool(not self._scene_changed() and self.ctx and self.mode=="shot" and
+                    self.rig and self.pinned==self.rig["version"])
+
+    def _share_selected(self):
         names = {it.text(0) for it in self.t_mat.selectedItems()}
-        if not names or self.pinned!=self.rig["version"]:
+        if not names or not self._source_ready():
+            return
+        if not self._ask("Publish shot materials", "Share %d local material(s) from %s? The asset stays unchanged." %
+                         (len(names),self.ctx["shot"])):
+            return
+        out = self._run("Share overrides",lambda:S.share_materials(self.ctx,self.rig,names,self._texture_root()))
+        if out:
+            self._report(["Published %s · v%03d for other shots"%(self.ctx["shot"],out[0])]+out[2])
+
+    def _change_source(self,index):
+        try:
+            if not index or not self._source_ready():
+                return
+            names = {it.text(0) for it in self.t_mat.selectedItems()}
+            if not names:
+                return
+            refs = {}
+            if index==3:
+                shots = [s for s in self.ctx["shots"] if s!=self.ctx["shot"] and
+                         os.path.isdir(os.path.join(S.source_root(self.ctx,s),R.safe_name(self._asset())))]
+                if not shots:
+                    self._warn("No shared overrides for this asset yet. Right-click local materials in another shot to publish them.")
+                    return
+                shot,ok = QtWidgets.QInputDialog.getItem(self,"Material source","From shot",shots,0,False)
+                if not ok:
+                    return
+                refs = self._run("Read shot",lambda:S.latest_materials(self.ctx,self._asset(),shot,names))
+                if refs is None:
+                    return
+                if names-set(refs):
+                    self._warn("No published override in %s for %s. Selection unchanged."%(shot,", ".join(sorted(names-set(refs)))))
+                    return
+            self._use_sources(names,index,refs)
+        finally:
+            self._controls()
+
+    def _use_sources(self,names,index,refs):
+        if not names or not self._source_ready():
             return
         def apply():
-            result = S.switch_source(self.rig,self.rig_path,self._shot_path(),names,index==2)
-            S.save_shot(self._shot_path(),self.rig,self._asset(),shot=self.ctx["shot"])
-            return result
-        out = self._run("Material source",apply)
-        if out:
-            self._report(out)
+            links = dict(self.rig.get(S.LINKS,{}))
+            if index==1:
+                for n in names:
+                    links.pop(n,None)
+            links.update(refs)
+            base = R.load_rig(self.rig_path) if self.rig.get(S.LINKS) else self.rig
+            target = S.compose_materials(self.ctx,base,links)
+            out = S.switch_source(self.rig,self.rig_path,self._shot_path(),names,index==2,
+                                  target=target,shot_name=self.ctx["shot"])
+            self.rig = target
+            return out
+        result = self._run("Material source",apply)
+        if result:
+            self._check_links()
+            self._report(result)
             for i in range(self.t_mat.topLevelItemCount()):
                 it = self.t_mat.topLevelItem(i)
-                it.setSelected(it.text(0) in names)
-        self._controls()
+                if not it.isHidden():
+                    it.setSelected(it.text(0) in names)
+            self._controls()
+
+    def _check_links(self):
+        self.pending = {}
+        links = (self.rig or {}).get(S.LINKS,{})
+        for shot in {r["shot"] for r in links.values()}:
+            names = {n for n,r in links.items() if r["shot"]==shot}
+            try:
+                latest = S.latest_materials(self.ctx,self._asset(),shot,names)
+                self.pending.update({n:r for n,r in latest.items() if r["version"]>links[n]["version"]})
+            except Exception as exc:
+                self._warn("Cannot check updates for %s. Pinned version kept. %s"%(shot,exc))
+        self.link_update.setVisible(bool(self.pending) and self.tabs.currentIndex()==0)
+        self.link_update.setEnabled(bool(self.rig and self.pinned==self.rig["version"]))
+        self.link_update.setText("Shot updates (%d)…"%len(self.pending))
+
+    def _update_links(self):
+        if not self._source_ready():
+            return
+        self._check_links()
+        if not self.pending:
+            self._refresh_diff()
+            return
+        current = self._run("Read overrides",lambda:S.read_asset(self._asset()))
+        if not current:
+            return
+        flat = current[1]
+        ovr = S.get_overrides(self._asset())["mats"]
+        self._conflicts = {n for n in self.pending if ovr.get(n) or
+                           (n in flat and any(R.mat_changes(self.rig["materials"][n],flat[n])))}
+        items = [(n,"%s · %s  v%03d → v%03d%s"%(n,r["shot"],self.rig[S.LINKS][n]["version"],r["version"],
+                  "  ·  local override" if n in self._conflicts else ""),True) for n,r in sorted(self.pending.items())]
+        skip = self._pick_update("Update linked materials · unchecked versions stay pinned",items)
+        if skip is not None:
+            names = set(self.pending)-skip
+            self._use_sources(names,3,{n:self.pending[n] for n in names})
 
     def _tree(self, headers, cls=None):
         t = (cls or QtWidgets.QTreeWidget)()
@@ -423,9 +558,26 @@ class ShadingTab(QtWidgets.QWidget):
         self.rig = None
         if self.rig_path:
             try:
-                self.rig = R.load_rig(self.rig_path)
+                base = R.load_rig(self.rig_path)
+                links = (R.load_shot_setup(self._shot_path()) or {}).get(S.LINKS,{}) if self.mode=="shot" else {}
+                self.rig = S.compose_materials(self.ctx,base,links)
             except Exception as e:  # noqa: BLE001
-                self.info_lbl.setText(f"Could not read {self.rig_path}: {e}")
+                self.t_mat.clear()
+                self.t_obj.clear()
+                self._check_links()
+                self._controls()
+                self._warn(f"Could not read {self.rig_path}: {e}")
+                return
+        self._check_links()
+        self.asset_updates = set()
+        versions = self._versions()
+        if self.mode=="shot" and self.rig and versions and versions[-1][0]>self.rig["version"]:
+            try:
+                latest = R.load_rig(versions[-1][1])
+                self.asset_updates = {c["id"] for c in R.rig_changes(self.rig,latest)
+                                      if c["kind"]=="material" and c["id"] not in self.rig.get(S.LINKS,{})}
+            except Exception as exc:
+                self.update_lbl.setToolTip(str(exc))
         if self.rig:
             src = self.rig.get("source") or {}
             self.info_lbl.setText(f"{len(self.rig['objects'])} objects  ·  {len(self.rig['materials'])} materials  ·  "
@@ -454,7 +606,7 @@ class ShadingTab(QtWidgets.QWidget):
         self.hint.setText(
             "Key shot: shade the asset here. Unpublished = differs from the latest version; Publish… makes it the "
             "asset for every shot. Right-click: select its objects." if key else
-            "Select materials to switch between Key shot and Override. Local edits stay in this shot. "
+            "Select materials to use Key shot, Local or From shot. Local edits stay in this shot. "
             "Right-click to publish a selection.")
         vers = self._versions()
         latest = vers[-1][0] if vers else None
@@ -522,15 +674,31 @@ class ShadingTab(QtWidgets.QWidget):
                 it = QtWidgets.QTreeWidgetItem([r["name"], text, det])
                 if kind == "m":
                     paths = ovr["mats"].get(r["name"],[])
-                    it.setData(0,QtCore.Qt.UserRole+1,2 if paths or r["status"] in ("changed","rebuild") else 1)
+                    name = r["name"]
+                    ref = (self.rig or {}).get(S.LINKS,{}).get(name)
+                    local = not key and bool(paths or r["status"] in ("changed","rebuild","new"))
+                    source = "%s v%03d"%(ref["shot"],ref["version"]) if ref else "Key shot"
+                    it.setText(3,("Local · "+source if ref else "Local") if local else source)
+                    it.setToolTip(3,it.text(3))
+                    it.setData(0,QtCore.Qt.UserRole+1,2 if local else 3 if ref else 1)
+                    flags = ([1] if local else [])+([2] if name in self.pending or name in getattr(self,"asset_updates",set()) else [])+([3] if r["status"]=="missing" else [])
+                    it.setData(0,QtCore.Qt.UserRole+2,flags)
                     if S.LOCAL_GRAPH in paths and r["status"]!="missing":
                         it.setText(1,"Override")
                         it.setText(2,"Local material · protected from Sync")
                         col = C_WARN
+                    if ref and text!="XRef" and r["status"]!="missing":
+                        if name in self.pending:
+                            it.setText(1,"Update available")
+                            col = C_WARN
+                        elif not local:
+                            it.setText(1,"Linked")
+                            col = "#7eb7ef"
+                    it.setToolTip(0,it.text(2))
                 it.setForeground(1, QtGui.QColor(col)); it.setToolTip(2, it.text(2))
                 it.setData(0, QtCore.Qt.UserRole, i)
                 tree.addTopLevelItem(it)
-        self._controls()
+        self._filter_list()
         self._filter_objects()
         sm, so = R.summary(self.d["materials"]), R.summary(self.d["objects"])
         bits = [f"{sm[k]} {l}" for k, l in (("changed", "changed"), ("rebuild", "maps changed"), ("override", "override"),
@@ -804,11 +972,14 @@ class ShadingTab(QtWidgets.QWidget):
         objs = [r["id"] for r in self._sel_rows(self.t_obj, self.d["objects"])] if on_obj else []
         if revert and not (mats or objs):
             self._warn("Select the materials or objects to revert."); return
-        if revert and not self._ask("Lookdev Rig · Revert", f"Put the asset's values (v{self.rig['version']:03d}) back on "
+        if revert and not self._ask("Lookdev Rig · Revert", "Restore the assigned source values on "
                                     f"{len(mats) + len(objs)} {'object(s)' if on_obj else 'material(s)'}?"):
             return
         recover = None
         if not revert and not mats and not objs:
+            filtered = self.search.text().strip() if on_obj else self.find_row.text().strip() or self.filter_row.currentIndex()
+            if filtered and not self._ask("Sync entire asset", "Nothing selected. Sync the whole asset, including hidden rows?"):
+                return
             plan = self._run("Check links", lambda: S.recovery_plan(self.rig))
             if plan is None:
                 return
@@ -855,6 +1026,9 @@ class ShadingTab(QtWidgets.QWidget):
         m = QtWidgets.QMenu(self)
         rows = self._sel_rows(tree, self.d["materials"] if tree is self.t_mat else self.d["objects"])
         nxt = (self._versions() or [(0, None)])[-1][0] + 1
+        if tree is self.t_mat and self.mode=="shot":
+            share = m.addAction("Publish overrides for other shots…",self._share_selected)
+            share.setEnabled(bool(rows and self.rig and self.pinned==self.rig["version"]))
         pub = [r for r in rows if r["status"] in ("changed", "override", "new", "rebuild")]
         act = m.addAction(f"Publish to the asset (v{nxt:03d})…",
                           lambda: self._publish_piece(materials=[r["name"] for r in pub] if tree is self.t_mat else None,
@@ -892,7 +1066,9 @@ class ShadingTab(QtWidgets.QWidget):
                                                            texture_root=self._texture_root()))
         if out:
             self.pinned = out[0]
-            self._save_shot(R.load_rig(out[1]))
+            published = R.load_rig(out[1])
+            published[S.LINKS] = {n:r for n,r in self.rig.get(S.LINKS,{}).items() if n not in (materials or ())}
+            self._save_shot(published)
             self._asset_changed()
             self._report(out[2])
 
@@ -910,6 +1086,15 @@ class ShadingTab(QtWidgets.QWidget):
         old_p = dict(vers).get(self.pinned)
         new = R.load_rig(latest_p)
         old = R.load_rig(old_p) if old_p else None
+        if self.rig is None:
+            self._warn("Refresh to load the current sources before updating.")
+            return
+        links = self.rig.get(S.LINKS,{})
+        if links:
+            pair = self._run("Read linked materials",lambda:(S.compose_materials(self.ctx,new,links),S.compose_materials(self.ctx,old,links)))
+            if not pair:
+                return
+            new,old = pair
         pending = S.get_overrides(self._asset())
         if old:
             current = self._run("Read shot",lambda:S.read_asset(self._asset()))
@@ -972,7 +1157,7 @@ class ShadingTab(QtWidgets.QWidget):
                 it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEnabled)
             lst.addItem(it)
         v.addWidget(lst)
-        v.addWidget(_label("Checked changes use the key shot. Unchecked items keep this shot’s version. Check a local override to replace it.", "dim", True))
+        v.addWidget(_label("Checked changes use the published source. Unchecked items keep this shot’s version. Check a local override to replace it.", "dim", True))
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
         if (dlg.exec() if hasattr(dlg, "exec") else dlg.exec_()) != QtWidgets.QDialog.Accepted:

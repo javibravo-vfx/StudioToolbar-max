@@ -763,13 +763,94 @@ def _cache_materials(path, materials):
             os.remove(tmp)
 
 
-def switch_source(rig, json_path, path, names, local):
+# Each shot publishes immutable .mat / JSON pairs. A link records the exact
+# publication for each material. There is no recursive evaluation of shots.
+LINKS = "material_sources"
+
+
+def source_root(ctx, shot):
+    if shot not in ctx["shots"]:
+        raise ValueError("Unknown source shot "+shot)
+    return os.path.join(ctx["project_root"], "_shot_materials", R.safe_name(ctx["seq"]), R.safe_name(shot))
+
+
+def share_materials(ctx, rig, names, textures=None):
+    asset = rig["name"]
+    rows, flat, live = read_asset(asset)
+    overrides = get_overrides(asset)["mats"]
+    chosen = {}
+    for name in names:
+        if name not in live or name not in rig["materials"] or is_xref_mtl(live[name]):
+            raise ValueError("Not an editable asset material: "+name)
+        if not overrides.get(name) and not any(R.mat_changes(rig["materials"][name],flat[name])):
+            raise ValueError("Choose a local override: "+name)
+        chosen[name] = flat[name]
+    if not chosen:
+        raise ValueError("Select local materials first.")
+    data = R.new_rig(asset,[],{},source={"shot":ctx["shot"],"base":rig["version"]})
+    data["materials"] = chosen
+    return _save_version(source_root(ctx,ctx["shot"]),data,live,textures)
+
+
+def latest_materials(ctx, asset, shot, names):
+    pending = set(names)
+    found = {}
+    for version,path in reversed(R.list_versions(source_root(ctx,shot),asset)):
+        data = R.load_rig(path)
+        if data["source"]["shot"]!=shot or data["name"]!=asset:
+            raise ValueError("Mismatched source: "+path)
+        for name in pending.intersection(data["materials"]):
+            found[name] = {"shot":shot,"version":version}
+            pending.remove(name)
+        if not pending:
+            break
+    return found
+
+
+def compose_materials(ctx, base, links):
+    if not base:
+        return base
+    out = dict(base,materials=dict(base["materials"]),material_sources=dict(links),_libraries={})
+    loaded = {}
+    for name,ref in links.items():
+        shot = ref["shot"]
+        if shot==ctx["shot"]:
+            raise ValueError("Cannot link this shot to itself.")
+        path = R.version_path(source_root(ctx,shot),base["name"],int(ref["version"]))
+        if path not in loaded:
+            loaded[path] = R.load_rig(path)
+        data = loaded[path]
+        if data["source"]["shot"]!=shot or data["name"]!=base["name"] or data["version"]!=ref["version"]:
+            raise ValueError("Wrong shot material version: "+path)
+        out["materials"][name] = data["materials"][name]
+        out["_libraries"][name] = R.matlib_path(path)
+    return out
+
+
+def material_library(rig,json_path,names=None):
+    by_path = {}
+    result = {}
+    default = R.matlib_path(json_path)
+    for name in (rig["materials"] if names is None else names):
+        path = rig.get("_libraries",{}).get(name,default)
+        if path not in by_path:
+            by_path[path] = load_matlib(path)
+        if name in by_path[path]:
+            result[name] = by_path[path][name]
+        elif path!=default:
+            raise IOError("Missing "+name+" in "+path)
+    if default not in by_path and names is None:
+        by_path[default] = load_matlib(default)
+    return dict(by_path.get(default,{}),**result)
+
+
+def switch_source(rig, json_path, path, names, local, target=None, shot_name=None):
     asset = rig["name"]
     objects,flat,live = read_asset(asset)
     ovr = get_overrides(asset)
     saved = _cache_path(path)
     library = load_matlib(saved) if local and os.path.isfile(saved) else (
-        {} if local else load_matlib(R.matlib_path(json_path)))
+        {} if local else material_library(target or rig,json_path,names))
     if local and os.path.isfile(saved) and not library:
         raise IOError("Cannot read "+saved)
     changes, backup = {}, {}
@@ -798,12 +879,14 @@ def switch_source(rig, json_path, path, names, local):
                 if name in changes:
                     _assign(row["_node"],changes[name],row["name"],name)
             set_overrides(asset,ovr)
+            if shot_name is not None:
+                save_shot(path,target or rig,asset,shot=shot_name)
         except Exception as exc:
             failure = str(exc)
             raise
     if failure is not None:
         raise RuntimeError(failure)
-    return ["%d material(s) using %s" % (len(names),"shot override" if local else "key shot")]
+    return ["Updated source for %d material(s)" % len(names)]
 
 
 def update_version(new, latest_p, path, changes, skip, shot_name, pending=None):
@@ -862,8 +945,9 @@ def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None, 
         ids = {row["id"] for row in rig["objects"]}
         if not any(get_tag(o, UP_ID) in ids for o in asset_nodes(asset)):
             raise ValueError("No matching Lookdev IDs. Clear row selection and use Sync to check the object names.")
+    if recover or rig.get("_libraries"):
+        lib = material_library(rig,json_path)
     if recover:
-        lib = load_matlib(R.matlib_path(json_path))
         required = {o["material"] for o in rig["objects"] if o["id"] in recover and o.get("material")}
         absent = required.difference(lib)
         if absent:
@@ -954,7 +1038,7 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
             ch, rebuild = [], True
         if rebuild or name in force:
             if lib is None:
-                lib = load_matlib(R.matlib_path(json_path))
+                lib = material_library(rig,json_path)
             new = lib.get(name)
             if new is None:
                 log.append("  ! %s: not in the published .mat" % name); continue
@@ -988,7 +1072,7 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
         m = have.get(target) if target else None
         if target and m is None:
             if lib is None:
-                lib = load_matlib(R.matlib_path(json_path))
+                lib = material_library(rig,json_path)
             m = lib.get(target)
             if m is not None:
                 have[target] = m
@@ -1018,6 +1102,12 @@ def save_shot(path, rig, asset, shot="", mode=R.SHOT):
     _cache_materials(path,{k:m for k,m in mats.items() if LOCAL_GRAPH in needed[k]})
     vals, assign = override_values(asset, objs, mats)
     data = R.make_shot_setup(rig, get_overrides(asset), vals, assign, shot=shot, mode=mode)
+    if mode==R.SHOT:
+        links = rig.get(LINKS)
+        if links is None:
+            links = (R.load_shot_setup(path) or {}).get(LINKS)
+        if links:
+            data[LINKS] = links
     # The shared writer rotates to .bak before saving. Keep the last pin on I/O failure.
     try:
         return R.save_shot_setup(path, data), data

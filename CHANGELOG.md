@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.9.0
+- Lookdev Rig · In Shot mode, right-click selected local materials to publish overrides for other shots. In another shot of the same sequence and asset, select materials and choose From shot… to load their published graphs. The master asset and object assignments stay separate.
+- Links pin each material version. Refresh and use Shot updates to choose which newer materials to take. Local edits start unchecked. Key shot and Local remain available, including multi-select and cached graph recovery.
+- Both rigs show Source and Status, search, filters and an optional Differences column. Details expands the header. Light Rig keeps the global selector and adds a Selected scope and previous local light restoration from the context menu.
+- With filters active, a full Sync with no selection asks before including hidden materials or lights.
+
 ## v3.8.0
 - Light Rig · In Shot mode, use Publish shot lights to share a version of a shot's lighting without changing the sequence rig. Only-in-this-shot lights and render settings stay local.
 - Pick Lighting source in a second shot using the same rig, or right-click selected lights to mix sources. Independent freezes the current lights. Circular links are blocked.

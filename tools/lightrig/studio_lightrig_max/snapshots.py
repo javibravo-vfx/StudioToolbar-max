@@ -91,7 +91,7 @@ def capture(s):
         units=s.units(),
         lights=lights,
         mix=data,
-        render=s.read_render(),
+        render=dict(s.read_render(), elements_active=s.elements_active()),
         settings={key: s._file_prop(key, "") for key in settings(s)},
     )
 
@@ -294,7 +294,10 @@ def restore(s, data, render=True):
             remap(s, work, nodes)
             if render:
                 r = data["render"]
+                s._dialog("commit")
                 s.write_render(s.RR.flat(r), log, r.get("renderer_class", ""))
+                s.set_elements_active(r.get("elements_active"))
+                s._dialog("update")
                 for k in settings(s):
                     s._set_file_prop(k, data["settings"].get(k, ""))
     except Exception:

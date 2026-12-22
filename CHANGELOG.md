@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.7.9
+- Light Rig controls the Render Elements master switch and pass flags in Preview, refreshes Render Setup and restores Final states. Set standard now includes Preview size by plate percentage, width or height. Sync render highlights pending settings in amber.
+
 ## v4.7.8
 - Lookdev Rig preloads detected shading rebuilds before scene undo and retains source libraries during assignment. Sync counts same-name replacements and logs graph differences, duplicate bindings on rebuild and shot cache verification.
 

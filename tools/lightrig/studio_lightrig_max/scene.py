@@ -1463,7 +1463,11 @@ def _final_view():
         snap = json.loads(_file_prop(UP_FINAL_SNAP, "{}") or "{}")
     except ValueError:
         snap = {}
-    sc.update(snap)
+    for k,v in snap.items():
+        if k.startswith(RR.PP) and k in sc:
+            sc[k] = dict(sc[k], enabled=v.get("enabled", True))
+        elif k == RR.RES or k.startswith(RR.RP):
+            sc[k] = v
     return sc
 
 
@@ -1474,7 +1478,8 @@ def sync_render(project, rig_render, quality=None, keys=None, revert=False, shot
     log = []
     q = quality or get_quality()
     owner = overscan_camera()
-    want = RR.expected(project, rig_render, q, res_owner=owner)
+    _dialog("commit")
+    want = RR.expected(project, rig_render, q, res_owner=owner, passes_off=get_preview_passes_off())
     if owner:
         log.append("  resolution: Overscan Modifier on %s drives it — not touched" % owner)
     if revert:
@@ -1495,6 +1500,7 @@ def sync_render(project, rig_render, quality=None, keys=None, revert=False, shot
         if restore:
             write_render(restore, log)
     set_quality(q)
+    _dialog("update")
     log.insert(0, "Render %s — %d pass(es) created, %d setting(s) set" % (q.capitalize(), created, changed))
     return created, changed, log
 
@@ -1545,13 +1551,119 @@ def tag_published(node, rig_name, ver):
     set_tag(node, UP_RIG, rig_name); set_tag(node, UP_VER, ver); set_overrides(node, [])
 
 
+# Kept inside the per-scene Final snapshot, never in project/rig settings.
+_MASTER = "@elements_active"
+_FLAGS = "@element_flags"
+
+
+def _dialog(action):
+    dialog = getattr(rt, "renderSceneDialog", None)
+    if dialog is not None and dialog.isOpen():
+        getattr(dialog, action)()
+
+
+def elements_active():
+    if not hasattr(rt, "maxOps"):
+        return None
+    return bool(_elements_mgr().GetElementsActive())
+
+
+def set_elements_active(active):
+    if active is None:
+        return
+    mgr = _elements_mgr()
+    mgr.SetElementsActive(bool(active))
+    if bool(mgr.GetElementsActive()) != bool(active):
+        raise RuntimeError("Render Elements Active did not change in Render Setup.")
+
+
+def _element_rows():
+    counts = {}
+    for el in _elements() if hasattr(rt, "maxOps") else []:
+        key = (_element_name(el), str(rt.classOf(el)))
+        counts[key] = counts.get(key, 0) + 1
+        yield el, (*key, counts[key])
+
+
+def _set_enabled(el, enabled):
+    if _get(el, "enabled") == enabled:
+        return
+    if not _set(el, "enabled", enabled) or _get(el, "enabled") != enabled:
+        raise RuntimeError("Cannot change render element: " + _element_name(el))
+
+
+def preview_elements(snap, off):
+    """Save the master switch and each element independently, including duplicate names."""
+    if _MASTER not in snap:
+        snap[_MASTER] = elements_active()
+    flags = {tuple(row[:3]):row[3] for row in snap.get(_FLAGS, [])}
+    rows = list(_element_rows())
+    seen = set()
+    duplicates = set()
+    for _, (name, _, _) in rows:
+        if name in seen:
+            duplicates.add(name)
+        seen.add(name)
+    for el, key in rows:
+        entry = {} if key[0] in duplicates else (snap.get(RR.PP + key[0]) or {})
+        enabled = _get(el, "enabled")
+        flags.setdefault(key, entry.get("enabled", True if _undef(enabled) else bool(enabled)))
+        if off:
+            _set_enabled(el, False)
+        elif _FLAGS in snap or entry:
+            _set_enabled(el, flags[key])
+    snap[_FLAGS] = [list(key)+[value] for key,value in flags.items()]
+    if snap[_MASTER] is not None:
+        set_elements_active(not off)
+
+
+def _restore_elements(snap):
+    flags = {tuple(row[:3]):row[3] for row in snap.get(_FLAGS, [])}
+    for el, key in _element_rows():
+        entry = snap.get(RR.PP + key[0]) or {}
+        value = flags.get(key, entry.get("enabled"))
+        if value is not None:
+            _set_enabled(el, value)
+    set_elements_active(snap.get(_MASTER))
+
+
+def _quality_write(label, fn):
+    # pymxs.undo may suppress an exception after rolling back.
+    failure = None
+    with pymxs.undo(True, "Light Rig · " + label):
+        try:
+            fn()
+        except Exception as exc:
+            failure = str(exc)
+            raise
+    if failure is not None:
+        raise RuntimeError(failure)
+    _dialog("update")
+
+
+def toggle_preview_passes(on):
+    if get_quality() == RR.PREVIEW:
+        _dialog("commit")
+        snap = json.loads(_file_prop(UP_FINAL_SNAP, "{}") or "{}")
+        if not on:
+            for k, v in RR.flat(read_render()).items():
+                if k.startswith(RR.PP):
+                    snap.setdefault(k, v)
+        _quality_write("Preview passes", lambda: preview_elements(snap, not on))
+        _set_file_prop(UP_FINAL_SNAP, json.dumps(snap))
+    set_preview_passes_off(not on)
+    return True
+
+
 def to_preview(project):
     """Final → Preview: the Preview profile on top of what the scene has now — the project's Preview size (a shot of
     its own size or with an Overscan Modifier: at the same ratio), settings, passes off unless this shot keeps them.
     What it replaces is kept in the scene, so Final puts back exactly what was there. Returns log."""
     log = []
     if get_quality() == RR.PREVIEW:
-        return ["Already in Preview"]
+        toggle_preview_passes(not get_preview_passes_off())
+        return ["Preview passes reapplied"]
+    _dialog("commit")
     pv = (project or {}).get("preview") or {}
     sc = RR.flat(read_render())
     snap, values = {}, {}
@@ -1563,13 +1675,14 @@ def to_preview(project):
         if RR.RP + k in sc:
             snap[RR.RP + k] = sc[RR.RP + k]
             values[RR.RP + k] = v
-    for k in [k for k in sc if k.startswith(RR.PP)] if get_preview_passes_off() else []:
-        if sc[k].get("enabled", True):
-            snap[k] = sc[k]
-            values[k] = dict(sc[k], enabled=False)
-    _set_file_prop(UP_FINAL_SNAP, json.dumps(snap))
-    with pymxs.undo(True, "Light Rig · Preview"):
+    off = get_preview_passes_off()
+    if off:
+        snap.update({k:v for k,v in sc.items() if k.startswith(RR.PP)})
+    def apply():
         write_render(values, log)
+        preview_elements(snap, off)
+    _quality_write("Preview", apply)
+    _set_file_prop(UP_FINAL_SNAP, json.dumps(snap))
     set_quality(RR.PREVIEW)
     log.insert(0, "Preview — %d setting(s) changed (Final puts them back)" % len(values))
     return log
@@ -1582,15 +1695,21 @@ def to_final():
         snap = json.loads(_file_prop(UP_FINAL_SNAP, "{}") or "{}")
     except ValueError:
         snap = {}
-    with pymxs.undo(True, "Light Rig · Final"):
-        write_render(snap, log)
+    _dialog("commit")
+    def apply():
+        write_render({k:v for k,v in snap.items() if k == RR.RES or k.startswith(RR.RP)}, log)
+        _restore_elements(snap)
+    _quality_write("Final", apply)
     _set_file_prop(UP_FINAL_SNAP, "{}")
     set_quality(RR.FINAL)
-    log.insert(0, "Final — %d setting(s) put back" % len(snap))
+    log.insert(0, "Final — %d setting(s) put back" % len(set(snap) - {_MASTER, _FLAGS}))
     return log
 
 
 def mark_final():
-    """Make these settings Final: the scene as it is now counts as Final (nothing is written)."""
+    """Keep current render settings but remove the temporary Preview pass mask."""
+    if get_quality() == RR.PREVIEW:
+        snap = json.loads(_file_prop(UP_FINAL_SNAP, "{}") or "{}")
+        _quality_write("Final passes", lambda: _restore_elements(snap))
     _set_file_prop(UP_FINAL_SNAP, "{}")
     set_quality(RR.FINAL)

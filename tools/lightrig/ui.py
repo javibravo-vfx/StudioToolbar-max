@@ -114,6 +114,8 @@ class LightRigRenderControls:
             scene = self.RR.flat(self.S.read_render())
             ovr = self.S.get_render_overrides()
         except Exception as e:
+            if hasattr(self, "sync_render_button"):
+                self._mark_render_sync(0)
             self.rsum_lbl.setText(f"Could not read the render settings: {e}"); self.rrows = []; return
         q = self._quality()
         try:
@@ -183,7 +185,20 @@ class LightRigRenderControls:
         parts = [f"{s[k]} {lbl}" for k, lbl in (("changed", "changed"), ("override", "override"), ("missing", "missing"),
                                                ("extra", "shot pass")) if s[k]]
         self.rsum_lbl.setText(f"{q.capitalize()}  ·  " + ("  ·  ".join(parts) if parts else "everything in step"))
-        self.tabs.setTabText(1, "Render" + (" ●" if (s["changed"] or s["missing"]) else ""))
+        pending = s["changed"] + s["missing"]
+        if q == "preview" and hasattr(self.S, "elements_active"):
+            try:
+                active = self.S.elements_active()
+            except Exception as exc:
+                self.rsum_lbl.setText(f"Cannot check Render Elements: {exc}")
+                active = None
+            if active is not None and (active == pv_off or (pv_off and any(
+                    k.startswith(self.RR.PP) and v.get("enabled",True) for k,v in scene.items()))):
+                pending = max(1, pending)
+                self.rsum_lbl.setText("Preview passes out of sync · Sync render to reapply")
+        self.tabs.setTabText(1, "Render" + (" ●" if pending else ""))
+        if hasattr(self, "sync_render_button"):
+            self._mark_render_sync(pending)
         self._show_quality()
 
     @staticmethod
@@ -212,7 +227,7 @@ class LightRigRenderControls:
         except Exception:
             pv_off = True
         self.chk_pv_passes.blockSignals(True); self.chk_pv_passes.setChecked(not pv_off); self.chk_pv_passes.blockSignals(False)
-        self.chk_pv_passes.setToolTip("Ticked: Preview keeps every pass on, so comp can try them. Unticked: Preview "
+        self.chk_pv_passes.setToolTip("Ticked: Preview uses the enabled passes. Unticked: Preview "
                                       "renders without passes (the first renders). Remembered per shot")
         if hasattr(self, "proj_line"):
             fdesc = f"Final {self.RR.describe_size(prj.get('final'))} → {fr[0]}×{fr[1]}" if fr else ""
@@ -257,17 +272,12 @@ class LightRigRenderControls:
 
     def _pv_passes_toggled(self, on):
         """Passes on / off in Preview, for this shot. In Preview it applies right away."""
-        try:
-            prev = self._quality() == "preview"
-            if prev:
-                self.S.to_final()
-            self.S.set_preview_passes_off(not on)
-            if prev:
-                self.S.to_preview(self.project)
-        except Exception as e:
-            print(f"[Light Rig] {e}")
-        self._save_shot(); self._show_quality(); self._refresh_render()
-        self.sum_lbl.setText("Preview keeps the passes on in this shot" if on else "Preview turns the passes off in this shot")
+        applied = self._run("Preview passes", lambda: self.S.toggle_preview_passes(on))
+        self._show_quality()
+        self._refresh_render()
+        if applied:
+            self._save_shot()
+            self.sum_lbl.setText("Preview uses enabled passes" if on else "Preview renders without passes")
 
     def _size_picker(self, plate_of, spec):
         """A row to choose a size against the plate. plate_of(): the plate now. Returns (layout, get_spec, update)."""
@@ -299,6 +309,7 @@ class LightRigRenderControls:
             r = self.RR.size_from(plate_of(), get_prev[0])
             if r:
                 set_spec(self.RR.spec_for(plate_of(), r, ("pct", "width", "height")[i]))
+                get_prev[0] = get()
         get_prev = [dict(spec)]
         def track(*_):
             get_prev[0] = get(); update()
@@ -344,9 +355,9 @@ class LightRigRenderControls:
 
     def _set_quality(self, q):
         cur = self._quality()
-        if q == cur:
+        if q == cur and q != "preview":
             self._show_quality(); return
-        if q == "preview" and not (self.project or {}).get("preview"):
+        if q == "preview" and cur != q and not (self.project or {}).get("preview"):
             QtWidgets.QMessageBox.information(self, "Light Rig · Preview",
                 "The project has no Preview profile yet.\n\nSet the scene up as you want previews (lower resolution, "
                 "sampling, passes off) and use Project › Make these settings Preview.")
@@ -366,10 +377,11 @@ class LightRigRenderControls:
         return d
 
     def _standard_dialog(self, sc_res, n_passes):
-        """Plate + Final size for the project standard. Returns (plate, final spec) or None."""
+        """Plate, Final and Preview sizes. Preserve existing Preview renderer settings."""
+        preview = ((self.project or {}).get("preview") or {}).get("size") or {"by":"pct","value":50}
         if getattr(self, "_test_standard", None):                  # offline tests
-            pl, f = self._test_standard
-            return pl, (f if isinstance(f, dict) else {"by": "pct", "value": f})
+            pl, f, *pv = self._test_standard
+            return pl, (f if isinstance(f, dict) else {"by": "pct", "value": f}), (pv[0] if pv else preview)
         prj = self.project or {}
         plate = list(prj.get("plate") or [3840, 2160, 1.0])
         final = prj.get("final") or (self.RR.spec_for(plate, sc_res, "width") if sc_res else {"by": "pct", "value": 50})
@@ -390,6 +402,11 @@ class LightRigRenderControls:
         sw.valueChanged.connect(refresh); sh.valueChanged.connect(refresh)
         v.addWidget(self._hint("The size every shot renders at — 50%, 2500 wide… keeping the plate's aspect. A shot with an "
                                "undistort or an Overscan Modifier keeps its own size."))
+        v.addWidget(self.label("Preview render", "field_lbl"))
+        prow, get_preview, refresh_preview = self._size_picker(lambda: [sw.value(), sh.value(), 1.0], preview)
+        v.addLayout(prow)
+        sw.valueChanged.connect(refresh_preview); sh.valueChanged.connect(refresh_preview)
+        v.addWidget(self._hint("Both sizes use the plate aspect ratio. Preview percentages refer to the original plate."))
         v.addWidget(self._hint(f"Standard passes from this scene: {n_passes} (Light Selects stay with each rig). "
                                "The current standard is kept as project.json.bak."))
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
@@ -397,7 +414,7 @@ class LightRigRenderControls:
         dlg.resize(640, dlg.sizeHint().height())
         if (dlg.exec() if hasattr(dlg, "exec") else dlg.exec_()) != QtWidgets.QDialog.Accepted:
             return None
-        return [sw.value(), sh.value(), float(plate[2] if len(plate) > 2 else 1.0)], get()
+        return [sw.value(), sh.value(), float(plate[2] if len(plate) > 2 else 1.0)], get(), get_preview()
 
     def _make_standard(self):
         return self._as_final(self._make_standard_final)
@@ -411,14 +428,15 @@ class LightRigRenderControls:
         got = self._standard_dialog(sc.get("resolution"), n)
         if not got:
             return
-        plate, fspec = got
+        plate, fspec, pspec = got
         new = self.RR.project_from_scene(sc, self.project, plate=plate, final=fspec)
+        new["preview"] = dict(new.get("preview") or {}, size=pspec)
         self.RR.save_project(d, new)
         self.project = self.RR.load_project(d)
         fr = self.RR.final_res(self.project)
         self._show_quality(); self._refresh_render()
         self.sum_lbl.setText(f"Project standard saved — plate {plate[0]}×{plate[1]}, Final {self.RR.describe_size(fspec)} ({fr[0]}×{fr[1]}), "
-                             f"{len(new['passes'])} pass(es)")
+                             f"Preview {self.RR.describe_size(pspec)}, {len(new['passes'])} pass(es)")
 
     def _make_preview(self):
         d = self._project_dir()
@@ -476,10 +494,13 @@ class LightRigRenderControls:
                 self.S.write_render({self.RR.RES: pres}, [])
             if final_size:
                 snap[self.RR.RES] = list(final_size)
+            self.S._quality_write("Preview passes", lambda: self.S.preview_elements(snap, self.S.get_preview_passes_off()))
             self.S._set_file_prop(self.S.UP_FINAL_SNAP, json.dumps(snap))
             self.S.set_quality("preview")
         except Exception as e:
-            print(f"[Light Rig] {e}")
+            QtWidgets.QMessageBox.warning(self, "Light Rig", f"Profile saved but Preview could not be applied: {e}")
+            self._show_quality()
+            return
         self._show_quality(); self._refresh_render()
         self.sum_lbl.setText(f"Preview profile saved for the project — {pr[0]}×{pr[1]}")
 
@@ -508,8 +529,9 @@ class LightRigRenderControls:
                     print(f"[Light Rig] {e}")
         try:
             self.S.mark_final()
-        except Exception:
-            pass
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Light Rig", f"Cannot restore Final passes: {exc}")
+            return
         self._save_shot()
         self._show_quality(); self._refresh_render()
         self.sum_lbl.setText("These settings are Final" + (" — Publish to give them to every shot" if self.mode == "key" else

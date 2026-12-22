@@ -775,6 +775,11 @@ def build(Base, Classic, S, presentation):
                     except OSError as exc:
                         self.sum_lbl.setText(str(exc))
 
+                elif (self.model and self.tabs.currentIndex() == 1 and not self.rtree.selectedItems()
+                      and not W.QApplication.activePopupWidget() and not W.QApplication.activeModalWidget()):
+                    # Compare on return from Render Setup without interrupting partial selections.
+                    self._refresh_render()
+
         def _build_project_page(self, layout):
             page = W.QWidget()
             stack = W.QVBoxLayout(page)
@@ -824,7 +829,7 @@ def build(Base, Classic, S, presentation):
                 self.flat_button(
                     "Set standard…",
                     self._make_standard,
-                    "Set the plate, Final size and standard passes from this scene.",
+                    "Set the plate, Final and Preview sizes, and standard passes.",
                 ),
             )
             field(render, 2, "Final", self.flat_button("Use scene as Final…", self._make_final))
@@ -936,9 +941,23 @@ def build(Base, Classic, S, presentation):
             row.addWidget(self.render_source, 1)
             self.render_source.currentIndexChanged.connect(self._source_changed)
             row.addWidget(self.flat_button("Revert selected…", lambda: self._apply_render(True)))
-            row.addWidget(self.main_button("Sync render…", lambda: self._apply_render(False)))
+            self.sync_render_button = self.main_button("Sync render…", lambda: self._apply_render(False))
+            self._normal_sync_style = self.sync_render_button.styleSheet()
+            row.addWidget(self.sync_render_button)
             self.tabs.widget(1).layout().insertLayout(0, row)
             self.tabs.currentChanged.connect(self._page_changed)
+
+        def _mark_render_sync(self, pending):
+            button = self.sync_render_button
+            button.setText("●  Sync render…" if pending else "Sync render…")
+            button.setToolTip("Render settings differ. Sync keeps shot overrides." if pending else
+                              "Sync settings from the project and selected rig.")
+            button.setStyleSheet("""
+                QPushButton { background:#ffb454; color:#251808; border:1px solid #ffd291;
+                              border-radius:3px; font-weight:700; padding:4px 12px; }
+                QPushButton:hover { background:#ffcc85; }
+                QPushButton:pressed { background:#dd9438; }
+            """ if pending else self._normal_sync_style)
 
         def _refresh_render(self):
             if not self.source_error:
@@ -1004,6 +1023,7 @@ def build(Base, Classic, S, presentation):
                                     ]
                     self.rig = rig
                 except Exception as exc:
+                    self._mark_render_sync(0)
                     self.source_error = str(exc)
                     self.rsum_lbl.setText(self.source_error)
                     return

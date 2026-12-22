@@ -233,6 +233,39 @@ def interface(root):
         "preview": {"size": {"by": "pct", "value": 50}},
     }
     old = copy.deepcopy(props[mix.KEY])
+    # Real Qt controls against a fake Render Setup with two same-name passes.
+    from unittest.mock import patch
+    elements = [NS(elementName=name, enabled=flag) for name,flag in
+                (("AO", True), ("AO", False), ("Shot Light Select", True))]
+    events = []
+    manager = NS(active=True, NumRenderElements=lambda: len(elements), GetRenderElement=elements.__getitem__,
+                 SetElementsActive=lambda on: setattr(manager,"active",on), GetElementsActive=lambda:manager.active)
+    dialog = NS(isOpen=lambda:True, commit=lambda:events.append("commit"), update=lambda:events.append("update"))
+    with patch.object(rt,"maxOps",NS(GetCurRenderElementMgr=lambda:manager),create=True), \
+            patch.object(rt,"renderSceneDialog",dialog,create=True):
+        p.btn_prev.click()
+        assert not manager.active and not any(el.enabled for el in elements)
+        assert events==["commit","update"]
+        p.chk_pv_passes.click()
+        assert manager.active and [e.enabled for e in elements]==[True,False,True]
+        p.chk_pv_passes.click()
+        assert not manager.active and not any(el.enabled for el in elements)
+        manager.active=True
+        p._refresh_render()
+        assert "●" in p.sync_render_button.text()
+        p.btn_prev.click()
+        assert not manager.active
+        p.btn_final.click()
+        assert manager.active and [e.enabled for e in elements]==[True,False,True]
+        manager.active=False
+        p.chk_pv_passes.click()
+        assert not manager.active
+        p.btn_prev.click()
+        assert manager.active
+        p.btn_final.click()
+        assert not manager.active
+        p.chk_pv_passes.click()
+    print("PASS pass master, mixed duplicate flags, Preview reapply, Final and open Render Setup")
     p.btn_prev.click()
     assert p.btn_prev.isChecked() and scene["resolution"][:2] == [960, 540]
     p.chk_pv_passes.click()
@@ -255,6 +288,8 @@ def interface(root):
     assert p.btn_final.isChecked() and scene["resolution"][:2] == [1920, 1080]
     p.tabs.setCurrentIndex(1)
     scene["resolution"] = [1280, 720, 1.0]
+    p._refresh_render()
+    assert "●" in p.sync_render_button.text() and "#ffb454" in p.sync_render_button.styleSheet()
     p._test_confirm = "cancel"
     p._apply_render(False)
     assert scene["resolution"][:2] == [1280, 720]
@@ -262,6 +297,28 @@ def interface(root):
     p._apply_render(False)
     assert scene["resolution"][:2] == [1920, 1080]
     assert props[mix.KEY] == old
+    assert "●" not in p.sync_render_button.text()
+    def edit_sizes():
+        dialog = W.QApplication.activeModalWidget()
+        sizes = dialog.findChildren(W.QDoubleSpinBox)
+        units = [cb for cb in dialog.findChildren(W.QComboBox) if cb.itemText(0)=="% of the plate"]
+        if len(sizes)!=2 or len(units)!=2:
+            dialog.reject()
+            return
+        units[1].setCurrentIndex(1)
+        sizes[1].setValue(720)
+        units[1].setCurrentIndex(2)
+        units[1].setCurrentIndex(0)
+        sizes[1].setValue(37.5)
+        dialog.accept()
+    p.ctx.update(project="Demo",project_dir=root)
+    p.project["preview"]["renderer"]={"samples":3}
+    p.project["schema"]=L.RR.PROJECT_SCHEMA
+    QtCore.QTimer.singleShot(0, edit_sizes)
+    p._make_standard()
+    assert L.RR.preview_res(p.project)[:2]==[720,404], p.project
+    assert p.project["preview"]["renderer"]=={"samples":3}
+    assert L.RR.final_res(p.project)[:2]==[1920,1080]
     p.tabs.setCurrentIndex(0)
     print("PASS integrated Render, Project and Preview/Final round trip")
     assert p.list.topLevelItemCount() == len(nodes)

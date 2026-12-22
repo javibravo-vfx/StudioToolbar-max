@@ -429,8 +429,10 @@ def build(Base, Classic, S, presentation):
             self.scope.currentIndexChanged.connect(self.filter)
             self.status.currentIndexChanged.connect(self.filter)
             self.diff.toggled.connect(self.filter)
-            self.select = W.QCheckBox("Select in scene")
+            self.select = W.QCheckBox("Sync selection")
+            self.select.setToolTip("Match selection between the viewport and visible lights in the list.")
             self.select.setChecked(self.cfg.get("select", True))
+            self.select.toggled.connect(self.follow_selection)
             self.list.itemSelectionChanged.connect(self.selection)
             self.summary = self.label("", "hint")
             line(body, self.summary, None, self.select)
@@ -472,6 +474,11 @@ def build(Base, Classic, S, presentation):
                 return
             ref = weakref.ref(self)
 
+            def selection_changed(event, handles):
+                panel = ref()
+                if panel is not None and panel._callback is not None:
+                    panel.follow_selection()
+
             def changed(event, handles):
                 panel = ref()
                 if panel is None or panel._callback is None or panel._busy:
@@ -488,6 +495,7 @@ def build(Base, Classic, S, presentation):
                 self._callback = S.rt.NodeEventCallback(
                     mouseUp=True,
                     delay=180,
+                    selectionChanged=selection_changed,
                     controllerOtherEvent=changed,
                     controllerStructured=changed,
                     modelOtherEvent=changed,
@@ -496,6 +504,7 @@ def build(Base, Classic, S, presentation):
                     layerChanged=changed,
                     propertiesOtherEvent=changed,
                 )
+                self.follow_selection()
             except Exception as exc:
                 print("[Light Rig] Automatic override detection unavailable. Use Refresh.", exc)
 
@@ -1117,6 +1126,15 @@ def build(Base, Classic, S, presentation):
             item.setForeground(3, QtGui.QColor(col))
 
         def filter(self, *_):
+            blocked = self.list.blockSignals(True)
+            try:
+                self._filter_rows()
+            finally:
+                self.list.blockSignals(blocked)
+            if not blocked:
+                self.follow_selection()
+
+        def _filter_rows(self):
             if not self.model:
                 return
             query = self.search.text().strip().casefold()
@@ -1163,6 +1181,35 @@ def build(Base, Classic, S, presentation):
                 for i in self.list.selectedItems()
                 if not i.isHidden()
             ]
+
+        def follow_selection(self, *_):
+            if (
+                not self.model
+                or self._busy
+                or not self.select.isChecked()
+                or not self.isVisible()
+                or self.tabs.currentIndex() != 0
+            ):
+                return
+            # Compare live node handles, including locals with duplicate names.
+            # Never send the filtered subset back to Max (mixed geometry/light picks).
+            blocked = self.list.blockSignals(True)
+            try:
+                selected = {int(n.handle) for n in getattr(S.rt, "selection", ())}
+                first = None
+                for uid, item in self._items.items():
+                    here = self.model.rows[uid]["here"]
+                    match = bool(here and not item.isHidden() and int(here["_node"].handle) in selected)
+                    if match and first is None:
+                        first = item
+                    if item.isSelected() != match:
+                        item.setSelected(match)
+                if first is not None:
+                    self.list.scrollToItem(first)
+            except Exception as exc:
+                print("[Light Rig] Viewport selection:", exc)
+            finally:
+                self.list.blockSignals(blocked)
 
         def selection(self):
             if self.model and self.select.isChecked():

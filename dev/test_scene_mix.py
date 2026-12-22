@@ -357,6 +357,38 @@ def interface(root):
     cb = p._callback
     assert cb and cb.mouseUp and cb.delay > 0
     live = L.scene_light_nodes()
+    sent = []
+    old_select = rt.select
+    rt.select = sent.append
+    try:
+
+        def pick(*objects):
+            rt.selection = objects
+            cb.selectionChanged(None, [])
+
+        pick(live[1])
+        assert [r["here"]["_node"] for r in p.selected()] == [live[1]]
+        pick(live[0], live[1], NS(handle=-1))
+        assert len(p.selected()) == 2
+        p.search.setText("not available")
+        assert not p.selected()
+        p.search.clear()
+        assert len(p.selected()) == 2 and not sent
+        pick()
+        assert not p.selected() and not sent
+        p.select.setChecked(False)
+        pick(live[0])
+        assert not p.selected()
+        p.select.setChecked(True)
+        assert len(p.selected()) == 1 and not sent
+        p.list.clearSelection()
+        p.list.topLevelItem(1).setSelected(True)
+        assert len(sent) == 1
+        pick()
+    finally:
+        rt.select = old_select
+        del rt.selection
+    print("PASS viewport selection, multi-select, filters, no feedback and opt-out")
     live[0].multiplier = 123.0
     read_light = L.read_light
     seen = []

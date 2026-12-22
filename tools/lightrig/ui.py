@@ -509,7 +509,7 @@ class LightRigDialog(StmToolDialog):
             name = self.R.safe_name(self.cb_rig.currentText())
             self.rows = self.R.diff({"name": name, "lights": []}, lights)
         else:
-            self.rows = self.R.diff(self.rig, lights)
+            self.rows = self.S.placement_diff(self.rig, lights)
         self._drop_excluded()
         # Shot mode, compared with the pinned version: what differs is this shot's — an override on its own
         if self.mode == "shot" and self.rig and self.pinned and int(self.rig.get("version", 0)) == self.pinned:
@@ -517,7 +517,7 @@ class LightRigDialog(StmToolDialog):
             if auto:
                 try:
                     self.S.keep_overrides(auto)
-                    self.rows = self.R.diff(self.rig, self.S.read_lights())
+                    self.rows = self.S.placement_diff(self.rig, self.S.read_lights())
                     self._drop_excluded()
                     self._save_shot()
                 except Exception as e:
@@ -1270,6 +1270,12 @@ class LightRigDialog(StmToolDialog):
             ("back to the rig" if not key else "go into the next Publish, on the rig's layer") if to_rig else
             ("only in the key shot — Publish leaves them out" if key else "only in this shot now")))
 
+    def _restore_lights(self, ids, group):
+        out = self._run("Restore lights",lambda:self.S.restore_group(self.rig, ids, group))
+        if out:
+            self._save_shot()
+            self._report(out)
+
     def _lights_menu(self, pos):
         rows = [r for r in self._selected_rows() if r.get("scene")]
         m = self._menu()
@@ -1278,6 +1284,13 @@ class LightRigDialog(StmToolDialog):
         pub = [r for r in rows if r["status"] in ("untracked", "override", "changed")]
         a = m.addAction(f"Publish to the rig {name} (v{nxt:03d})…", lambda: self._publish_piece(lights=pub))
         a.setEnabled(bool(pub) and self.rig is not None and self.mode == "shot")
+        ids = {r["id"] for r in rows if r.get("rig") and not r["scene"].get("shot_only")}
+        if ids and self.rig:
+            sub = m.addMenu("Restore from key shot · v%03d" % self.rig["version"])
+            for label, group in (("Position, rotation and link","pose"), ("Use published root","root"),
+                                 ("Intensity","intensity"), ("Other light properties","properties"),
+                                 ("Layer","layer")):
+                sub.addAction(label,lambda checked=False,g=group:self._restore_lights(ids,g))
         b = m.addAction("Copy to shots…", lambda: self._copy_to(rows))
         b.setEnabled(bool(rows) and bool(self.ctx))
         m.addSeparator()
@@ -1315,7 +1328,11 @@ class LightRigDialog(StmToolDialog):
                 break
         scene_lights = {d["id"]: d for d in self.S.read_lights() if d.get("id")}
         picked = [scene_lights[r["scene"]["id"]] for r in lights if r["scene"].get("id") in scene_lights]
+        for source in picked:
+            if source.get("layer","").casefold()==(self.R.LAYER_PREFIX+base["name"]+"_shot").casefold():
+                source["layer"] = self.R.LAYER_PREFIX+base["name"]
         new = self.R.rig_with_lights(base, picked)
+        self.S.record_links(new,picked)
         sc = self.RR.flat(self.S.read_render()) if not rkeys else self._as_final(lambda: self.RR.flat(self.S.read_render()))
         if rkeys:
             new["render"] = self.RR.look_with(base.get("render"), sc, rkeys)
@@ -1344,7 +1361,9 @@ class LightRigDialog(StmToolDialog):
             for d in self.S.read_lights():
                 if d.get("id") in {x["id"] for x in picked}:
                     self.S.tag_published(d["_node"], name, ver)
-                    self.S.make_global(d["_node"], name)          # the rig's now: off the _shot layer
+                    self.S.make_global(d["_node"], name)
+                    published = next(x for x in picked if x["id"]==d["id"])
+                    self.S.move_to_layer(d["_node"],published.get("layer"))
                 elif (d.get("rig") or "").lower() == name.lower():
                     self.S.set_tag(d["_node"], self.S.UP_VER, ver)
             if rkeys:

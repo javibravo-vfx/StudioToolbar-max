@@ -732,7 +732,128 @@ def _relink(rig, approved, log, saved):
     log.extend("  ! skipped ambiguous or protected object: " + name for name in skipped)
 
 
-def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None, recover=None):
+LOCAL_GRAPH = "@shot_material"
+
+
+def _cache_path(path):
+    return os.path.splitext(path)[0] + "_overrides.mat"
+
+
+def _cache_materials(path, materials):
+    """One shot-side library, saved atomically. Never touch the publish."""
+    if not materials:
+        return
+    dest = _cache_path(path)
+    old = load_matlib(dest) if os.path.isfile(dest) else {}
+    if not old and os.path.isfile(dest):
+        raise IOError("Cannot read " + dest)
+    old.update(materials)
+    folder = os.path.dirname(dest)
+    os.makedirs(folder, exist_ok=True)
+    lib = rt.materialLibrary()
+    for m in old.values():
+        rt.append(lib,m)
+    tmp = os.path.join(folder,uuid.uuid4().hex+".mat")
+    try:
+        if rt.saveTempMaterialLibrary(lib,tmp) is False or not set(old).issubset(load_matlib(tmp)):
+            raise IOError("Cannot verify local materials in " + folder)
+        os.replace(tmp,dest)
+    finally:
+        if os.path.isfile(tmp):
+            os.remove(tmp)
+
+
+def switch_source(rig, json_path, path, names, local):
+    asset = rig["name"]
+    objects,flat,live = read_asset(asset)
+    ovr = get_overrides(asset)
+    saved = _cache_path(path)
+    library = load_matlib(saved) if local and os.path.isfile(saved) else (
+        {} if local else load_matlib(R.matlib_path(json_path)))
+    if local and os.path.isfile(saved) and not library:
+        raise IOError("Cannot read "+saved)
+    changes, backup = {}, {}
+    for name in names:
+        if name not in live or name not in rig["materials"] or is_xref_mtl(live[name]):
+            raise ValueError("Select linked, editable materials. Check " + name)
+        keys = ovr["mats"].get(name,[])
+        changed, rebuild = R.mat_changes(rig["materials"][name],flat[name])
+        if local:
+            if LOCAL_GRAPH not in keys and not (changed or rebuild) and name in library:
+                changes[name] = library[name]
+            ovr["mats"][name] = [LOCAL_GRAPH]
+        else:
+            if name not in library:
+                raise ValueError("Missing in the published .mat: "+name)
+            if keys or changed or rebuild:
+                backup[name] = live[name]
+            changes[name] = library[name]
+            ovr["mats"].pop(name,None)
+    _cache_materials(path,backup)
+    failure = None
+    with pymxs.undo(True,"Lookdev Rig - Material source"):
+        try:
+            for row in objects:
+                name = row["material"]
+                if name in changes:
+                    _assign(row["_node"],changes[name],row["name"],name)
+            set_overrides(asset,ovr)
+        except Exception as exc:
+            failure = str(exc)
+            raise
+    if failure is not None:
+        raise RuntimeError(failure)
+    return ["%d material(s) using %s" % (len(names),"shot override" if local else "key shot")]
+
+
+def update_version(new, latest_p, path, changes, skip, shot_name, pending=None):
+    asset = new["name"]
+    original = get_overrides(asset)
+    ovr = {"mats":{n:list(v) for n,v in original["mats"].items()},"assign":list(original["assign"])}
+    if pending is not None:
+        ovr = pending
+    objs,flat,live = read_asset(asset)
+    backup,force,skip_m = {},set(),set()
+    ids = {o["id"] for o in objs}
+    for c in changes:
+        key = c["id"]
+        take = c["kind"][0]+":"+key not in skip
+        if c["kind"]=="object":
+            if take:
+                ovr["assign"] = [i for i in ovr["assign"] if i!=key]
+            elif key in ids:
+                ovr["assign"].append(key)
+            continue
+        if not take:
+            skip_m.add(key)
+            if key in live:
+                ovr["mats"][key] = [LOCAL_GRAPH]
+            continue
+        before = ovr["mats"].get(key,[])
+        if before and key in live:
+            backup[key] = live[key]
+        keep = [k for k in before if k not in c["keys"] and k!=LOCAL_GRAPH]
+        if keep:
+            ovr["mats"][key] = keep
+        else:
+            ovr["mats"].pop(key,None)
+            force.add(key)
+    _cache_materials(path,backup)
+    mats = set(new["materials"]) - skip_m
+    selected = {o["id"] for o in new["objects"] if o["material"] not in skip_m}
+    try:
+        set_overrides(asset,ovr)
+        out = sync(new,latest_p,materials=mats,objects=selected,force=force,strict=True,shot={"_local_library":_cache_path(path)})
+        save_shot(path,new,asset,shot=shot_name)
+        if (R.load_shot_setup(path) or {}).get("based_on") != new["version"]:
+            raise IOError("Shot version could not be verified: "+path)
+        return out
+    except Exception:
+        set_overrides(asset,original)
+        raise
+
+
+def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None, recover=None, force=(), strict=False):
     # Keep relinking and material assignments in a single Max Undo operation.
     asset = rig["name"]
     log = []
@@ -756,7 +877,7 @@ def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None, 
             if recover:
                 _relink(rig, recover, log, saved)
             stage = "Sync materials"
-            result = _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, lib)
+            result = _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, lib, force, strict)
         except Exception as exc:
             # Max rolls back and suppresses the exception at __exit__. Capture it first.
             failure = "%s / %s: %s" % (stage, type(exc).__name__, exc)
@@ -780,7 +901,7 @@ def _assign(node, material, name, target):
         raise RuntimeError("Assign %s to %s: %s" % (target, name, exc)) from exc
 
 
-def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, lib):
+def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, lib, force, strict):
     """
     Shot ← asset version. materials / objects: only these (names / ids; default all). A material the shot lacks, or
     whose maps / class changed, comes from the .mat (its overridden values are put back on it); otherwise only the
@@ -808,17 +929,30 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
         raise ValueError("No linked objects found. Check the shot, object names and asset before syncing.")
     # Ignore unrelated scene materials, including identically named materials on other assets.
     have = scene_materials([o for o in objs if not recover or o["id"] not in recover])
+    cached = None
     rebuilt = written = 0
     for name, want in (rig.get("materials") or {}).items():
         if materials is not None and name not in materials:
             continue
         cur = have.get(name)
         mine = list(ovr["mats"].get(name, []))
+        if LOCAL_GRAPH in mine:
+            if cur is None or (recover and any(o["id"] in recover and o.get("material")==name for o in rig["objects"])):
+                if cached is None:
+                    cache_path = (shot or {}).get("_local_library")
+                    cached = load_matlib(cache_path) if cache_path else {}
+                if name not in cached:
+                    raise ValueError("Local material unavailable. Check the shot override library for "+name)
+                have[name] = cached[name]
+                for row in objs:
+                    if row["material"]==name:
+                        _assign(row["_node"],cached[name],row["name"],name)
+            continue
         if cur is not None:
             ch, rebuild = R.mat_changes(want, read_material(cur))
         else:
             ch, rebuild = [], True
-        if rebuild:
+        if rebuild or name in force:
             if lib is None:
                 lib = load_matlib(R.matlib_path(json_path))
             new = lib.get(name)
@@ -862,6 +996,16 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
             log.append("  ! %s: material %s not found" % (so["name"], target)); continue
         _assign(so["_node"], m if target else rt.undefined, so["name"], target)
         written += 1
+    if strict:
+        check, flat, _ = read_asset(asset)
+        diff = R.diff(rig,check,flat,ovr)
+        errors = [l for l in log if l.strip().startswith("!")]
+        errors.extend(r["name"] for r in diff["materials"] if r["name"] in materials
+                      and LOCAL_GRAPH not in ovr["mats"].get(r["name"],[])
+                      and r["status"] in (R.CHANGED,R.REBUILD))
+        errors.extend(r["name"] for r in diff["objects"] if r["id"] in objects and r["status"]==R.CHANGED)
+        if errors:
+            raise RuntimeError("Update not verified. Version unchanged. " + ", ".join(errors[:6]))
     log.insert(0, "Synced %s v%03d — %d material(s) from the .mat, %d value(s) / assignment(s) set"
                % (asset, rig.get("version", 0), rebuilt, written))
     return rebuilt, written, log
@@ -871,6 +1015,13 @@ def save_shot(path, rig, asset, shot="", mode=R.SHOT):
     objs = read_objects(asset)
     needed = get_overrides(asset)["mats"]
     mats = {k: m for k, m in scene_materials(objs).items() if k in needed}
+    _cache_materials(path,{k:m for k,m in mats.items() if LOCAL_GRAPH in needed[k]})
     vals, assign = override_values(asset, objs, mats)
     data = R.make_shot_setup(rig, get_overrides(asset), vals, assign, shot=shot, mode=mode)
-    return R.save_shot_setup(path, data), data
+    # The shared writer rotates to .bak before saving. Keep the last pin on I/O failure.
+    try:
+        return R.save_shot_setup(path, data), data
+    except OSError:
+        if not os.path.exists(path) and os.path.exists(path+".bak"):
+            os.replace(path+".bak",path)
+        raise

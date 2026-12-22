@@ -12,6 +12,7 @@ sequence, kept in its master shot) — and it can move. Engine: shading.py · ru
 
 import os
 import sys
+import re
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from pymxs import runtime as rt
@@ -165,7 +166,7 @@ class ShadingTab(QtWidgets.QWidget):
         row = QtWidgets.QHBoxLayout()
         self.update_lbl = _label(""); self.update_lbl.setStyleSheet(f"color: {C_ACCENT};"); row.addWidget(self.update_lbl, 1)
         self.b_update = QtWidgets.QPushButton("Update…"); self.b_update.clicked.connect(self._update)
-        self.b_update.setToolTip("Brings the newer version — you pick what comes; this shot's overrides stay")
+        self.b_update.setToolTip("Choose published changes. Local overrides start unchecked.")
         row.addWidget(self.b_update)
         v.addLayout(row)
         # objects / materials
@@ -193,6 +194,26 @@ class ShadingTab(QtWidgets.QWidget):
         self._sel_timer.start()
         self.tabs.addTab(self.t_mat, "Materials")
         self.tabs.addTab(self.t_obj, "Objects")
+        controls = QtWidgets.QHBoxLayout()
+        self.source = QtWidgets.QComboBox()
+        self.source.addItems(["Material source…","Key shot","Override · this shot"])
+        self.source.model().item(0).setEnabled(False)
+        self.source.setToolTip("Select materials on the pinned version. Key shot saves local edits before switching. Override restores them.")
+        self.source.activated.connect(self._change_source)
+        self.search = QtWidgets.QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText("Find objects or paste names from Objects.txt…")
+        self.search.textChanged.connect(self._filter_objects)
+        self.matches = QtWidgets.QPushButton("Select matches")
+        self.matches.clicked.connect(self._select_matches)
+        controls.addWidget(self.source)
+        controls.addWidget(self.search,1)
+        controls.addWidget(self.matches)
+        self.t_mat.itemSelectionChanged.connect(self._controls)
+        self.tabs.currentChanged.connect(self._controls)
+        self._filter_objects()
+        self._controls()
+        v.addLayout(controls)
         v.addWidget(self.tabs, 1)
         self.sum_lbl = _label(""); self.sum_lbl.setStyleSheet(f"color: {C_ACCENT};"); v.addWidget(self.sum_lbl)
         self.hint = _label("", "dim", True); v.addWidget(self.hint)
@@ -205,6 +226,59 @@ class ShadingTab(QtWidgets.QWidget):
         self.b_main.setMinimumWidth(110)
         foot.addWidget(self.b_main)
         v.addLayout(foot)
+
+    def _filter_objects(self,*args):
+        terms = [x for x in re.split(r"[,;|\s]+",self.search.text().casefold()) if x and not x.isdigit()]
+        tree = self.t_obj
+        tree.blockSignals(True)
+        count = 0
+        for i in range(tree.topLevelItemCount()):
+            item = tree.topLevelItem(i)
+            name = item.text(0).casefold()
+            visible = not terms or any(t in name for t in terms)
+            if not visible:
+                item.setSelected(False)
+            item.setHidden(not visible)
+            count += visible
+        tree.blockSignals(False)
+        self.matches.setText("Select matches (%d)" % count)
+        self.matches.setEnabled(bool(count and terms))
+
+    def _select_matches(self):
+        self.t_obj.blockSignals(True)
+        for i in range(self.t_obj.topLevelItemCount()):
+            item = self.t_obj.topLevelItem(i)
+            item.setSelected(not item.isHidden())
+        self.t_obj.blockSignals(False)
+        self._select_in_scene()
+
+    def _controls(self,*args):
+        obj = self.tabs.currentIndex()==1
+        self.search.setVisible(obj)
+        self.matches.setVisible(obj)
+        self.source.setVisible(not obj and self.mode=="shot")
+        rows = self.t_mat.selectedItems()
+        self.source.setEnabled(bool(rows and self.rig and self.pinned==self.rig.get("version")))
+        states = {it.data(0,QtCore.Qt.UserRole+1) for it in rows}
+        self.source.setCurrentIndex((states.pop() or 0) if len(states)==1 else 0)
+
+    def _change_source(self,index):
+        if not index or self._scene_changed() or not self.rig or self.mode!="shot":
+            return
+        names = {it.text(0) for it in self.t_mat.selectedItems()}
+        if not names or self.pinned!=self.rig["version"]:
+            return
+        def apply():
+            result = S.switch_source(self.rig,self.rig_path,self._shot_path(),names,index==2)
+            S.save_shot(self._shot_path(),self.rig,self._asset(),shot=self.ctx["shot"])
+            return result
+        out = self._run("Material source",apply)
+        if out:
+            self._report(out)
+            for i in range(self.t_mat.topLevelItemCount()):
+                it = self.t_mat.topLevelItem(i)
+                it.setSelected(it.text(0) in names)
+        self._controls()
 
     def _tree(self, headers, cls=None):
         t = (cls or QtWidgets.QTreeWidget)()
@@ -380,8 +454,8 @@ class ShadingTab(QtWidgets.QWidget):
         self.hint.setText(
             "Key shot: shade the asset here. Unpublished = differs from the latest version; Publish… makes it the "
             "asset for every shot. Right-click: select its objects." if key else
-            "Shot: what you change becomes an override on its own (a value of a material, the material of an object) "
-            "and is saved with the shot. Right-click a material or an object: publish it to the asset on its own.")
+            "Select materials to switch between Key shot and Override. Local edits stay in this shot. "
+            "Right-click to publish a selection.")
         vers = self._versions()
         latest = vers[-1][0] if vers else None
         newer = (not key) and self.pinned and latest and latest > self.pinned
@@ -415,7 +489,7 @@ class ShadingTab(QtWidgets.QWidget):
         a = self._asset()
         self._show_xref(a)
         if not a:
-            self.t_obj.clear(); self.t_mat.clear(); self.sum_lbl.setText(""); return
+            self.t_obj.clear(); self.t_mat.clear(); self._controls(); self._filter_objects(); self.sum_lbl.setText(""); return
         try:
             objs, flat, _ = S.read_asset(a)
             ovr = S.get_overrides(a)
@@ -425,7 +499,8 @@ class ShadingTab(QtWidgets.QWidget):
         if self.mode == "shot" and self.rig and self.pinned and int(self.rig.get("version", 0)) == self.pinned:
             if any(r["status"] == R.CHANGED for r in self.d["objects"] + self.d["materials"]):
                 S.keep_overrides(a, self.d)
-                self.d = R.diff(self.rig, objs, flat, S.get_overrides(a))
+                ovr = S.get_overrides(a)
+                self.d = R.diff(self.rig, objs, flat, ovr)
                 self._save_shot()
         key = self.mode == "key"
         order = {"changed": 0, "rebuild": 1, "missing": 2, "override": 3, "new": 4, "ok": 5}
@@ -445,9 +520,18 @@ class ShadingTab(QtWidgets.QWidget):
                 if kind == "m" and r["name"] in {m for _, m in (getattr(self, "_xref", None) or [])}:
                     text, col, det = "XRef", C_WARN, "comes from an XRef (read-only) — Make materials local"
                 it = QtWidgets.QTreeWidgetItem([r["name"], text, det])
-                it.setForeground(1, QtGui.QColor(col)); it.setToolTip(2, det)
+                if kind == "m":
+                    paths = ovr["mats"].get(r["name"],[])
+                    it.setData(0,QtCore.Qt.UserRole+1,2 if paths or r["status"] in ("changed","rebuild") else 1)
+                    if S.LOCAL_GRAPH in paths and r["status"]!="missing":
+                        it.setText(1,"Override")
+                        it.setText(2,"Local material · protected from Sync")
+                        col = C_WARN
+                it.setForeground(1, QtGui.QColor(col)); it.setToolTip(2, it.text(2))
                 it.setData(0, QtCore.Qt.UserRole, i)
                 tree.addTopLevelItem(it)
+        self._controls()
+        self._filter_objects()
         sm, so = R.summary(self.d["materials"]), R.summary(self.d["objects"])
         bits = [f"{sm[k]} {l}" for k, l in (("changed", "changed"), ("rebuild", "maps changed"), ("override", "override"),
                                             ("missing", "missing"), ("new", "new")) if sm[k]]
@@ -608,13 +692,14 @@ class ShadingTab(QtWidgets.QWidget):
             first = None
             for i in range(tree.topLevelItemCount()):
                 it = tree.topLevelItem(i)
-                on = pick(rows[it.data(0, QtCore.Qt.UserRole)])
+                on = not it.isHidden() and pick(rows[it.data(0, QtCore.Qt.UserRole)])
                 it.setSelected(on)
                 if on and first is None:
                     first = it
             if first is not None:
                 tree.scrollToItem(first)
             tree.blockSignals(False)
+        self._controls()
 
     def _select_in_scene(self):
         a = self._asset()
@@ -747,12 +832,19 @@ class ShadingTab(QtWidgets.QWidget):
             self._warn("Clear the row selection and use Sync to relink the imported asset first.")
             return
         shot = R.load_shot_setup(self._shot_path())
+        if shot:
+            shot["_local_library"] = S._cache_path(self._shot_path())
         out = self._run("Sync", lambda: S.sync(self.rig, self.rig_path, materials=mats or (None if not objs else []),
                                                objects=objs or (None if not mats else []), revert=revert, shot=shot, recover=recover))
         if out:
-            if self.mode == "shot":
-                self.pinned = int(self.rig.get("version", 0)) or self.pinned
-            self._save_shot()
+            partial = bool(mats or objs)
+            if self.mode=="shot" and partial and self.pinned and self.pinned!=self.rig["version"]:
+                self._save_shot(dict(self.rig,version=self.pinned))
+            else:
+                if self.mode == "shot":
+                    self.pinned = int(self.rig.get("version", 0)) or self.pinned
+                self._save_shot()
+                self._show_mode()
             self._report(out[2])
 
     def _revert(self):
@@ -818,7 +910,24 @@ class ShadingTab(QtWidgets.QWidget):
         old_p = dict(vers).get(self.pinned)
         new = R.load_rig(latest_p)
         old = R.load_rig(old_p) if old_p else None
+        pending = S.get_overrides(self._asset())
+        if old:
+            current = self._run("Read shot",lambda:S.read_asset(self._asset()))
+            if current is None:
+                return
+            objects,flat,_ = current
+            edits = R.diff(old,objects,flat,S.get_overrides(self._asset()))
+            for row in edits["objects"]:
+                if row["status"]==R.CHANGED:
+                    pending["assign"].append(row["id"])
+            for row in edits["materials"]:
+                if row["status"]==R.REBUILD:
+                    pending["mats"][row["name"]] = [S.LOCAL_GRAPH]
+                elif row["status"]==R.CHANGED:
+                    pending["mats"].setdefault(row["name"],[]).extend(row["changed"])
         changes = R.rig_changes(old, new)
+        ovr = pending
+        self._conflicts = set()
         items = []
         for c in changes:
             if c["kind"] == "material":
@@ -828,31 +937,24 @@ class ShadingTab(QtWidgets.QWidget):
                 text = f"Object {c['name']}: " + {"added": f"joins the asset ({c['keys'][0] or '—'})",
                                                   "changed": f"gets {c['keys'][0] or '—'}",
                                                   "removed": "left the asset"}[c["status"]]
-            items.append((c["kind"][0] + ":" + c["id"], text, c["status"] != "removed"))
+            sid = c["kind"][0] + ":" + c["id"]
+            if (c["kind"]=="material" and ovr["mats"].get(c["id"])) or (
+                    c["kind"]=="object" and c["id"] in ovr["assign"]):
+                self._conflicts.add(sid)
+                text += "  ·  local override"
+            items.append((sid, text, c["status"] != "removed"))
         skip = self._pick_update(f"Update {self._asset()} from v{self.pinned:03d} to v{latest_v:03d}"
                                  f"  (from {(new.get('source') or {}).get('shot') or '?'})", items)
         if skip is None:
             return
-        a = self._asset()
-        ovr = S.get_overrides(a)
-        for c in changes:
-            sid = c["kind"][0] + ":" + c["id"]
-            if sid not in skip:
-                continue
-            if c["kind"] == "material" and c["status"] == "changed":
-                ovr["mats"].setdefault(c["id"], []).extend(k for k in c["keys"] if k != "(maps)")
-            elif c["kind"] == "object":
-                ovr["assign"].append(c["id"])
-        S.set_overrides(a, ovr)
-        skip_m = [c["id"] for c in changes if c["kind"] == "material" and c["status"] == "added" and ("m:" + c["id"]) in skip]
-        mats = [m for m in new["materials"] if m not in skip_m] if skip_m else None
-        shot = R.load_shot_setup(self._shot_path())
-        out = self._run("Update", lambda: S.sync(new, latest_p, materials=mats, shot=shot))
+        if self._scene_changed():
+            return
+        out = self._run("Update",lambda:S.update_version(new,latest_p,self._shot_path(),changes,skip,self.ctx["shot"],pending))
         if out:
             self.pinned = latest_v
-            self._save_shot(new)
             self._asset_changed()
-            self._report(out[2] + ([f"  left out: {len(skip)} — they stay as this shot has them"] if skip else []))
+            out[2][0] += f"  ·  {len(skip)} kept in this shot"
+            self._report(out[2])
 
     def _pick_update(self, title, items):
         if getattr(self, "_test_update_skip", None) is not None:
@@ -865,12 +967,12 @@ class ShadingTab(QtWidgets.QWidget):
         for iid, text, chk in items:
             it = QtWidgets.QListWidgetItem(text); it.setData(QtCore.Qt.UserRole, iid)
             if chk:
-                it.setFlags(it.flags() | QtCore.Qt.ItemIsUserCheckable); it.setCheckState(QtCore.Qt.Checked)
+                it.setFlags(it.flags() | QtCore.Qt.ItemIsUserCheckable); it.setCheckState(QtCore.Qt.Unchecked if iid in self._conflicts else QtCore.Qt.Checked)
             else:
                 it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEnabled)
             lst.addItem(it)
         v.addWidget(lst)
-        v.addWidget(_label("Untick what this shot shouldn't take: it stays as this shot has it (an override).", "dim", True))
+        v.addWidget(_label("Checked changes use the key shot. Unchecked items keep this shot’s version. Check a local override to replace it.", "dim", True))
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
         if (dlg.exec() if hasattr(dlg, "exec") else dlg.exec_()) != QtWidgets.QDialog.Accepted:

@@ -1,5 +1,12 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.7.0
+- Light Rig saves relative transforms and target offsets for every ancestor. Republish linked lights once from the key shot. Sync uses the nearest uniquely named parent available in the shot and checks the layer of both the light and its target.
+- Right-click selected lights to restore pose and link, published root, intensity, other properties or layer independently. Old publishes retain world transforms.
+- Lookdev Rig adds a multi-material Key shot / Override selector in Shot mode on the pinned version. Local material graphs are stored in a per-shot _overrides.mat beside the setup JSON. Select editable materials with unique names.
+- Objects accepts pasted lists and partial names. Select matches sends visible results to Max.
+- Update identifies local conflicts, applies checked changes and checks scene state and the saved version. Partial Sync no longer advances the whole shot to a different version.
+
 ## v3.6.3
 - PBR Material Builder supports VRayNormalMap normal_map_multiplier and bump_map_multiplier. Height strength stays independent of normal strength. Unavailable secondary strength controls produce a warning and keep the graph available in Slate.
 

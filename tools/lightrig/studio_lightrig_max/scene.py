@@ -174,7 +174,10 @@ def _set(obj, p, value, log=None):
 
 # ── tags (user props) ────────────────────────────────────────────────────────
 def get_tag(node, key, default=""):
-    v = rt.getUserProp(node, key)
+    try:
+        v = rt.getUserPropVal(node,key,asString=True)
+    except (AttributeError,TypeError):
+        v = rt.getUserProp(node,key)
     return default if _undef(v) else str(v)
 
 
@@ -271,6 +274,131 @@ def _layer_named(name):
     return lyr
 
 
+def _tm(values):
+    return rt.Matrix3(*(rt.Point3(*values[i:i+3]) for i in range(0,12,3)))
+
+
+def record_links(rig, lights):
+    """Keep world values for old readers. Store each ancestor as an independent fallback."""
+    nodes = {d["id"]: d["_node"] for d in lights}
+    for light in rig["lights"]:
+        node = nodes.get(light["id"])
+        if node is None:
+            continue
+        chain = []
+        parent = node.parent
+        while not _undef(parent):
+            if len(chain) >= 128:
+                raise ValueError("Invalid light hierarchy: "+str(node.name))
+            inv = rt.inverse(parent.transform)
+            item = {"name":str(parent.name), "local":_matrix(node.transform * inv)}
+            if light.get(R.TARGET):
+                pt = rt.Point3(*light[R.TARGET]) * inv
+                item["aim"] = [float(pt.x),float(pt.y),float(pt.z)]
+            chain.append(item)
+            parent = parent.parent
+        if chain:
+            light["parent_chain"] = chain
+    return rig
+
+
+def _unique(name):
+    try:
+        hits = list(rt.getNodeByName(name, exact=True, all=True))
+        return hits[0] if len(hits)==1 else None
+    except (TypeError, AttributeError):
+        hits = [n for n in rt.objects if str(n.name).casefold()==name.casefold()]
+        return hits[0] if len(hits)==1 else None
+
+
+def placed(light, log=None, root=False):
+    chain = light.get("parent_chain") or []
+    if not chain:
+        if log is not None and light.get(R.PARENT):
+            log.append("  ! %s: legacy world transform. Republish in the key shot for relative placement." % light["name"])
+        return light
+    for item in (reversed(chain) if root else chain):
+        parent = _unique(item["name"])
+        if _undef(parent):
+            continue
+        out = dict(light)
+        out[R.PARENT] = str(parent.name)
+        out[R.TRANSFORM] = _matrix(_tm(item["local"]) * parent.transform)
+        if item.get("aim"):
+            p = rt.Point3(*item["aim"]) * parent.transform
+            out[R.TARGET] = [float(p.x),float(p.y),float(p.z)]
+        if log is not None and item is not chain[0]:
+            log.append("  %s linked to ancestor %s" % (light["name"],parent.name))
+        return out
+    if log is not None:
+        log.append("  ! %s: no unique ancestor. Keeping current placement." % light["name"])
+    return None
+
+
+def placement_diff(rig, lights):
+    if not rig:
+        return R.diff(rig,lights)
+    expected = [placed(l) or l for l in rig["lights"]]
+    return R.diff(dict(rig,lights=expected),lights)
+
+
+POSE = {R.TRANSFORM,R.PARENT,R.TARGET}
+
+
+def _light_keys(light, group):
+    params = set(light.get("params") or {})
+    strength = {k for k in params if k.lower().replace("_","") in
+                ("intensity","multiplier","power","luminousflux","intensitymultiplier",
+                 "intensityvalue","lightintensity","exposure","intensitymult","strength")}
+    if group in ("pose","root"):
+        return POSE
+    if group == "layer":
+        return {R.LAYER}
+    if group == "intensity":
+        return strength
+    return params - strength - {"targeted","target","target_distance","targetDistance"}
+
+
+def restore_group(rig, ids, group):
+    log, count, error = [], 0, None
+    with pymxs.undo(True,"Light Rig - Restore "+group):
+        try:
+            for light in rig["lights"]:
+                if light["id"] not in ids:
+                    continue
+                node = node_by_id(light["id"])
+                if node is None:
+                    continue
+                source = light
+                if group=="root" and not light.get("parent_chain"):
+                    log.append("  ! No published hierarchy for "+light["name"])
+                    continue
+                if group in ("pose","root"):
+                    source = placed(light,log,root=group=="root")
+                    if source is None:
+                        continue
+                    if source.get(R.PARENT) and _undef(_unique(source[R.PARENT])):
+                        log.append("  ! Missing parent for "+light["name"])
+                        continue
+                keys = _light_keys(source,group)
+                values = {k:v for k,v in R.light_values(source).items() if k in keys}
+                if not values:
+                    log.append("  ! No matching settings on "+light["name"])
+                    continue
+                applied = write_light(node,values,log)
+                overrides = set(get_overrides(node)) - applied
+                if group=="root" and source.get(R.PARENT)!=light.get(R.PARENT):
+                    overrides.update(POSE)
+                set_overrides(node,list(overrides))
+                count += bool(applied)
+        except Exception as exc:
+            error = str(exc)
+            raise
+    if error is not None:
+        raise RuntimeError(error)
+    return ["Restored %s on %d light(s)" % (group,count)] + log
+
+
 def create_light(rig_light, rig_name, log):
     cls = getattr(rt, rig_light.get("class", ""), None)
     if cls is None:
@@ -278,10 +406,7 @@ def create_light(rig_light, rig_name, log):
         return None
     node = cls()
     node.name = rig_light.get("name") or "LGT_light"
-    try:
-        _layer_named(rig_light.get("layer") or LAYER_PREFIX + rig_name).addNode(node)
-    except Exception:  # noqa: BLE001
-        pass
+    move_to_layer(node,rig_light.get("layer") or LAYER_PREFIX + rig_name)
     set_tag(node, UP_ID, rig_light["id"])
     return node
 
@@ -303,20 +428,18 @@ def rename(node, name):
 def move_to_layer(node, layer_name):
     if not layer_name:
         return False
-    try:
-        if str(node.layer.name) == layer_name:
-            return False
-    except Exception:  # noqa: BLE001
-        pass
     lyr = _layer_named(layer_name)
-    lyr.addNode(node)
-    tgt = _get(node, "target")
-    if not _undef(tgt):
-        try:
-            lyr.addNode(tgt)
-        except Exception:  # noqa: BLE001
-            pass
-    return True
+    moved = False
+    for member in (node,_get(node,"target")):
+        if _undef(member):
+            continue
+        current = getattr(getattr(member,"layer",None),"name","")
+        if str(current).casefold() != layer_name.casefold():
+            lyr.addNode(member)
+            if str(member.layer.name).casefold() != layer_name.casefold():
+                raise RuntimeError("Cannot move %s to layer %s" % (member.name,layer_name))
+            moved = True
+    return moved
 
 
 def write_light(node, values, log):
@@ -324,16 +447,18 @@ def write_light(node, values, log):
     params = {k: v for k, v in values.items() if k not in R.NODE_KEYS}
     if values.get(R.NAME):
         rename(node, values[R.NAME])
-    if values.get(R.LAYER):
-        move_to_layer(node, values[R.LAYER])
+    applied = set(values)
     order = [p for p in FIRST_PROPS if p in params] + [p for p in params if p not in FIRST_PROPS]
     for p in order:
-        _set(node, p, from_json(params[p], _get(node, p), log), log)
+        if not _set(node, p, from_json(params[p], _get(node, p), log), log):
+            applied.discard(p)
+    previous_parent = node.parent
     if R.PARENT in values:
         pn = values[R.PARENT]
         if pn:
-            par = rt.getNodeByName(pn)
+            par = _unique(pn)
             if _undef(par):
+                applied.discard(R.PARENT)
                 log.append("  ! %s: parent '%s' is not in this shot" % (node.name, pn))
             else:
                 node.parent = par
@@ -351,8 +476,15 @@ def write_light(node, values, log):
                 node.target = tgt
             except Exception:  # noqa: BLE001
                 tgt = None
+                applied.discard(R.TARGET)
+                log.append("  ! Unable to create target for "+str(node.name))
         if not _undef(tgt):
+            if R.PARENT in values and (_undef(getattr(tgt,"parent",None)) or tgt.parent == previous_parent):
+                tgt.parent = node.parent
             tgt.pos = rt.Point3(*values[R.TARGET])
+    if values.get(R.LAYER):
+        move_to_layer(node, values[R.LAYER])
+    return applied
 
 
 # ── publish / sync ───────────────────────────────────────────────────────────
@@ -388,6 +520,7 @@ def publish(root, rig_name, nodes=None, source=None, note="", render=None):
     src = dict(source or {}, file=os.path.join(str(rt.maxFilePath), str(rt.maxFileName)),
                renderer=renderer_name())
     rig = R.new_rig(name, lights, source=src, units=units(), note=note, render=render)
+    record_links(rig,lights)
     ver, path = R.save_rig(root, rig)
     for d in lights:
         n = d["_node"]
@@ -467,50 +600,65 @@ def sync(rig, ids=None, revert=False, shot=None):
     excl = set(get_excluded(name))
     if not excl and shot and (shot.get("excluded") or []):
         excl = set(shot["excluded"]); set_excluded(name, excl)
+    failure = None
     with pymxs.undo(True, "Light Rig · Sync %s v%03d" % (name, ver)):
-        for rl in rig.get("lights", []):
-            if ids is not None and rl["id"] not in ids:
-                continue
-            if rl["id"] in excl:
-                continue                     # this shot has it as its own (Only in this shot)
-            node = node_by_id(rl["id"])
-            if node is None:
-                cand = rt.getNodeByName(rl.get("name", ""))
-                if not _undef(cand) and is_light(cand) and not get_tag(cand, UP_ID):
-                    node = cand
-                    set_tag(node, UP_ID, rl["id"])
-                    log.append("  adopted %s" % node.name)
-            if node is None:
-                node = create_light(rl, name, log)
+        try:
+            for rl in rig.get("lights", []):
+                if ids is not None and rl["id"] not in ids:
+                    continue
+                if rl["id"] in excl:
+                    continue                     # this shot has it as its own (Only in this shot)
+                if rl.get("parent_chain") and placed(rl) is None and node_by_id(rl["id"]) is None:
+                    log.append("  ! %s skipped: no unique ancestor in scene" % rl["name"])
+                    continue
+                node = node_by_id(rl["id"])
                 if node is None:
-                    continue
-                created += 1
-                ovr = []
-            else:
-                if revert:
-                    set_overrides(node, [])
-                ovr = get_overrides(node)
-                updated += 1
-            write_light(node, R.plan(rl, ovr), log)
-            so = shot_ovr.get(rl["id"])
-            if so and not ovr and so.get("values"):
-                write_light(node, so["values"], log)
-                set_overrides(node, list(so["values"]))
-                log.append("  restored %d override(s) of %s from the shot file" % (len(so["values"]), node.name))
-            set_tag(node, UP_RIG, name)
-            set_tag(node, UP_VER, ver)
-        restored = 0
-        if shot and not revert and ids is None:
-            for sl in shot.get("shot_lights", []):
-                if node_by_id(sl["id"]) is not None:
-                    continue
-                node = create_light(sl, name, log)
+                    cand = rt.getNodeByName(rl.get("name", ""))
+                    if not _undef(cand) and is_light(cand) and not get_tag(cand, UP_ID):
+                        node = cand
+                        set_tag(node, UP_ID, rl["id"])
+                        log.append("  adopted %s" % node.name)
                 if node is None:
-                    continue
-                write_light(node, R.light_values(sl), log)
-                restored += 1
-            if restored:
-                log.append("  restored %d light(s) of this shot from the shot file" % restored)
+                    node = create_light(rl, name, log)
+                    if node is None:
+                        continue
+                    created += 1
+                    ovr = []
+                else:
+                    if revert:
+                        set_overrides(node, [])
+                    ovr = get_overrides(node)
+                    updated += 1
+                source = placed(rl, log)
+                values = R.plan(source or rl, ovr)
+                if source is None:
+                    for key in POSE:
+                        values.pop(key,None)
+                write_light(node, values, log)
+                so = shot_ovr.get(rl["id"])
+                if so and not ovr and so.get("values"):
+                    write_light(node, so["values"], log)
+                    set_overrides(node, list(so["values"]))
+                    log.append("  restored %d override(s) of %s from the shot file" % (len(so["values"]), node.name))
+                set_tag(node, UP_RIG, name)
+                set_tag(node, UP_VER, ver)
+            restored = 0
+            if shot and not revert and ids is None:
+                for sl in shot.get("shot_lights", []):
+                    if node_by_id(sl["id"]) is not None:
+                        continue
+                    node = create_light(sl, name, log)
+                    if node is None:
+                        continue
+                    write_light(node, R.light_values(sl), log)
+                    restored += 1
+                if restored:
+                    log.append("  restored %d light(s) of this shot from the shot file" % restored)
+        except Exception as exc:
+            failure = str(exc)
+            raise
+    if failure is not None:
+        raise RuntimeError(failure)
     log.insert(0, "Synced %s v%03d — %d created, %d updated" % (name, ver, created + restored, updated))
     return created, updated, log
 

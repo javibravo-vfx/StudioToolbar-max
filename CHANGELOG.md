@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.10.4
+- Light Rig adds Relink to rig in Shot mode. Preview one scene group against a published rig, match unique light names and classes, and keep local differences as overrides. A missing rig name now prompts for a published rig when alternatives exist.
+
 ## v3.10.3
 - Light Rig compares linked lights in parent space and recognizes target-driven world-up orientation. Refresh in the pinned shot clears redundant pose flags when the old world comparison alone caused a difference. Local edits and unrelated overrides stay in place.
 

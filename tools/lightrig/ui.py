@@ -168,6 +168,9 @@ class LightRigDialog(StmToolDialog):
         row = QtWidgets.QHBoxLayout()
         self.update_lbl = self.label("", "result"); row.addWidget(self.update_lbl, 1)
         self.btn_update = self.flat_button("Update…", self._update, "Brings the newer version into this shot — your overrides stay")
+        self.relink_btn = self.flat_button("Relink to rig…",self._relink,
+            "Match lights already in the shot and keep local differences")
+        row.addWidget(self.relink_btn)
         row.addWidget(self.btn_update)
         c.addLayout(row)
 
@@ -417,9 +420,16 @@ class LightRigDialog(StmToolDialog):
         keep = self.cb_rig.currentText() or self._tagged_rig() or self.cfg.get("rig", "")
         self.cb_rig.blockSignals(True)
         self.cb_rig.clear(); self.cb_rig.addItems(names)
-        self.cb_rig.setCurrentText(keep if keep else (names[0] if names else ""))
+        missing = bool(names and keep and self.R.safe_name(keep) not in names)
+        self.cb_rig.lineEdit().setPlaceholderText("Choose a published rig" if missing else "")
+        if missing:
+            self.cb_rig.setCurrentIndex(-1)
+        else:
+            self.cb_rig.setCurrentText(keep or (names[0] if names else ""))
         self.cb_rig.blockSignals(False)
         self._rig_changed(self.cb_rig.currentText())
+        if missing:
+            self.rig_info.setText(f"{keep} was not found. Choose a rig in Name, then use Relink to rig to keep these lights.")
 
     def _tagged_rig(self):
         """Rig the scene's lights belong to (most lights)."""
@@ -454,7 +464,8 @@ class LightRigDialog(StmToolDialog):
             pinned = max(tags) if tags else None
         if mode not in ("key", "shot"):
             # no setup yet: the first shot lit (no version) or the sequence shot is the key shot
-            mode = "key" if (not vers or (self.ctx and self.ctx.get("is_master"))) else "shot"
+            choosing = not self.cb_rig.currentText().strip() and self.cb_rig.count()>0
+            mode = "key" if (not choosing and (not vers or (self.ctx and self.ctx.get("is_master")))) else "shot"
         self.mode, self.pinned = mode, pinned
 
     def _lights(self):
@@ -688,6 +699,8 @@ class LightRigDialog(StmToolDialog):
             note = f"  ·  {self.rig['note']}" if self.rig.get("note") else ""
             self.rig_info.setText(f"{len(self.rig['lights'])} lights  ·  key shot {src.get('shot') or '?'}  ·  "
                                   f"{src.get('user', '?')}  ·  {str(src.get('date', '')).replace('T', ' ')[:16]}{note}")
+        elif not self.cb_rig.currentText().strip() and self.cb_rig.count():
+            self.rig_info.setText("Choose a published rig in Name.")
         elif self.cb_rig.currentText().strip():
             self.rig_info.setText("New rig — Publish… (Key shot) writes its v001 in the sequence shot.")
         else:
@@ -701,6 +714,7 @@ class LightRigDialog(StmToolDialog):
     def _show_mode(self):
         self._source_controls()
         key = self.mode == "key"
+        self.relink_btn.setVisible(bool(not key and self.ctx and self.rig))
         self.clean_btn.setVisible(bool(not key and self.ctx and self._versions()))
         self.btn_key.setChecked(key); self.btn_shotmode.setChecked(not key)
         self.badge.setText("KEY SHOT" if key else "SHOT")
@@ -710,6 +724,7 @@ class LightRigDialog(StmToolDialog):
         seq = (self.ctx or {}).get("master") or "the sequence shot"
         self.mode_lbl.setText(f"What you change is the rig — Publish sends it to {seq}" if key else
                               "Pinned to the rig — what you change here stays as this shot's override")
+        self.btn_main.setEnabled(bool(self.cb_rig.currentText().strip()))
         self.btn_main.setText("Publish…" if key else "Sync")
         self.chk_sync_l.setVisible(not key); self.chk_sync_r.setVisible(not key)
         self.btn_main.setToolTip(f"New version of the rig with this shot's lights, in {seq}" if key else
@@ -1965,6 +1980,93 @@ class LightRigDialog(StmToolDialog):
             self.S.keep_render_overrides([k for k, _, _ in ch])
             return True
         return pick is b_go
+
+    def _relink(self):
+        if not self.ctx or self.mode!="shot" or not self.rig or self._scene_path()!=self._ctx_path:
+            self.refresh()
+            return
+        rig, setup = self.rig, self._shot_path()
+        if not setup or not self.cb_ver.currentData():
+            return
+        shot = self.ctx["shot"]
+        def stamp():
+            return os.stat(setup).st_mtime_ns if os.path.exists(setup) else None
+        initial = stamp()
+        lights = self._run("Read lights",self.S.read_lights)
+        if lights is None:
+            return
+        groups = sorted({l["rig"] for l in lights if not l.get("shot_only")})
+        if not groups:
+            QtWidgets.QMessageBox.information(self,"Relink to rig","No eligible lights in this scene.")
+            return
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle("Relink to rig")
+        dialog.resize(680,440)
+        layout = QtWidgets.QVBoxLayout(dialog)
+        layout.addWidget(QtWidgets.QLabel("Destination   %s   /   %s   v%03d" % (shot,rig["name"],rig["version"])))
+        form = QtWidgets.QFormLayout()
+        combo = QtWidgets.QComboBox()
+        if len(groups)>1:
+            combo.addItem("Choose a group…",None)
+        for g in groups:
+            combo.addItem(g or "Untagged lights",g)
+        form.addRow("Current rig in this scene",combo)
+        layout.addLayout(form)
+        hint = QtWidgets.QLabel("Matches by unique name and light class. Keeps current values as overrides. "
+            "Only the scene tags and destination shot setup change. No lights are created or deleted.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        tree = QtWidgets.QTreeWidget()
+        tree.setHeaderLabels(["Destination light","Action","Overrides or reason"])
+        tree.setRootIsDecorated(False)
+        tree.setColumnWidth(0,205)
+        tree.setColumnWidth(1,85)
+        layout.addWidget(tree)
+        count = QtWidgets.QLabel()
+        layout.addWidget(count)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Cancel)
+        apply = buttons.addButton("Relink to rig",QtWidgets.QDialogButtonBox.AcceptRole)
+        buttons.rejected.connect(dialog.reject)
+        buttons.accepted.connect(dialog.accept)
+        layout.addWidget(buttons)
+        preview = []
+        def update(*args):
+            tree.clear()
+            preview.clear()
+            apply.setEnabled(False)
+            count.clear()
+            origin = combo.currentData()
+            if origin is None:
+                return
+            plan = self._run("Preview relink",lambda:self.S.relink_plan(rig,origin))
+            if plan is None:
+                return
+            preview.extend(plan)
+            n = 0
+            for _,name,_,reason,keys in plan:
+                details = reason or ", ".join(self._key_label(k) for k in keys) or "Matches rig"
+                item = QtWidgets.QTreeWidgetItem([name,"Skip" if reason else "Relink",details])
+                item.setToolTip(2,details)
+                tree.addTopLevelItem(item)
+                n += int(not reason)
+            count.setText("%d to relink   ·   %d skipped   ·   Extra scene lights stay untouched" % (n,len(plan)-n))
+            apply.setEnabled(n>0)
+        combo.currentIndexChanged.connect(update)
+        update()
+        if not (dialog.exec() if hasattr(dialog,"exec") else dialog.exec_()):
+            return
+        def commit():
+            if (self._scene_path()!=self._ctx_path or self.rig is not rig or
+                    self._shot_path()!=setup or stamp()!=initial):
+                raise ValueError("Scene or setup changed. Refresh and preview again.")
+            return self.S.relink(rig,combo.currentData(),preview,setup,shot)
+        result = self._run("Relink",commit)
+        if result:
+            n,backup = result
+            if backup:
+                print("[Light Rig] Previous setup saved to "+backup)
+            self._rig_changed(self.cb_rig.currentText())
+            self.sum_lbl.setText("Relinked %d lights. Save the .max scene to keep the links." % n)
 
     def _clean_sync(self):
         if not self.ctx or self.mode!="shot" or self._scene_path()!=self._ctx_path:

@@ -709,6 +709,126 @@ def make_global(node, rig_name):
     move_to_layer(node, R.LAYER_PREFIX + name)
 
 
+def relink_plan(rig, origin):
+    """One source group only. Validate identity against the entire scene, including copies."""
+    from collections import Counter
+    lights = read_lights()
+    def key(light):
+        return light["name"].strip().casefold()
+    names = Counter(map(key, rig["lights"]))
+    ids = Counter(l["id"] for l in rig["lights"])
+    excluded = set(get_excluded(rig["name"]))
+    by_name, by_id = {}, {}
+    for l in lights:
+        by_name.setdefault(key(l), []).append(l)
+        uid = get_tag(l["_node"], UP_ID)
+        if uid:
+            by_id.setdefault(uid, []).append(l)
+    rows = []
+    for src in rig["lights"]:
+        uid, name = src["id"], key(src)
+        matches = by_name.get(name, [])
+        here = matches[0] if len(matches)==1 else None
+        reason, keys = "", []
+        if not name or not uid or names[name]!=1 or ids[uid]!=1 or len(matches)>1:
+            reason = "Ambiguous name or ID"
+        elif uid in excluded:
+            reason = "Excluded"
+        elif not here:
+            reason = "No name match"
+        elif here.get("shot_only") or here.get("from"):
+            reason = "Only in this shot"
+        elif here["rig"] != origin:
+            reason = "Different source"
+        elif here["class"] != src.get("class"):
+            reason = "Different light class"
+        elif here.get("duplicate") or len(by_id.get(here["id"],[]))>1:
+            reason = "Duplicate scene ID"
+        elif (uid in by_id and here["id"] != uid) or (here["id"] in ids and here["id"] != uid):
+            reason = "Conflicting ID"
+        elif here["id"] == uid and here["rig"] == rig["name"]:
+            reason = "Already linked"
+        else:
+            expected = placed(src)
+            if expected is None:
+                reason = "Missing or ambiguous parent"
+            else:
+                keys = sorted(placement_keys(src,here,expected))
+                if R.PARENT in keys:
+                    keys = sorted(set(keys) | POSE)
+        rows.append((uid,src["name"],here,reason,keys))
+    return rows
+
+
+def relink(rig, origin, preview, path, shot):
+    """Update only the matched light metadata and the destination shot setup."""
+    import shutil
+    rows = relink_plan(rig,origin)
+    def signature(items):
+        return [(uid,name,here["_node"] if here else None,reason,keys,
+                 here.get("id") if here else None,here.get("overrides") if here else None)
+                for uid,name,here,reason,keys in items]
+    if signature(rows)!=signature(preview):
+        raise ValueError("Scene changed. Preview the matches again.")
+    matches = [(uid,here,keys) for uid,_,here,reason,keys in rows if not reason]
+    if not matches:
+        raise ValueError("No unique matches.")
+    old = R.load_shot_setup(path)
+    backup = None
+    if os.path.exists(path):
+        if not old:
+            raise ValueError("Unreadable shot setup. Check the file before relinking.")
+        backup = path+".before-relink-"+uuid.uuid4().hex+".bak"
+        shutil.copy2(path,backup)
+    tags = (UP_ID,UP_RIG,UP_VER,UP_OVR)
+    prior = [(h["_node"],[get_tag(h["_node"],k) for k in tags]) for _,h,_ in matches]
+    temp = path+"."+uuid.uuid4().hex+".relink"
+    failure = None
+    with pymxs.undo(True,"Light Rig - Relink to rig"):
+        try:
+            for uid,h,keys in matches:
+                node = h["_node"]
+                values = [uid,rig["name"],str(rig["version"]),json.dumps(keys)]
+                for k,v in zip(tags,values):
+                    set_tag(node,k,v)
+                if [get_tag(node,k) for k in tags]!=values:
+                    raise RuntimeError("Could not verify tags on "+h["name"])
+            lights = read_lights()
+            data = R.make_shot_setup(rig,lights,shot,R.SHOT)
+            if old:
+                data["render_overrides"] = old.get("render_overrides",{})
+                data["quality"] = old.get("quality","final")
+                current = {l["id"] for l in lights}
+                for uid,entry in old.get("overrides",{}).items():
+                    if uid not in current:
+                        data["overrides"][uid] = entry
+                data["shot_lights"].extend(l for l in old.get("shot_lights",[])
+                                           if l["id"] not in current and l["id"] not in {p[1][0] for p in prior})
+            try:
+                data["render_overrides"],data["quality"] = render_override_values(),get_quality()
+            except Exception:
+                pass
+            data["excluded"] = get_excluded(rig["name"])
+            if rig.get("lighting_sources"):
+                data["lighting_sources"] = rig["lighting_sources"]
+            R.save_shot_setup(temp,data)
+            os.replace(temp,path)
+        except Exception as exc:
+            failure = str(exc)
+            for node,values in prior:
+                for k,v in zip(tags,values):
+                    try:
+                        set_tag(node,k,v)
+                    except Exception:
+                        failure += " Check tags on "+str(node.name)
+            if os.path.isfile(temp):
+                os.remove(temp)
+            raise
+    if failure is not None:
+        raise RuntimeError(failure)
+    return len(matches),backup
+
+
 def recovery_counts(rig, shot, ids=None):
     """Only missing nodes are candidates for recovery from a saved shot."""
     live = {r["id"] for r in read_lights() if r.get("id")}

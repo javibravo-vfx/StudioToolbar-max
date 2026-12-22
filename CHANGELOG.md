@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.10.5
+- Light Rig adds Save as new rig. Preview the entire scene, including local copies, publish an independent v001 with unique names and fresh IDs, and make this shot its key shot. Sync warns before adding missing lights alongside a different rig.
+
 ## v3.10.4
 - Light Rig adds Relink to rig in Shot mode. Preview one scene group against a published rig, match unique light names and classes, and keep local differences as overrides. A missing rig name now prompts for a published rig when alternatives exist.
 

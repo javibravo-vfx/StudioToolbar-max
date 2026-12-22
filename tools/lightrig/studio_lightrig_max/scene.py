@@ -663,6 +663,112 @@ def publish(root, rig_name, nodes=None, source=None, note="", render=None):
     return ver, path, log
 
 
+def new_rig_plan():
+    """All live lights, independent of the selected rows and current rig membership."""
+    rows = read_lights()
+    if not rows:
+        raise ValueError("No lights in the scene.")
+    used = {l["name"].strip().casefold() for l in rows}
+    seen = set()
+    for l in rows:
+        name = l["name"].strip() or "Light"
+        base = name
+        i = 0
+        while name.casefold() in seen:
+            i += 1
+            name = "%s_local_%02d" % (base,i)
+            if name.casefold() in used:
+                name = base
+        seen.add(name.casefold())
+        l["_new_name"] = name
+    return rows
+
+
+def fork_rig(root, projects, name, shot, preview, project=None, collect=None):
+    """Create a separate v001 and key-shot setup. Never Sync back onto the live lights."""
+    if not name.strip() or R.safe_name(name)!=name:
+        raise ValueError("Choose a valid rig name.")
+    rows = new_rig_plan()
+    def signature(items):
+        return [(r["_node"],r["name"],r["_new_name"],r["id"],r["rig"]) for r in items]
+    if signature(rows)!=signature(preview):
+        raise ValueError("Scene lights changed. Preview the rig again.")
+    dest = os.path.join(root,name)
+    setup = R.shot_file(projects,name)
+    os.makedirs(root,exist_ok=True)
+    if (any(n.casefold()==name.casefold() for n in os.listdir(root)) or
+            os.path.exists(setup) or get_excluded(name)):
+        raise ValueError("Rig or setup already exists. Choose a new name.")
+    quality = get_quality()
+    tags = (UP_ID,UP_RIG,UP_VER,UP_OVR,UP_ONLY,UP_FROM)
+    prior = [(r["_node"],r["name"],[get_tag(r["_node"],k) for k in tags]) for r in rows]
+    reserved = {r["id"] for r in rows}
+    for r in rows:
+        uid = new_id()
+        while uid in reserved:
+            uid = new_id()
+        reserved.add(uid)
+        r.update(id=uid,rig=name,name=r["_new_name"],overrides=[],shot_only=False)
+    src = dict(shot=shot,file=os.path.join(str(rt.maxFilePath),str(rt.maxFileName)),renderer=renderer_name())
+    wrote_setup = False
+    failure = None
+    os.makedirs(os.path.dirname(setup),exist_ok=True)
+    os.mkdir(dest)
+    with pymxs.undo(True,"Light Rig - Save as new rig"):
+        try:
+            for r in rows:
+                node = r["_node"]
+                if str(node.name)!=r["name"]:
+                    node.name = r["name"]
+                values = [r["id"],name,"1","[]","",""]
+                for k,v in zip(tags,values):
+                    set_tag(node,k,v)
+                if str(node.name)!=r["name"] or [get_tag(node,k) for k in tags]!=values:
+                    raise RuntimeError("Could not tag "+r["name"])
+            scene_render = read_render()
+            if quality==RR.PREVIEW:
+                snap = json.loads(_file_prop(UP_FINAL_SNAP,"{}") or "{}")
+                # Keep fresh Light Select IDs from the live scene. Preview only changed pass enablement.
+                for entry in scene_render.get("passes",[]):
+                    saved = snap.get(RR.PP+entry["name"])
+                    if isinstance(saved,dict):
+                        entry["enabled"] = saved.get("enabled",entry["enabled"])
+                scene_render = RR.look_with(scene_render,snap,[k for k in snap if k.startswith(RR.RP)])
+            render = RR.rig_render_from_scene(scene_render,project)
+            rig = R.new_rig(name,rows,source=src,units=units(),render=render)
+            record_links(rig,rows)
+            rig["version"] = 1
+            log = []
+            if collect:
+                rig,log = collect(rig)
+            data = R.make_shot_setup(rig,rows,shot,R.KEY,quality=quality)
+            data["excluded"] = []
+            with open(setup,"x",encoding="utf-8") as f:
+                wrote_setup = True
+                json.dump(data,f,indent=1,ensure_ascii=False)
+            version,path = R.save_rig(root,rig)
+        except Exception as exc:
+            failure = str(exc)
+            for node,old_name,values in prior:
+                try:
+                    if str(node.name)!=old_name:
+                        node.name = old_name
+                    for k,v in zip(tags,values):
+                        set_tag(node,k,v)
+                except Exception:
+                    failure += " Check tags on "+old_name
+            if wrote_setup:
+                os.remove(setup)
+            try:
+                os.rmdir(dest)
+            except OSError:
+                failure += " Check incomplete folder "+dest
+            raise
+    if failure is not None:
+        raise RuntimeError(failure)
+    return version,path,log
+
+
 def _excl_key(rig_name):
     return "lightrig_excluded_" + R.safe_name(rig_name)
 

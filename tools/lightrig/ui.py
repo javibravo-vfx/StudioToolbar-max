@@ -168,6 +168,8 @@ class LightRigDialog(StmToolDialog):
         row = QtWidgets.QHBoxLayout()
         self.update_lbl = self.label("", "result"); row.addWidget(self.update_lbl, 1)
         self.btn_update = self.flat_button("Update…", self._update, "Brings the newer version into this shot — your overrides stay")
+        row.addWidget(self.flat_button("Save as new rig…", self._save_new_rig,
+            "Publish all current scene lights as an independent rig in this sequence"))
         self.relink_btn = self.flat_button("Relink to rig…",self._relink,
             "Match lights already in the shot and keep local differences")
         row.addWidget(self.relink_btn)
@@ -2183,6 +2185,16 @@ class LightRigDialog(StmToolDialog):
         log, ok = [], False
         if do_l:
             ids = [r["id"] for r in lrows] or None
+            pending = {r["id"] for r in self.rows if r["status"]=="missing" and (not ids or r["id"] in ids)}
+            if pending:
+                others = sorted({l["rig"] for l in self.S.read_lights() if l.get("rig")
+                                 and l["rig"].casefold()!=self.rig["name"].casefold()})
+                if others and QtWidgets.QMessageBox.question(self,"Other rigs in this scene",
+                        "Lights from %s are still in the scene. Sync can add lights on top of them. "
+                        "To compare looks separately, start from a copy without the previous rig. Continue?" %
+                        ", ".join(others),QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
+                        QtWidgets.QMessageBox.Cancel)!=QtWidgets.QMessageBox.Yes:
+                    return
             recover = False if revert else self._recover_choice(shot,ids)
             if recover is None or self._scene_path()!=self._ctx_path:
                 return
@@ -2262,6 +2274,73 @@ class LightRigDialog(StmToolDialog):
                 print(f"[Light Rig] {e}")
             self._save_shot(); self._show_quality(); self._refresh_render()
 
+    def _save_new_rig(self):
+        if self._scene_path()!=self._ctx_path:
+            self.refresh()
+            return
+        if not self.ctx or not self.root or not self.ctx.get("projects"):
+            QtWidgets.QMessageBox.information(self,"Save as new rig","Save the scene in a pipeline shot and choose its sequence shot first.")
+            return
+        shot = self.ctx["shot"]
+        plan = self._run("Read scene lights",self.S.new_rig_plan)
+        if not plan:
+            return
+        base = self.cb_rig.currentText().strip().split("_")
+        suggested = shot.rsplit("_",1)[0]+"_"+base[-1] if len(base)>1 else shot+"_lights"
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle("Save as new rig")
+        layout = QtWidgets.QVBoxLayout(dialog)
+        layout.addWidget(QtWidgets.QLabel("New key shot   ·   "+shot))
+        name = QtWidgets.QLineEdit(suggested)
+        layout.addWidget(name)
+        info = QtWidgets.QLabel("All %d scene lights will belong to the new rig, including local copies "
+            "and %d marked Only this shot. Current light overrides become base values. "
+            "Missing rows are ignored. Previous publications stay intact. Save a separate .max copy to keep the old links." %
+            (len(plan),sum(bool(l.get("shot_only")) for l in plan)))
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        tree = QtWidgets.QTreeWidget()
+        tree.setRootIsDecorated(False)
+        tree.setHeaderLabels(["Scene light","Current rig","New name"])
+        tree.setColumnWidth(0,195)
+        tree.setColumnWidth(1,190)
+        for l in plan:
+            tree.addTopLevelItem(QtWidgets.QTreeWidgetItem([l["name"],l["rig"] or "Local",l["_new_name"]]))
+        layout.addWidget(tree)
+        status = QtWidgets.QLabel()
+        layout.addWidget(status)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Cancel)
+        save = buttons.addButton("Publish new rig",QtWidgets.QDialogButtonBox.AcceptRole)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        known = {self.cb_rig.itemText(i).casefold() for i in range(self.cb_rig.count())}
+        def check():
+            value = name.text().strip()
+            clean = self.R.safe_name(value)
+            taken = clean.casefold() in known
+            save.setEnabled(bool(value.strip("_ ") and not taken))
+            status.setText(("Name already in use" if taken else clean+"   ·   v001") if value else "Enter a name")
+        name.textChanged.connect(check)
+        check()
+        dialog.resize(660,470)
+        if not (dialog.exec() if hasattr(dialog,"exec") else dialog.exec_()):
+            return
+        if self._scene_path()!=self._ctx_path:
+            self.refresh()
+            return
+        target = self.R.safe_name(name.text())
+        result = self._run("Save as new rig",lambda:self.S.fork_rig(self.root,self.ctx["projects"],
+            target,shot,plan,self.project,self._collect_data))
+        if result:
+            self.cb_rig.blockSignals(True)
+            self.cb_rig.addItem(target)
+            self.cb_rig.setCurrentText(target)
+            self.cb_rig.blockSignals(False)
+            self._rig_changed(target)
+            self._report(["Published %s v001 · %d lights. Save the .max scene to keep the new links." %
+                          (target,len(plan))]+result[2])
+
     def _publish(self):
         """Key shot: a new version of the rig (in Preview: with the Final look — you stay in Preview)."""
         return self._as_final(self._publish_final)
@@ -2324,22 +2403,21 @@ class LightRigDialog(StmToolDialog):
         self._report(out[2])
         return True
 
-    def _collect_library(self, path):
+    def _collect_data(self, rig):
         """The HDRIs and light textures the new version uses go to the sequence's library
         (lightrig/_library/hdri · lights) and the version points there; the key shot's lights follow."""
         try:
             from studio_lighting import library as L
         except Exception:
-            return []
+            return rig, []
         try:
             from studio_lookdev import core as LDC
             def copy_file(src, dest):
                 return LDC.copy_hdri(LDC.hdri_from_path(src, os.path.dirname(src)), dest, overwrite=False)[0].path
         except Exception:
             copy_file = None
-        rig = self.R.load_rig(path)
         if not L.texture_refs(rig):
-            return []
+            return rig, []
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
             def safe_copy(src, dest):
@@ -2355,6 +2433,11 @@ class LightRigDialog(StmToolDialog):
             new, log = L.collect(rig, self.root, copy_file=safe_copy if copy_file else None)
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
+        return new, log
+
+    def _collect_library(self, path):
+        rig = self.R.load_rig(path)
+        new, log = self._collect_data(rig)
         if new != rig:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(new, f, indent=1, ensure_ascii=False)

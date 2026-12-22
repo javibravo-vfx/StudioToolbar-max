@@ -328,6 +328,30 @@ def interface(root):
     p.activate(p.rigs.findData("D"))
     assert len(L.scene_light_nodes()) == 2
     print("PASS full version, copy to shots and new rig with other lighting parked")
+    p.activate(p.rigs.findData("B"))
+    assert p.btn_restore.isEnabled() and p.btn_clear.isEnabled()
+    live = L.scene_light_nodes()
+    initial = live[0].multiplier
+    live[0].multiplier = 123.0
+    p.refresh_lights()
+    assert any(
+        p.list.topLevelItem(i).text(3).startswith("Override") for i in range(p.list.topLevelItemCount())
+    )
+    question = W.QMessageBox.question
+    try:
+        W.QMessageBox.question = lambda *args: W.QMessageBox.Cancel
+        p.btn_clear.click()
+        assert len(L.scene_light_nodes()) == 2
+        W.QMessageBox.question = lambda *args: W.QMessageBox.Yes
+        p.btn_restore.click()
+        assert live[0].multiplier == initial
+        p.btn_clear.click()
+    finally:
+        W.QMessageBox.question = question
+    assert not L.scene_light_nodes() and not p.btn_clear.isEnabled()
+    p.activate(p.rigs.findData("D"))
+    assert len(L.scene_light_nodes()) == 2
+    print("PASS Restore rig and Clear rig buttons, confirmation and parked setup recovery")
     p.close()
     print("PASS scene panel, selection, import and review dialogs")
 
@@ -385,8 +409,74 @@ def linked_switch(root):
     print("PASS 15 linked lights, shared power, target, current edits and stale identity")
 
 
+def restore_and_clear(root):
+    nodes.clear()
+    props.clear()
+    publish(root, "Saved2500", [2500.0, 20.0])
+    publish(root, "Saved2700", [50.0, 70.0])
+    for name in ["Saved2500", "Saved2700"]:
+        path = Path(L.R.latest(root, name)[1])
+        data = json.loads(path.read_text())
+        for light in data["lights"]:
+            light["layer"] = "SameLayer"
+        path.write_text(json.dumps(data))
+
+    def read():
+        return mix.SceneMix(L, root)
+
+    n = Light()
+    n.name = "Lamp0"
+    n.props = {L.UP_ID: "0", L.UP_RIG: "Saved2500", L.UP_VER: "1"}
+    n.transform = shift(8)
+    n.multiplier = 17.0
+    m = read()
+    row = next(iter(m.rows.values()))
+    assert row["status"] == "Classic" and {"transform", "multiplier"} <= set(row["keys"])
+    m.apply([row], "all")
+    assert n.multiplier == 2500.0 and n.layer.name == "LGT_Saved2500"
+    assert not next(iter(read().rows.values()))["keys"]
+    n.multiplier = 77.0
+    publish(root, "Saved2500", [500.0, 40.0, 30.0])
+    m = read()
+    row = next(iter(m.rows.values()))
+    assert row["update"]
+    m.apply([row], "update")
+    assert n.multiplier == 77.0 and n.props[L.UP_VER] == "2"
+    m = read()
+    m.restore_active(m.restore_plan())
+    assert n in nodes and n.multiplier == 500.0 and len(nodes) == 3
+    assert all(r["status"] == "OK" for r in read().rows.values())
+    read().activate("Saved2700")
+    assert {x.layer.name for x in L.scene_light_nodes()} == {"LGT_Saved2700"}
+    assert n.layer.name == "LGT_Saved2500"
+    read().activate("Saved2500")
+    m = read()
+    m.import_lights("Saved2700", 1, ["0"])
+    local = Light()
+    local.name = "Keep me"
+    publish(root, "Saved2500", [333.0])
+    m = read()
+    m.restore_active(m.restore_plan())
+    assert len(L.scene_light_nodes()) == 3 and n.multiplier == 333.0
+    before = Path(L.R.latest(root, "Saved2500")[1]).read_bytes()
+    m = read()
+    m.clear_active()
+    assert L.scene_light_nodes() == [local] and not read().groups
+    assert before == Path(L.R.latest(root, "Saved2500")[1]).read_bytes()
+    read().activate("Saved2700")
+    assert len(L.scene_light_nodes()) == 2
+    read().activate("")
+    assert L.scene_light_nodes() == [local]
+    read().activate("Saved2500")
+    assert len(L.scene_light_nodes()) == 1 and L.scene_light_nodes()[0].multiplier == 333.0
+    print(
+        "PASS legacy override/restore/update, isolated layers, latest rig reconciliation and temporary cleanup"
+    )
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         check(root)
         interface(root)
         linked_switch(root)
+        restore_and_clear(root)

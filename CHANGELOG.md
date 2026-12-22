@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.3.0
+- Light Rig routes lights and targets to LGT_<rig> and compares older linked lights against their pinned version. Right-click Restore all resets selected lights.
+- Restore rig resets the primary instance to the latest publication, including additions and removals. Clear rig from scene removes active rig lights and temporary imports while keeping local lights, parked setups and published files. Both actions ask first.
+
 ## v4.2.1
 - Capture all light and target states before switching rigs, including shared on/off controls. Validate node identity independently from live lighting values. Keep the current rig visible in the selector until the switch succeeds.
 

@@ -192,7 +192,12 @@ def build(Base, Classic, S, presentation):
         CFG = Classic.CFG
         _scene_path = staticmethod(Classic._scene_path)
         _context = Classic._context
-        _collect_data = Classic._collect_data
+
+        def _collect_data(self, rig):
+            for light in rig.get("lights", []):
+                light["layer"] = mix.rig_layer(rig["name"])
+            return Classic._collect_data(self, rig)
+
         _save_new_rig = Classic._save_new_rig
         _run = Classic._run
 
@@ -273,10 +278,14 @@ def build(Base, Classic, S, presentation):
             self.fold = W.QPushButton("Instances")
             self.fold.setCheckable(True)
             self.fold.setObjectName("seg")
+            self.btn_restore = self.flat_button("Restore rig…", lambda: self.rig_action())
+            self.btn_clear = self.flat_button("Clear rig from scene…", lambda: self.rig_action(True))
             line(
                 body,
                 self.main_button("+ Import rig…", lambda: self.act("import")),
                 self.flat_button("Check updates…", self.updates),
+                self.btn_restore,
+                self.btn_clear,
                 None,
                 self.fold,
             )
@@ -346,6 +355,8 @@ def build(Base, Classic, S, presentation):
             ):
                 if self._scene_path() != self._ctx_path:
                     self.refresh()
+                elif self.tabs.currentIndex() == 0 and not W.QApplication.activePopupWidget():
+                    self.refresh_lights()
 
         def _build_pages(self):
             self._build_render_tabs()
@@ -516,7 +527,12 @@ def build(Base, Classic, S, presentation):
             self.rigs.clear()
             names = [self.cb_rig.itemText(i) for i in range(self.cb_rig.count())]
             for name in dict.fromkeys([active, *m.data.get("parked", {}), *names]):
-                self.rigs.addItem(name or "Scene mix", name)
+                self.rigs.addItem(
+                    "Local lights" + str(name.count("_") or "")
+                    if name.startswith("@local")
+                    else name or "Scene mix",
+                    name,
+                )
             self.rigs.setCurrentIndex(0)
             self.cb_rig.setCurrentIndex(self.cb_rig.findText(active) if active else -1)
             self.rigs.setEnabled(bool(names or m.data.get("parked")))
@@ -745,6 +761,10 @@ def build(Base, Classic, S, presentation):
 
         def draw(self):
             m = self.model
+            self.btn_restore.setEnabled(
+                bool(m.active_name() and self.cb_rig.findText(m.active_name()) >= 0)
+            )
+            self.btn_clear.setEnabled(bool(m.managed()))
             prev = self.scope.currentData()
             self.scope.blockSignals(True)
             self.scope.clear()
@@ -782,7 +802,9 @@ def build(Base, Classic, S, presentation):
                     known.add(label)
                 version = r["version"]
                 version = ("v%03d" % int(version)) if str(version).isdigit() else "—"
-                status = "Linked" if r["status"] == "Classic" else r["status"]
+                status = r["status"]
+                if status == "Classic":
+                    status = "Unavailable" if r.get("error") else "Override" if r["keys"] else "OK"
                 if r["update"]:
                     version += " ↑"
                 if r["gid"] and m.groups[r["gid"]]["muted"]:
@@ -798,6 +820,10 @@ def build(Base, Classic, S, presentation):
                     "Missing": "#f28378",
                     "Unavailable": "#edb765",
                 }.get(r["status"], "#b4b4b4")
+                if r["status"] == "Classic":
+                    col = {"OK": "#82c693", "Override": "#59d3d4", "Unavailable": "#edb765"}.get(
+                        status.rstrip(" ↑"), col
+                    )
                 item.setForeground(3, QtGui.QColor(col))
                 self.list.addTopLevelItem(item)
             self.scope.setCurrentIndex(max(0, self.scope.findData(prev)))
@@ -826,7 +852,7 @@ def build(Base, Classic, S, presentation):
                     r["update"],
                     r["status"] == "Missing",
                     r["status"] == "Local",
-                    r["status"] == "Unavailable",
+                    r["status"] == "Unavailable" or bool(r.get("error")),
                     r["status"] == "Classic",
                 ]
                 show = (
@@ -837,6 +863,7 @@ def build(Base, Classic, S, presentation):
                         not self.diff.isChecked()
                         or r["keys"]
                         or r["update"]
+                        or r.get("error")
                         or r["status"] in ("Missing", "Unavailable")
                     )
                 )
@@ -899,6 +926,9 @@ def build(Base, Classic, S, presentation):
                 item.setSelected(True)
             if not self.valid() or not self.selected():
                 return
+            self.refresh_lights()
+            if not self.model or not self.selected():
+                return
             rows = self.selected()
             menu = W.QMenu(self)
 
@@ -916,31 +946,105 @@ def build(Base, Classic, S, presentation):
                 )
                 if all(not r["gid"] for r in rows):
                     menu.addAction("Relink scene lights…").triggered.connect(lambda: self.manage("_relink"))
-            if any(r["status"] == "Classic" for r in rows):
-                if all(r["status"] == "Classic" for r in rows):
-                    add("Track in Lights…", "adopt")
-
-            else:
-                if all(r["gid"] and r["here"] for r in rows):
-                    add("Update from rig…", "update")
-                    sub = menu.addMenu("Restore")
-                    for title, group in [
-                        ("Position and links", "pose"),
-                        ("Use published root", "root"),
-                        ("Intensity", "intensity"),
-                        ("Color", "color"),
-                        ("Properties", "properties"),
-                        ("Layer", "layer"),
-                        ("All", "all"),
-                    ]:
-                        add(title, group, sub)
-                    add("Make local", "local")
-                if all(not r["here"] for r in rows):
-                    add("Restore missing…", "repair")
-                if len(rows) == 1 and rows[0]["here"]:
-                    add("Change source…", "change")
-                add("Remove from shot…", "remove")
+            if all(r.get("source") and r["here"] and not r.get("error") for r in rows):
+                add("Update from rig…", "update")
+                add("Restore all", "all")
+                sub = menu.addMenu("Restore")
+                for title, group in [
+                    ("Position and links", "pose"),
+                    ("Use published root", "root"),
+                    ("Intensity", "intensity"),
+                    ("Color", "color"),
+                    ("Properties", "properties"),
+                    ("Layer", "layer"),
+                    ("All", "all"),
+                ]:
+                    add(title, group, sub)
+                add("Make local", "local")
+            if all(r["status"] == "Classic" for r in rows):
+                add("Track in Lights…", "adopt")
+            if all(not r["here"] for r in rows):
+                add("Restore missing…", "repair")
+            if len(rows) == 1 and rows[0]["here"]:
+                add("Change source…", "change")
+            add("Remove from shot…", "remove")
             (menu.exec if hasattr(menu, "exec") else menu.exec_)(self.list.viewport().mapToGlobal(pos))
+
+        def rig_action(self, clear=False):
+            self.refresh()
+            if not self.valid():
+                return
+            m = self.model
+
+            def go():
+                if clear:
+                    rows = m.managed()
+                    if not rows:
+                        return False
+                    title = "Clear rig from scene"
+                    count = sum(bool(r["here"]) for r in rows)
+                    text = (
+                        f"Remove {count} managed lights from this active setup, including temporary imports?\n\n"
+                        "Local lights, other hidden setups and published versions stay intact."
+                    )
+                else:
+                    title = "Restore rig"
+                    plan = m.restore_plan()
+                    name, version, _, old, new = plan
+                    count = sum(bool(r["here"]) for r in old.values())
+                    removed = sum(bool(r["here"]) for k, r in old.items() if k not in new)
+                    added = len(new) - count + removed
+                    text = (
+                        f"Restore {name} from v{version:03d}?\n\n"
+                        f"Reset {count - removed} lights, add {added}, remove {removed}. "
+                        "This replaces overrides on the main instance. Extra imports, local lights and render settings stay intact."
+                    )
+                if (
+                    W.QMessageBox.question(
+                        self, title, text, W.QMessageBox.Yes | W.QMessageBox.Cancel, W.QMessageBox.Cancel
+                    )
+                    != W.QMessageBox.Yes
+                    or not self.valid()
+                ):
+                    return False
+                if clear:
+                    m.clear_active()
+                else:
+                    m.restore_active(plan)
+                return True
+
+            result = self._run("Clear rig" if clear else "Restore rig", go)
+            if result:
+                self.scope.setCurrentIndex(0)
+                self.refresh()
+                self.sum_lbl.setText(
+                    "Cleared the active lighting setup."
+                    if clear
+                    else "Restored the latest published lights."
+                )
+
+        def refresh_lights(self):
+            # Preserve selection and scroll after viewport edits without changing Max selection.
+            if not self.model or not self.valid():
+                return
+            selected = {r["uid"] for r in self.selected()}
+            scroll = self.list.verticalScrollBar().value()
+            self.list.blockSignals(True)
+            try:
+                self.model = mix.SceneMix(S, self.root)
+                self.instances.clear()
+                self.list.clear()
+                self.draw()
+                for i in range(self.list.topLevelItemCount()):
+                    item = self.list.topLevelItem(i)
+                    if not item.isHidden() and item.data(0, Qt.UserRole) in selected:
+                        item.setSelected(True)
+                self.list.verticalScrollBar().setValue(scroll)
+            except Exception as e:
+                self.sum_lbl.setText(str(e))
+                self.model = None
+            finally:
+                self.list.blockSignals(False)
 
         def updates(self):
             self.refresh()

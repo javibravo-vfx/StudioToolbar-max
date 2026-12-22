@@ -31,6 +31,11 @@ try:
 except ImportError:  # Max 2024 and older
     from PySide2 import QtCore, QtGui, QtWidgets
 
+_tools = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _tools not in sys.path:
+    sys.path.insert(0,_tools)
+import stm_rig_ui as presentation
+
 from . import builder, adapters
 from .builder import core
 
@@ -480,10 +485,10 @@ class _HdriGrid(QtWidgets.QListWidget):
 class LookdevRigDialog(QtWidgets.QDialog):
     def __init__(self, parent=None):
         super(LookdevRigDialog, self).__init__(parent or _max_main_window())
-        self.setWindowTitle("Lookdev Rig  —  Studio Toolbar")
+        self.setWindowTitle(presentation.title("Lookdev Rig"))
         self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowMinMaxButtonsHint)
         self.setMinimumSize(780, 520)
-        self.resize(1180, 720)
+        self.resize(1020, 850)
         self.setStyleSheet(STYLE)
         self._hdris = []
         self._loading = False
@@ -722,6 +727,9 @@ class LookdevRigDialog(QtWidgets.QDialog):
         self.tabs.addTab(self._tt_scroll, "Turntable")
         self.tabs.setCurrentIndex(int(self._settings.get("tab", 0) or 0) if str(self._settings.get("tab", 0)).isdigit() else 0)
         self.tabs.currentChanged.connect(lambda i: save_settings(tab=i))
+        head = presentation.header(self.tabs)
+        head.setStyleSheet(presentation.STYLE)
+        root.insertWidget(0,head)
         root.addWidget(self._build_statusbar())
 
     def _build_topbar(self):
@@ -1188,9 +1196,10 @@ class LookdevRigDialog(QtWidgets.QDialog):
 
     def _restore_settings(self):
         s = self._settings
+        restored = False
         if s.get("geometry"):
             try:
-                self.restoreGeometry(QtCore.QByteArray.fromBase64(s["geometry"].encode("ascii")))
+                restored = self.restoreGeometry(QtCore.QByteArray.fromBase64(s["geometry"].encode("ascii")))
             except Exception:  # noqa: BLE001
                 pass
         if s.get("splitter"):
@@ -1198,7 +1207,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
                 self.splitter.restoreState(QtCore.QByteArray.fromBase64(s["splitter"].encode("ascii")))
             except Exception:  # noqa: BLE001
                 pass
-        self._ensure_on_screen()
+        presentation.fit(self,1020,(self.width(),self.height()) if restored else None,positioned=bool(restored))
         try:
             self._thumb = max(THUMB_MIN, min(THUMB_MAX, int(s.get("thumb", THUMB_DEFAULT))))
         except ValueError:

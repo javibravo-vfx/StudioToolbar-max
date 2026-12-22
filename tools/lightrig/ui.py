@@ -61,7 +61,18 @@ class LightRigDialog(StmToolDialog):
         super().__init__(G_LIGHTRIG, "Light Rig",
                          "The lighting of a sequence: lit in its key shot, kept in its sequence shot, synced into every "
                          "shot. What a shot changes stays as its override.", parent)
-        self.setStyleSheet(self.styleSheet() + self.EXTRA)
+        if "TOOLS_DIR" in globals() and TOOLS_DIR not in sys.path:
+            sys.path.insert(0,TOOLS_DIR)
+        import stm_rig_ui as presentation
+        self.setWindowTitle(presentation.title("Light Rig"))
+        self.setStyleSheet(self.styleSheet() + self.EXTRA + presentation.STYLE)
+        # The header and footer stay on screen, even on small laptop displays.
+        body = self.findChild(QtWidgets.QWidget,"page")
+        if body is not None:
+            outer = self.layout()
+            index = outer.indexOf(body)
+            outer.removeWidget(body)
+            outer.insertWidget(index,presentation.scroll(body),1)
         self.S, self.R = _lightrig_modules()
         from studio_lighting import render as _RR
         self.RR = _RR
@@ -159,7 +170,7 @@ class LightRigDialog(StmToolDialog):
 
         # ── lights · render · project ──
         c = self.card(None)
-        self.tabs = QtWidgets.QTabWidget(); self.tabs.setDocumentMode(True)
+        self.tabs = QtWidgets.QTabWidget(); self.tabs.setDocumentMode(True); self.tabs.tabBar().setDrawBase(False)
         c.addWidget(self.tabs, 1)
         page = QtWidgets.QWidget(); c = QtWidgets.QVBoxLayout(page); c.setContentsMargins(0, 8, 0, 0); c.setSpacing(6)
         self.tabs.addTab(page, "Lights")
@@ -195,7 +206,7 @@ class LightRigDialog(StmToolDialog):
         self.tree.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._lights_menu)
         hh = self.tree.header(); hh.setStretchLastSection(True)
-        self.tree.setColumnWidth(0, 190); self.tree.setColumnWidth(1, 95)
+        self.tree.setColumnWidth(0, 220); self.tree.setColumnWidth(1, 95)
         controls = QtWidgets.QHBoxLayout()
         self.find_row = QtWidgets.QLineEdit()
         self.find_row.setPlaceholderText("Find lights or source…")
@@ -275,7 +286,6 @@ class LightRigDialog(StmToolDialog):
         self.foot.addWidget(self.flat_button("Check", self._check,
                             "What to fix before sending this shot to render: Preview, resolution, passes, rig version"))
         self.foot.addStretch()
-        self.foot.addWidget(self.flat_button("Refresh", self.refresh))
         self.foot.addWidget(self.flat_button("Close", self.close))
         self.chk_sync_l = QtWidgets.QCheckBox("Lights"); self.chk_sync_r = QtWidgets.QCheckBox("Render")
         self.chk_sync_l.setToolTip("Sync brings the rig's lights (remembered per shot)")
@@ -283,6 +293,7 @@ class LightRigDialog(StmToolDialog):
         for ck in (self.chk_sync_l, self.chk_sync_r):
             ck.setChecked(True); self.foot.addWidget(ck)
             ck.toggled.connect(self._sync_what_changed)
+        self.foot.addWidget(self.flat_button("Refresh", self.refresh))
         self.btn_main = self.main_button("Sync", self._main)
         self.foot.addWidget(self.btn_main)
 
@@ -297,7 +308,13 @@ class LightRigDialog(StmToolDialog):
         self.tree.itemSelectionChanged.connect(self._controls)
         self.chk_sel.toggled.connect(lambda v: self._save_cfg(select=v))
         self.refresh()
-        self.resize(720, 820)
+        self.setMinimumSize(650,460)
+        presentation.fit(self,900,self.cfg.get("window_size"))
+
+    def closeEvent(self,event):
+        if not (self.isMaximized() or self.isMinimized() or self.isFullScreen()):
+            self._save_cfg(window_size=[self.width(),self.height()])
+        super().closeEvent(event)
 
     def _hint(self, text):
         l = self.label(text, "hint"); l.setWordWrap(True)

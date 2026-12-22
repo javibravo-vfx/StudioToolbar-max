@@ -17,6 +17,10 @@ import re
 from PySide6 import QtCore, QtGui, QtWidgets
 from pymxs import runtime as rt
 
+_tools = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if os.path.isfile(os.path.join(_tools,"stm_rig_ui.py")) and _tools not in sys.path:
+    sys.path.insert(0,_tools)
+import stm_rig_ui as presentation
 from . import shading as S
 from studio_shading import rig as R
 
@@ -99,16 +103,38 @@ class ShadingTab(QtWidgets.QWidget):
 
     # ── ui ──
     def _build(self):
-        v = QtWidgets.QVBoxLayout(self); v.setContentsMargins(14, 12, 14, 10); v.setSpacing(6)
+        self.setStyleSheet(presentation.STYLE)
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(0,0,0,0)
+        outer.setSpacing(0)
+        body = QtWidgets.QWidget()
+        body.setObjectName("rigPage")
+        stack = QtWidgets.QVBoxLayout(body)
+        stack.setContentsMargins(16,14,16,10)
+        stack.setSpacing(10)
+        outer.addWidget(presentation.scroll(body),1)
+        v = presentation.card(stack,"Shot")
         row = QtWidgets.QHBoxLayout()
-        self.shot_lbl = _label("", "title"); row.addWidget(self.shot_lbl); row.addStretch()
+        self.shot_lbl = _label("", "value_big"); row.addWidget(self.shot_lbl); row.addStretch()
         self.info_toggle = QtWidgets.QToolButton()
         self.info_toggle.setText("Details")
         self.info_toggle.setCheckable(True)
         row.addWidget(self.info_toggle)
         self.badge = _label("", "badge"); row.addWidget(self.badge)
         v.addLayout(row)
-        # asset
+        # mode
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(0)
+        row.addWidget(_label("Working as", "formlabel")); row.addSpacing(8)
+        self.b_key = QtWidgets.QPushButton(); self.b_key.setText("Key shot"); self.b_key.setObjectName("seg"); self.b_key.setCheckable(True)
+        self.b_key.setToolTip("Where the asset is shaded: what you change is the asset — Publish… writes a new version")
+        self.b_shot = QtWidgets.QPushButton(); self.b_shot.setText("Shot"); self.b_shot.setObjectName("seg"); self.b_shot.setCheckable(True)
+        self.b_shot.setToolTip("Pinned to a version: what you change here stays as this shot's override")
+        self.b_key.clicked.connect(lambda: self._switch_mode("key")); self.b_shot.clicked.connect(lambda: self._switch_mode("shot"))
+        row.addWidget(self.b_key); row.addWidget(self.b_shot); row.addSpacing(10)
+        self.mode_lbl = _label("", "dim", True); row.addWidget(self.mode_lbl, 1)
+        row.addStretch()
+        v.addLayout(row)
+        v = presentation.card(stack,"Asset")
         row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
         row.addWidget(_label("Asset", "formlabel"))
         self.cb_asset = QtWidgets.QComboBox(); self.cb_asset.setMinimumWidth(220)
@@ -129,7 +155,7 @@ class ShadingTab(QtWidgets.QWidget):
                               ("Select parts", self._select_parts, "Selects the asset's objects in the viewport")):
             b = QtWidgets.QPushButton(text); b.setToolTip(tip); b.clicked.connect(fn); row.addWidget(b)
         row.addStretch()
-        self.b_more = QtWidgets.QToolButton(); self.b_more.setText("Asset ▾")
+        self.b_more = QtWidgets.QToolButton(); self.b_more.setText("Asset")
         self.b_more.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         m = QtWidgets.QMenu(self.b_more)
         self.a_move = m.addAction("Move to the project…", self._move_scope)
@@ -145,18 +171,6 @@ class ShadingTab(QtWidgets.QWidget):
                                      "Publish relinks the materials here and in the library. Sources stay on disk. "
                                      "Turn off to keep external paths.")
         v.addWidget(self.collect_maps)
-        # mode
-        row = QtWidgets.QHBoxLayout(); row.setSpacing(0)
-        row.addWidget(_label("Working as", "formlabel")); row.addSpacing(8)
-        self.b_key = QtWidgets.QToolButton(); self.b_key.setText("Key shot"); self.b_key.setObjectName("mode"); self.b_key.setCheckable(True)
-        self.b_key.setToolTip("Where the asset is shaded: what you change is the asset — Publish… writes a new version")
-        self.b_shot = QtWidgets.QToolButton(); self.b_shot.setText("Shot"); self.b_shot.setObjectName("mode"); self.b_shot.setCheckable(True)
-        self.b_shot.setToolTip("Pinned to a version: what you change here stays as this shot's override")
-        self.b_key.clicked.connect(lambda: self._switch_mode("key")); self.b_shot.clicked.connect(lambda: self._switch_mode("shot"))
-        row.addWidget(self.b_key); row.addWidget(self.b_shot); row.addSpacing(10)
-        self.mode_lbl = _label("", "dim", True); row.addWidget(self.mode_lbl, 1)
-        row.addStretch()
-        v.addLayout(row)
         self.info_lbl = _label("", "dim", True); v.addWidget(self.info_lbl)
         for detail in (self.mode_lbl,self.info_lbl):
             detail.hide()
@@ -177,12 +191,9 @@ class ShadingTab(QtWidgets.QWidget):
         self.b_update.setToolTip("Choose published changes. Local overrides start unchecked.")
         row.addWidget(self.b_update)
         v.addLayout(row)
+        v = presentation.card(stack)
         # objects / materials
-        self.tabs = QtWidgets.QTabWidget(); self.tabs.setDocumentMode(True)
-        self.tabs.setStyleSheet("QTabWidget::pane { border: none; } QTabBar::tab { background: transparent; color: #8c8c8c; "
-                                "padding: 5px 16px; border: none; border-bottom: 2px solid transparent; } "
-                                "QTabBar::tab:selected { color: #e8e8e8; border-bottom: 2px solid #4ec9c9; } "
-                                "QTabBar::tab:hover:!selected { color: #d0d0d0; }")
+        self.tabs = QtWidgets.QTabWidget(); self.tabs.setDocumentMode(True); self.tabs.tabBar().setDrawBase(False)
         self.t_obj = self._tree(["Object", "Status", "Material  (this shot → the asset)"])
         self.t_mat = self._tree(["Material", "Status", "Differences","Source"], _MatTree)
         self.t_mat.setDragEnabled(True)
@@ -200,8 +211,17 @@ class ShadingTab(QtWidgets.QWidget):
         self._sel_timer = QtCore.QTimer(self); self._sel_timer.setInterval(400)
         self._sel_timer.timeout.connect(self._from_viewport)
         self._sel_timer.start()
-        self.tabs.addTab(self.t_mat, "Materials")
-        self.tabs.addTab(self.t_obj, "Objects")
+        def page(name):
+            widget = QtWidgets.QWidget()
+            layout = QtWidgets.QVBoxLayout(widget)
+            layout.setContentsMargins(0,8,0,0)
+            layout.setSpacing(6)
+            self.tabs.addTab(widget,name)
+            return layout
+        materials = page("Materials")
+        objects = page("Objects")
+        source_line = QtWidgets.QHBoxLayout()
+        object_line = QtWidgets.QHBoxLayout()
         controls = QtWidgets.QHBoxLayout()
         self.source = QtWidgets.QComboBox()
         self.source.addItems(["Material source…","Key shot","Local · override","From shot…"])
@@ -214,7 +234,7 @@ class ShadingTab(QtWidgets.QWidget):
         self.search.textChanged.connect(self._filter_objects)
         self.matches = QtWidgets.QPushButton("Select matches")
         self.matches.clicked.connect(self._select_matches)
-        controls.addWidget(self.source)
+        source_line.addWidget(self.source,1)
         self.find_row = QtWidgets.QLineEdit()
         self.find_row.setPlaceholderText("Find materials or source…")
         self.find_row.setClearButtonEnabled(True)
@@ -237,26 +257,38 @@ class ShadingTab(QtWidgets.QWidget):
         self.link_update.clicked.connect(self._update_links)
         self.link_update.hide()
         self.pending = {}
-        controls.addWidget(self.link_update)
-        controls.addWidget(self.search,1)
-        controls.addWidget(self.matches)
+        source_line.addWidget(self.link_update)
+        object_line.addWidget(self.search,1)
+        object_line.addWidget(self.matches)
         self.t_mat.itemSelectionChanged.connect(self._controls)
         self.tabs.currentChanged.connect(self._controls)
         self._filter_objects()
         self._controls()
-        v.addLayout(controls)
+        materials.addLayout(source_line)
+        materials.addLayout(controls)
+        materials.addWidget(self.t_mat,1)
+        objects.addLayout(object_line)
+        objects.addWidget(self.t_obj,1)
         v.addWidget(self.tabs, 1)
         self.sum_lbl = _label(""); self.sum_lbl.setStyleSheet(f"color: {C_ACCENT};"); v.addWidget(self.sum_lbl)
         self.hint = _label("", "dim", True); v.addWidget(self.hint)
-        foot = QtWidgets.QHBoxLayout(); foot.setSpacing(6)
+        footer = QtWidgets.QWidget()
+        footer.setObjectName("footer")
+        outer.addWidget(footer)
+        foot = QtWidgets.QHBoxLayout(footer)
+        foot.setContentsMargins(16,10,16,12)
+        foot.setSpacing(8)
         self.b_revert = QtWidgets.QPushButton("Revert"); self.b_revert.clicked.connect(self._revert)
         foot.addWidget(self.b_revert)
         foot.addStretch()
+        close = QtWidgets.QPushButton("Close")
+        close.clicked.connect(lambda: self.window().close())
+        foot.addWidget(close)
         b = QtWidgets.QPushButton("Refresh"); b.clicked.connect(self.refresh); foot.addWidget(b)
-        self.b_main = QtWidgets.QPushButton("Sync"); self.b_main.setObjectName("primary"); self.b_main.clicked.connect(self._main)
+        self.b_main = QtWidgets.QPushButton("Sync"); self.b_main.setObjectName("ok_btn"); self.b_main.clicked.connect(self._main)
         self.b_main.setMinimumWidth(110)
         foot.addWidget(self.b_main)
-        v.addLayout(foot)
+
 
     def _filter_objects(self,*args):
         terms = [x for x in re.split(r"[,;|\s]+",self.search.text().casefold()) if x and not x.isdigit()]
@@ -421,10 +453,7 @@ class ShadingTab(QtWidgets.QWidget):
         t.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         t.setColumnWidth(0, 220); t.setColumnWidth(1, 100)
         t.header().setStretchLastSection(True)
-        t.setStyleSheet("QTreeWidget { background: #1c1c1c; border: 1px solid #2e2e2e; } "
-                        "QTreeWidget::item { padding: 3px 2px; } QTreeWidget::item:selected { background: #2f5560; color: #fff; } "
-                        "QHeaderView::section { background: #232323; color: #8c8c8c; border: none; "
-                        "border-bottom: 1px solid #2e2e2e; padding: 4px 6px; }")
+        t.setMinimumHeight(200)
         return t
 
     # ── context: shot, scopes ──
@@ -596,6 +625,9 @@ class ShadingTab(QtWidgets.QWidget):
         key = self.mode == "key"
         self.b_key.setChecked(key); self.b_shot.setChecked(not key)
         self.badge.setText("KEY SHOT" if key else "SHOT")
+        color = "#d4b44a" if key else "#4ec9c9"
+        edge = "#806c2c" if key else "#2f7f8f"
+        self.badge.setStyleSheet(f"color:{color}; border:1px solid {edge}; border-radius:3px; padding:1px 8px; font-size:8pt; font-weight:600")
         self.mode_lbl.setText("What you change is the asset — Publish… writes a new version" if key else
                               "Pinned to a version — what you change here stays as this shot's override")
         self.b_main.setText("Publish…" if key else "Sync")

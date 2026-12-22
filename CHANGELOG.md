@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.10.0
+- Light Rig and Lookdev Rig share window styling, versioned titles, Shot and Rig/Asset cards, tab layouts, search, filters and footers. Lookdev keeps Shading, Library and Turntable in its header.
+- Light Rig remembers each user's window size. New windows open at 92% of available screen height within desktop limits. Lookdev preserves saved geometry and splitter settings.
+- The middle panel scrolls on smaller screens while the main actions stay accessible.
+
 ## v3.9.0
 - Lookdev Rig · In Shot mode, right-click selected local materials to publish overrides for other shots. In another shot of the same sequence and asset, select materials and choose From shot… to load their published graphs. The master asset and object assignments stay separate.
 - Links pin each material version. Refresh and use Shot updates to choose which newer materials to take. Local edits start unchecked. Key shot and Local remain available, including multi-select and cached graph recovery.

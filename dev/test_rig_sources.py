@@ -90,7 +90,7 @@ def lights(folder):
     package=types.ModuleType("studio_lightrig_max")
     package.shot_sources=F
     sys.modules[package.__name__]=package
-    scope=dict(os=os,sys=sys,QtCore=QtCore,QtWidgets=W,QtGui=QtGui,PIPE_DIR=str(folder),
+    scope=dict(os=os,sys=sys,json=json,QtCore=QtCore,QtWidgets=W,QtGui=QtGui,PIPE_DIR=str(folder),
                StmToolDialog=Base,IC_ACCENT="#4ec9c9",IC_ACCENT2="#d4b44a",G_LIGHTRIG="",rt=rt)
     path=Path(__file__).parent/"ui.py"
     if not path.exists():
@@ -118,10 +118,36 @@ def lights(folder):
     p.filter_row.setCurrentIndex(3)
     assert not item.isHidden()
     assert p.tabs.count()==3
-    print("PASS lighting source scope and filters")
+    assert "Studio Toolbar  v" in p.windowTitle()
+    p.resize(694,546)
+    p.close()
+    reopened=Panel()
+    assert reopened.size()==QtCore.QSize(694,546)
+    print("PASS lighting source scope, filters and size restore")
+
+
+def presentation():
+    import stm_rig_ui as ui
+    tabs=W.QTabWidget()
+    for name in ("Shading","Library","Turntable"):
+        tabs.addTab(W.QWidget(),name)
+    header=ui.header(tabs)
+    nav=header.findChild(W.QTabBar,"rig_nav")
+    nav.setCurrentIndex(2)
+    assert tabs.currentIndex()==2
+    tabs.setCurrentIndex(1)
+    assert nav.currentIndex()==1
+    dlg=W.QDialog()
+    g=W.QApplication.primaryScreen().availableGeometry()
+    ui.fit(dlg,900)
+    assert dlg.height()==min(round(.92*g.height()),g.height()-64)
+    ui.fit(dlg,900,(9000,9000))
+    assert dlg.height()<g.height() and dlg.width()<g.width()
+    print("PASS screen limits and Lookdev navigation")
 
 if __name__=="__main__":
     app=W.QApplication.instance() or W.QApplication([])
     with tempfile.TemporaryDirectory() as tmp:
         materials(Path(tmp))
         lights(Path(tmp))
+        presentation()

@@ -13,6 +13,14 @@ def check(name, cond, info=""):
     print(("PASS " if cond else "FAIL ") + name + (f"  [{info}]" if info else ""))
     if not cond: fails.append(name)
 
+import re
+def source_version(path):
+    with open(path, encoding="utf-8-sig") as src:
+        return re.search(r'^VERSION\s*=\s*"([^"]+)"', src.read(), re.M).group(1)
+
+check("Rig panel version matches toolbar",
+      source_version(SRC) == source_version(os.path.join(os.path.dirname(SRC), "tools", "stm_rig_ui.py")))
+
 captured = {}
 pick = {"text": None}
 _RM = QtWidgets.QMenu

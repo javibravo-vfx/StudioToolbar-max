@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.7.4
+- Fixed the version displayed in Lookdev Rig and Light Rig. Release tests now check both against Studio Toolbar.
+
 ## v4.7.3
 - Whole-asset Sync can repair converted IDs while switching versions. It checks both publications, asks before changing IDs, then verifies links and continues syncing. Remaining warnings keep the previous version pinned.
 

@@ -642,16 +642,72 @@ def _save_version(root, data, mats, texture_root, expected=None, selected=None):
     return ver, path, report
 
 
+def absent_materials(rig, present):
+    """Materials used exclusively by master objects absent from this scene."""
+    rows = (rig or {}).get("objects", [])
+    used = {o["material"] for o in rows if o.get("material")}
+    return used - {o["material"] for o in rows if o["id"] in present}
+
+
+def _retained_library(path, names):
+    if not names:
+        return {}
+    lib = load_matlib(R.matlib_path(path))
+    absent = sorted(names - lib.keys())
+    if absent:
+        raise ValueError("Cannot preserve materials from the master .mat: " + ", ".join(absent))
+    return {name: lib[name] for name in names}
+
+
 def publish(root, asset, scope=R.PROJECT, note="", shot="", texture_root=None, expected=None):
-    """New version of the asset from this shot: every object's material and every material (values + .mat).
-    The shot's overrides go into it (they're the asset now). Returns (version, path, log)."""
-    objs, flat, mats = read_asset(asset)
+    """Merge by object ID. Carry absent assignments and their material graphs forward."""
+    latest = R.latest(root, asset)
+    current = latest[0] if latest else 0
+    if expected is not None and current != expected:
+        raise ValueError("Another version was published. Refresh before publishing.")
+    base = R.load_rig(latest[1]) if latest else {}
+    removed = set(base.get("removed_ids", []))
+    objs = [o for o in read_objects(asset) if o["id"] not in removed]
     if not objs:
-        raise ValueError("no objects of %s in this scene" % asset)
+        raise ValueError("No publishable objects of %s in this scene" % asset)
+    mats = scene_materials(objs)
+    flat = {k:read_material(m) for k,m in mats.items()}
     rig = R.new_rig(asset, objs, flat, scope=scope, source={"shot": shot, "file": str(rt.maxFileName)}, note=note)
-    ver, path, report = _save_version(root, rig, mats, texture_root, expected)
-    set_overrides(asset, {"assign": [], "mats": {}})
-    return ver, path, ["Published %s v%03d — %d objects, %d materials (%s)" % (rig["name"], ver, len(objs), len(mats), scope)] + report
+    here = {o["id"]:o for o in rig["objects"]}
+    prior = base.get("objects", [])
+    extra = [o for o in prior if o["id"] not in here]
+    rig["objects"] = [here.pop(o["id"],o) for o in prior] + list(here.values())
+    if removed:
+        rig["removed_ids"] = sorted(removed)
+    retained = {o["material"] for o in extra if o.get("material")} - flat.keys()
+    if retained:
+        mats.update(_retained_library(latest[1], retained))
+        for key in sorted(retained):
+            rig["materials"][key] = base["materials"][key]
+    ver, path, report = _save_version(root, rig, mats, texture_root, current, selected=set(flat))
+    drop_overrides(asset, objects=[o["id"] for o in objs], materials=list(flat))
+    return ver, path, ["Published %s v%03d — %d scene objects, %d retained from master, %d materials (%s)" %
+                       (rig["name"], ver, len(objs), len(extra), len(mats), scope)] + report
+
+
+def remove_from_master(root, base_path, asset, ids, shot):
+    """Publish a smaller master without touching scene nodes or other local edits."""
+    base = R.load_rig(base_path)
+    ids = set(ids)
+    by_id = {o["id"]:o for o in base["objects"]}
+    if base["name"] != asset or not ids or not ids.issubset(by_id):
+        raise ValueError("Selection changed. Refresh before removing objects.")
+    if len(ids) == len(by_id):
+        raise ValueError("Keep at least one master object. Use Delete asset to remove the entire asset.")
+    keep = [o for o in base["objects"] if o["id"] not in ids]
+    used = {o["material"] for o in keep if o.get("material")}
+    mats = _retained_library(base_path, used)
+    data = R.new_rig(asset,keep,base["materials"],scope=base["scope"],
+                     source={"shot":shot,"file":str(rt.maxFileName)},
+                     note="Removed from master: "+", ".join(by_id[i]["name"] for i in sorted(ids)))
+    data["removed_ids"] = sorted(ids.union(base.get("removed_ids", [])))
+    ver,path,log = _save_version(root,data,mats,None,base["version"])
+    return ver,path,[f"Published {asset} v{ver:03d} · {len(ids)} removed from master. Scene objects unchanged."]+log
 
 
 def publish_piece(root, base_path, asset, materials=None, objects=None, shot="", texture_root=None):
@@ -663,6 +719,8 @@ def publish_piece(root, base_path, asset, materials=None, objects=None, shot="",
     by_id = {o["id"]: o for o in objs}
     new = _copy.deepcopy(base)
     new["source"] = dict(new.get("source") or {}, user=R._user(), date=R._now(), shot=shot, piece_from=shot, file=str(rt.maxFileName))
+    if new.get("removed_ids"):
+        new["removed_ids"] = sorted(set(new["removed_ids"]) - set(objects or []))
     take = set(materials or [])
     for i in objects or []:
         o = by_id.get(i)
@@ -1046,12 +1104,15 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
         raise ValueError("No linked objects found. Check the shot, object names and asset before syncing.")
     # Ignore unrelated scene materials, including identically named materials on other assets.
     have = scene_materials([o for o in objs if not recover or o["id"] not in recover])
+    absent = absent_materials(rig, by_id)
     cached = None
     rebuilt = written = 0
     for name, want in (rig.get("materials") or {}).items():
         if materials is not None and name not in materials:
             continue
         cur = have.get(name)
+        if name in absent and cur is None:
+            continue
         mine = list(ovr["mats"].get(name, []))
         if LOCAL_GRAPH in mine:
             if cur is None or (recover and any(o["id"] in recover and o.get("material")==name for o in rig["objects"])):
@@ -1097,7 +1158,7 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
             continue
         so = by_id.get(ro["id"])
         if so is None:
-            log.append("  · %s isn't in this shot" % ro["name"]); continue
+            continue
         target = restore_assign.get(ro["id"]) if ro["id"] in restore_assign else (
             None if ro["id"] in a_ovr else ro["material"])
         if target is None or (so["material"] == target and not (recover and ro["id"] in recover)):

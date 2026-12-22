@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.7.1
+- Lookdev Rig preserves absent master objects and their exclusive material graphs when publishing from a smaller shot. Shared materials still update by name.
+- Absent objects and materials used only by them appear as Not in scene and are excluded from missing material warnings.
+- Objects > Remove from master publishes an explicit removal without deleting geometry. Use Publish selected on the assignment to include it again. Prior versions stay available.
+
 ## v4.7.0
 - Lookdev Rig replaces Key shot and Shot modes with a shared, versioned master. Any shot can publish the full asset or selected materials and assignments. Existing shot setups keep their pinned versions.
 - Review updates on open and focus. Sync respects local edits. Restore asset resets linked objects to the selected master version.

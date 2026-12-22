@@ -754,6 +754,8 @@ class ShadingTab(QtWidgets.QWidget):
                 ovr = S.get_overrides(a)
                 self.d = R.diff(self.rig, objs, flat, ovr)
                 self._save_shot()
+        absent = S.absent_materials(self.rig, {o["id"] for o in objs})
+        absent_count = 0
         order = {"changed": 0, "rebuild": 1, "missing": 2, "override": 3, "new": 4, "ok": 5}
         for tree, rows, kind in ((self.t_mat, self.d["materials"], "m"), (self.t_obj, self.d["objects"], "o")):
             tree.clear()
@@ -769,6 +771,14 @@ class ShadingTab(QtWidgets.QWidget):
                         r["have"] or "—") + ("" if r["status"] == "ok" else f"  →  {r['want'] or '—'}")
                 if kind == "m" and r["name"] in {m for _, m in (getattr(self, "_xref", None) or [])}:
                     text, col, det = "XRef", C_WARN, "comes from an XRef (read-only) — Make materials local"
+                inactive = r["status"]==R.MISSING and (kind=="o" or r["name"] in absent)
+                if inactive:
+                    text,col="Not in scene",C_DIM
+                    det="Kept in the master for other shots."
+                    if kind=="m":
+                        absent_count += 1
+                elif kind=="o" and r["id"] in (self.rig or {}).get("removed_ids",[]):
+                    text,col,det="Local",C_DIM,"Excluded from full publication. Publish this assignment to add it back."
                 it = QtWidgets.QTreeWidgetItem([r["name"], text, det])
                 if kind == "m":
                     paths = ovr["mats"].get(r["name"],[])
@@ -779,7 +789,7 @@ class ShadingTab(QtWidgets.QWidget):
                     it.setText(3,("Local · "+source if ref else "Local") if local else source)
                     it.setToolTip(3,it.text(3))
                     it.setData(0,QtCore.Qt.UserRole+1,2 if local else 3 if ref else 1)
-                    flags = ([1] if local else [])+([2] if name in self.pending or name in getattr(self,"asset_updates",set()) else [])+([3] if r["status"]=="missing" else [])
+                    flags = ([1] if local else [])+([2] if name in self.pending or name in getattr(self,"asset_updates",set()) else [])+([3] if r["status"]=="missing" and not inactive else [])
                     it.setData(0,QtCore.Qt.UserRole+2,flags)
                     if S.LOCAL_GRAPH in paths and r["status"]!="missing":
                         it.setText(1,"Override")
@@ -802,12 +812,13 @@ class ShadingTab(QtWidgets.QWidget):
         self._filter_list()
         self._filter_objects()
         sm, so = R.summary(self.d["materials"]), R.summary(self.d["objects"])
+        sm["missing"] -= absent_count
         bits = [f"{sm[k]} {l}" for k, l in (("changed", "changed"), ("rebuild", "maps changed"), ("override", "override"),
                                             ("missing", "missing"), ("new", "new")) if sm[k]]
         if so["missing"]:
-            bits.append(f"{so['missing']} missing objects")
+            bits.append(f"{so['missing']} objects not in scene")
         self.tabs.setTabText(0, f"Materials ({len(self.d['materials'])})" + (" ●" if sm["changed"] + sm["rebuild"] + sm["missing"] else ""))
-        self.tabs.setTabText(1, f"Objects ({len(self.d['objects'])})" + (" ●" if so["changed"] + so["missing"] else ""))
+        self.tabs.setTabText(1, f"Objects ({len(self.d['objects'])})" + (" ●" if so["changed"] else ""))
         self.sum_lbl.setText("  ·  ".join(bits) if bits else "In step with the asset")
 
     def _save_shot(self, rig=None):
@@ -973,7 +984,7 @@ class ShadingTab(QtWidgets.QWidget):
         ids = [r["id"] for r in self._sel_rows(self.t_obj, self.d["objects"]) if r.get("id")]
         if a and ids:
             S.select_ids(a, ids)
-            self._last_sel = tuple(sorted(ids))
+            self._last_sel = tuple(sorted(S.selected_ids(a)))
 
     # ── mode ──
     def _pick_scope(self):
@@ -1025,9 +1036,9 @@ class ShadingTab(QtWidgets.QWidget):
                 self._warn(f"Scene v{self.pinned:03d} · Master v{latest[0]:03d}. Review Update before publishing the whole asset. You can publish an unchanged selection separately.")
                 return False
             linked = {S.get_tag(n,S.UP_ID) for n in S.asset_nodes(a)}
-            removed = [o["name"] for o in self.rig["objects"] if o["id"] not in linked]
-            if removed:
-                summary += f"\nThis removes {len(removed)} master assignments including "+", ".join(removed[:4])
+            retained = [o for o in self.rig["objects"] if o["id"] not in linked]
+            if retained:
+                summary += f"\n{len(retained)} objects outside this scene will stay in the master."
 
         if getattr(self, "_test_note", None) is not None:
             note = self._test_note
@@ -1157,6 +1168,9 @@ class ShadingTab(QtWidgets.QWidget):
         m.addSeparator()
         if tree is self.t_obj:
             m.addAction("Select in the viewport", self._select_in_scene)
+            master_ids = {o["id"] for o in (self.rig or {}).get("objects",[])}
+            remove = m.addAction("Remove from master…", lambda:self._remove_master(rows))
+            remove.setEnabled(bool(rows and all(r["id"] in master_ids for r in rows)))
         else:
             a1 = m.addAction("Select in the viewport", self._select_material_objects); a1.setEnabled(bool(rows))
             a2 = m.addAction("Open in the Material Editor", lambda: self._edit_materials([r["name"] for r in rows][:1]))
@@ -1165,6 +1179,31 @@ class ShadingTab(QtWidgets.QWidget):
             self._test_menu = [x.text() for x in m.actions() if x.isEnabled() and x.text()]
             return
         m.exec(tree.viewport().mapToGlobal(pos))
+
+    def _remove_master(self, rows):
+        if not rows or not self._source_ready():
+            self._warn("Select the scene version before removing master entries.")
+            return
+        latest = R.latest(self.root,self._asset())
+        if not latest or latest[0]!=self.pinned:
+            self._warn("Update to the latest version before removing entries from the master.")
+            return
+        ids = {r["id"] for r in rows}
+        names = [o["name"] for o in self.rig["objects"] if o["id"] in ids]
+        msg = (f"Remove {len(names)} object(s) from {self._asset()} in v{latest[0]+1:03d}?\n\n"
+               + "\n".join(names[:15]) +
+               "\n\nThis changes the shared master for every shot. Scene geometry and previous versions stay intact. "
+               "To add an object back, publish its assignment explicitly.")
+        if not self._ask("Remove from master",msg) or self._scene_changed():
+            return
+        out = self._run("Remove from master",lambda:S.remove_from_master(
+            self.root,latest[1],self._asset(),ids,self.ctx["shot"]))
+        if out:
+            published = R.load_rig(out[1])
+            published[S.LINKS] = {k:v for k,v in self.rig.get(S.LINKS,{}).items() if k in published["materials"]}
+            self._save_shot(published)
+            self._asset_changed()
+            self._report(out[2])
 
     def _publish_piece(self, materials=None, objects=None):
         if self._scene_changed():

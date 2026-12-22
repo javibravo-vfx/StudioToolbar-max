@@ -194,6 +194,53 @@ def master(folder):
     rt.objects[0].material.roughness=.9
     assert tab._publish(),getattr(tab,"_last_warning","")
     assert tab.pinned==4 and S.scene_version("AMB","2700")==4
+    # Different geometry in each shot. The extra objects share one material
+    # with the base and have another used only in 2700.
+    extra=NS(name="debris",material=NS(name="metal",roughness=.42),props={S.UP_ASSET:"AMB",S.UP_ID:"debris"})
+    shared=NS(name="panel",material=rt.objects[0].material,props={S.UP_ASSET:"AMB",S.UP_ID:"panel"})
+    rt.objects.extend([extra,shared])
+    _,p5,_=S.publish(root,"AMB",shot="2700",expected=4)
+    del rt.objects[2:]
+    tab._update()
+    assert tab.pinned==5 and len(rt.objects)==2,tab.sum_lbl.text()
+    def status(tree,name):
+        return next(tree.topLevelItem(i).text(1) for i in range(tree.topLevelItemCount()) if tree.topLevelItem(i).text(0)==name)
+    assert status(tab.t_obj,"debris")=="Not in scene"
+    assert status(tab.t_mat,"metal")=="Not in scene"
+    tab.filter_row.setCurrentIndex(3)
+    assert all(tab.t_mat.topLevelItem(i).isHidden() for i in range(tab.t_mat.topLevelItemCount()))
+    tab.filter_row.setCurrentIndex(0)
+    rt.objects[0].material.roughness=.45
+    _,p6,_=S.publish(root,"AMB",shot="2500",expected=5)
+    master6=S.R.load_rig(p6)
+    assert len(master6["objects"])==4
+    lib=S.load_matlib(S.R.matlib_path(p6))
+    assert lib["metal"].roughness==.42 and lib["paint"].roughness==.45
+    assert S.R.load_rig(p5)["materials"]["paint"]["params"]["roughness"]==.9
+    tab._update()
+    assert tab.pinned==6
+    rows=[r for r in tab.d["objects"] if r["id"]=="debris"]
+    tab._test_yes=False
+    tab._remove_master(rows)
+    assert S.R.latest(root,"AMB")[0]==6
+    tab._test_yes=True
+    tab._remove_master(rows)
+    assert tab.pinned==7 and len(rt.objects)==2
+    assert len(tab.rig["objects"])==3 and "metal" not in tab.rig["materials"]
+    rt.objects.extend([extra,shared])
+    _,p8,_=S.publish(root,"AMB",shot="2700",expected=7)
+    assert len(S.R.load_rig(p8)["objects"])==3
+    _,p9,_=S.publish_piece(root,p8,"AMB",objects=["debris"],shot="2700")
+    assert len(S.R.load_rig(p9)["objects"])==4
+    del rt.objects[2:]
+    Path(S.R.matlib_path(p9)).unlink()
+    try:
+        S.publish(root,"AMB",shot="2500",expected=9)
+        assert False
+    except ValueError as exc:
+        assert "metal" in str(exc) and S.R.latest(root,"AMB")[0]==9
+    print("PASS mixed geometry, inactive rows, shared and exclusive .mat, removal, explicit re-add and missing library")
+
     tab.close()
     print("PASS master, legacy pin, focus, safe partial publish, conflict, lock, update, restore, full publish")
 

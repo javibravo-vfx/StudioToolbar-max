@@ -847,16 +847,19 @@ def converted_id_plan(rig, skipped, baseline=None):
     result = {}
     for row in rows:
         key, name, target = row["name"].casefold(), row["name"], row["id"]
-        if baseline is not None and (target, key) not in shared:
-            continue
         if (name not in skipped or names[key] != 1 or ids[target] != 1 or used[target]
                 or target in blocked or len(candidates[key]) != 1
                 or not re.fullmatch(r"[0-9][0-9a-f]{11}", target)):
             continue
         node, owner, old = candidates[key][0]
         mat = _get(node, "material")
-        if baseline is not None and old in prior_ids:
-            continue
+        if baseline is not None:
+            # Older publications may already contain Max's converted scene ID.
+            # Only one side of the migration may exist in that publication.
+            canonical = (target, key) in shared and old not in prior_ids
+            legacy = (old, key) in shared and target not in prior_ids
+            if not (canonical or legacy):
+                continue
         if (owner != asset.casefold() or old in ids or old in blocked or used[old] != 1
                 or _xref_node(node) or is_xref_mtl(mat) or not row.get("material")
                 or str(_get(mat, "name")) != row["material"]):

@@ -138,7 +138,8 @@ def test_converted_ids():
         ("6f40563e5045","6f"), ("2e7784459239","0.0"),
         ("144f5175f8f6","5327f"), ("999837568561","999837597696.0"),
         ("41f40487f501","40528f"), ("31016840f216","9.542e+06f"),
-        ("9248032316f4","-7.62221e+06f"), ("03243901d002","324390100.0")]
+        ("9248032316f4","-7.62221e+06f"), ("03243901d002","324390100.0"),
+        ("715065024104","715064999936.0"), ("608930f87728","608930f")]
     assert S.new_id().startswith("lr_")
     rows = [dict(id=uid,name="Geo"+str(i),material="metal") for i,(uid,_) in enumerate(cases)]
     rig = dict(name="Car",objects=rows)
@@ -166,6 +167,13 @@ def test_converted_ids():
     def cross(prior):
         return S.converted_id_plan(rig,S.recovery_plan(rig)[1],dict(baseline,objects=prior))
     assert cross(rows)==preview
+    legacy=[dict(r,id=old) for r,(_,old) in zip(rows,cases)]
+    assert cross(legacy)==preview
+    assert len(cross(legacy+[dict(legacy[0],name="Other")]))==len(cases)-1
+    assert len(cross(legacy+[dict(rows[0],name="Other")]))==len(cases)-1
+    assert len(cross([dict(legacy[0],id="1.0")]+legacy[1:]))==len(cases)-1
+    with patch.object(S,"get_overrides",lambda a:dict(assign=["inf"],mats={})):
+        assert len(cross(legacy))==len(cases)-1
     assert len(cross(rows[1:]))==len(cases)-1
     assert len(cross(rows+[rows[0]]))==len(cases)-1
     assert len(cross([dict(rows[0],id="other")]+rows[1:]))==len(cases)-1
@@ -200,10 +208,26 @@ def test_converted_ids():
             raise AssertionError("locked")
         except RuntimeError:
             assert plan()==preview
-    S.repair_converted_ids(rig,preview,baseline)
-    assert not plan() and S.recovery_plan(rig)[2]==len(cases)
+    # Reproduce the full shot counts, including two genuinely absent parts.
+    extra=[dict(name="Part"+str(i),id="lr_"+str(i),material="metal") for i in range(440)]
+    for i,r in enumerate(extra[:438]):
+        o=node(r["name"],"metal")
+        o.handle=100+i
+        if i<405:
+            o.props={S.UP_ASSET:"Car",S.UP_ID:r["id"]}
+        rt.objects.append(o)
+    rig["objects"]=rows+extra
+    prior=dict(baseline,version=5,objects=legacy+extra[:405])
+    matches,skipped,linked=S.recovery_plan(rig)
+    assert (linked,len(matches),len(skipped))==(405,33,14)
+    S.repair_converted_ids(rig,preview,prior)
+    assert not plan() and S.recovery_plan(rig)[2]==419
+    log=[]
+    S._relink(rig,set(matches),log,[])
+    assert S.recovery_plan(rig)==({},[],452)
+    assert not any(line.strip().startswith("!") for line in log)
     assert all(o.material is m for o,m in zip(rt.objects,mats))
-    print("PASS raw/quoted ID, 12 legacy numeric/time IDs, duplicate, XRef, rollback, stale preview, material identity")
+    print("PASS raw/quoted ID, 14 legacy numeric/time IDs (v005 and v009 to v010), duplicate, XRef, rollback, stale preview, material identity")
 
 
 if __name__=="__main__":

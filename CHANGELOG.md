@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.7.5
+- Lookdev Rig can repair converted IDs already saved in older publications during full Sync. The scene and prior ID must agree uniquely on the same part. Conflicts and assignment overrides stay protected.
+
 ## v4.7.4
 - Fixed the version displayed in Lookdev Rig and Light Rig. Release tests now check both against Studio Toolbar.
 

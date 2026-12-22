@@ -98,7 +98,21 @@ class ShadingTab(QtWidgets.QWidget):
 
     # ── ui ──
     def _build(self):
-        self.setStyleSheet(presentation.STYLE)
+        self.setStyleSheet(presentation.STYLE + """
+            QFrame#card QPushButton#publishVersion, QWidget#footer QPushButton#publishVersion {
+                color:#b4f4f1; background:#213c40; border:1px solid #459fa4;
+                border-radius:3px; font-size:9pt; font-weight:600; padding:4px 12px;
+            }
+            QFrame#card QPushButton#publishVersion:hover, QWidget#footer QPushButton#publishVersion:hover { background:#2e5459; }
+            QFrame#card QPushButton#publishVersion:pressed, QWidget#footer QPushButton#publishVersion:pressed { background:#183136; }
+            QFrame#card QPushButton#publishVersion:disabled, QWidget#footer QPushButton#publishVersion:disabled, QWidget#footer QPushButton#ok_btn:disabled {
+                color:#888; background:#303030; border-color:#444;
+            }
+            QWidget#footer QPushButton#ok_btn { min-width:116px; }
+            QWidget#footer QPushButton#publishVersion, QWidget#footer QPushButton#ok_btn {
+                font-size:10pt; font-weight:600;
+            }
+        """)
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0,0,0,0)
         outer.setSpacing(0)
@@ -128,14 +142,18 @@ class ShadingTab(QtWidgets.QWidget):
         self.cb_asset = QtWidgets.QComboBox(); self.cb_asset.setMinimumWidth(135); self.cb_asset.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         self.cb_asset.setToolTip("Assets of this scene and the ones published for this project / sequence")
         self.cb_asset.currentIndexChanged.connect(lambda *_: self._asset_changed())
-        row.addWidget(self.cb_asset, 1)
+        row.addWidget(self.cb_asset, 2)
         self.scope_lbl = _label("", "badge"); self.scope_lbl.setToolTip("Where the asset is published")
         row.addWidget(self.scope_lbl)
         row.addWidget(_label("Version", "formlabel"))
-        self.cb_ver = QtWidgets.QComboBox(); self.cb_ver.setMinimumWidth(105); self.cb_ver.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cb_ver = QtWidgets.QComboBox()
+        self.cb_ver.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
+        self.cb_ver.ensurePolished()
+        self.cb_ver.setMinimumWidth(max(200, self.cb_ver.fontMetrics().horizontalAdvance("v0000  (latest, pinned)") + 48))
         self.cb_ver.currentIndexChanged.connect(lambda *_: self._ver_changed())
-        row.addWidget(self.cb_ver)
-        version_row=row
+        row.addWidget(self.cb_ver, 1)
+        self.b_publish_top = self._publish_button()
+        row.addWidget(self.b_publish_top)
         v.addLayout(row)
         row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
         for text, fn, tip in (("New from selection…", self._new_asset, "The selected objects become an asset (a car: all its parts)"),
@@ -159,7 +177,10 @@ class ShadingTab(QtWidgets.QWidget):
         self.collect_maps.setToolTip("Copy bitmap and UDIM sets to the project's .lookrig/textures folder. "
                                      "Publish relinks the materials here and in the library. Sources stay on disk. "
                                      "Turn off to keep external paths.")
-        v.addWidget(self.collect_maps)
+        options = QtWidgets.QHBoxLayout()
+        options.addWidget(self.collect_maps)
+        options.addStretch()
+        v.addLayout(options)
         self.info_lbl = _label("", "dim", True); v.addWidget(self.info_lbl)
         for detail in (self.mode_lbl,self.info_lbl):
             detail.hide()
@@ -180,8 +201,8 @@ class ShadingTab(QtWidgets.QWidget):
         self.b_update.clicked.connect(self._update)
         self.b_update.hide()
         self.update_lbl.hide()
-        version_row.addWidget(self.update_lbl)
-        version_row.addWidget(self.b_update)
+        options.addWidget(self.update_lbl)
+        options.addWidget(self.b_update)
         v = presentation.card(stack)
         # objects / materials
         self.tabs = QtWidgets.QTabWidget(); self.tabs.setDocumentMode(True); self.tabs.tabBar().setDrawBase(False)
@@ -277,17 +298,27 @@ class ShadingTab(QtWidgets.QWidget):
         self.b_restore.clicked.connect(self._restore_asset)
         foot.addWidget(self.b_restore)
         foot.addStretch()
-        self.b_publish=QtWidgets.QPushButton("Publish version…")
-        self.b_publish.clicked.connect(self._publish)
-        foot.addWidget(self.b_publish)
         close = QtWidgets.QPushButton("Close")
         close.clicked.connect(lambda: self.window().close())
         foot.addWidget(close)
         b = QtWidgets.QPushButton("Refresh"); b.clicked.connect(self.refresh); foot.addWidget(b)
         self.b_main = QtWidgets.QPushButton("Sync"); self.b_main.setObjectName("ok_btn"); self.b_main.clicked.connect(lambda:self._sync())
-        self.b_main.setMinimumWidth(110)
+        foot.addSpacing(8)
+        self.b_publish = self._publish_button()
+        self.b_publish.setMinimumSize(164, 40)
+        self.b_main.setMinimumSize(134, 40)
+        foot.addWidget(self.b_publish)
         foot.addWidget(self.b_main)
 
+
+    def _publish_button(self):
+        button = QtWidgets.QPushButton("Publish version…")
+        button.setObjectName("publishVersion")
+        button.setAutoDefault(False)
+        button.setEnabled(False)
+        button.setToolTip("Publish all materials and assignments. To publish a selection, right-click the selected rows.")
+        button.clicked.connect(self._publish)
+        return button
 
     def _filter_objects(self,*args):
         terms = [x for x in re.split(r"[,;|\s]+",self.search.text().casefold()) if x and not x.isdigit()]
@@ -679,8 +710,8 @@ class ShadingTab(QtWidgets.QWidget):
         self.mode_lbl.setText("Edits stay local until you publish a new master version.")
         self.b_main.setEnabled(bool(self.rig))
         self.b_restore.setEnabled(bool(self.rig))
-        self.b_publish.setEnabled(bool(self._asset() and self.ctx))
-        self.b_publish.setToolTip("Publish all materials and assignments from this scene. Right-click for selected entries.")
+        for button in (self.b_publish_top, self.b_publish):
+            button.setEnabled(bool(self._asset() and self.ctx))
         self.b_main.setToolTip("Sync the selected version and keep local overrides.")
         self.b_revert.setToolTip("Restore selected materials or objects from their assigned source.")
         self.hint.setText("Right-click to publish selected materials or assignments. Sync keeps local overrides.")

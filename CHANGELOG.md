@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.7.6
+- Lookdev Rig Shading gives Version more room, places Publish version beside it and groups larger Publish and Sync buttons in the footer. Update alerts now share the texture collection row.
+
 ## v4.7.5
 - Lookdev Rig can repair converted IDs already saved in older publications during full Sync. The scene and prior ID must agree uniquely on the same part. Conflicts and assignment overrides stay protected.
 

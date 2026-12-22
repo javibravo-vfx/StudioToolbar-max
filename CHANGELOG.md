@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.1.0
+- Light Rig now keeps Preview, Final and the preview passes switch above Lights, Render and Project. Classic publishing and recovery remain under the overflow menu.
+- Choose a render source independently from the light mix. Sync project settings alone or include a rig version and its passes. Importing lights leaves render settings alone.
+
 ## v4.0.0
 - Light Rig opens a scene-wide Lights panel. Import all or selected lights, even multiple instances of a rig. Search by light or rig and filter local edits, missing lights and updates.
 - Open Instances to mute or restore a rig, select its lights, update or remove it. Right-click lights for per-property restore, update review, local copies, changing source and removal. Missing entries can be rebuilt explicitly.

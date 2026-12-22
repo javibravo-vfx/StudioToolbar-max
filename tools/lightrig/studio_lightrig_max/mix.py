@@ -128,7 +128,7 @@ class SceneMix:
 
     def latest(self, name):
         if not self.root or R.safe_name(name) != name:
-            raise ValueError("Choose the sequence shot in Advanced.")
+            raise ValueError("Choose the sequence shot in Classic rigs.")
         if name not in self.versions:
             last = R.latest(self.root, name)
             if not last:
@@ -456,7 +456,7 @@ class SceneMix:
             here = row["here"]
             uid = here["id"]
             if not uid or sum(d["id"] == uid for d in self.live.values()) != 1:
-                raise ValueError("Duplicate or missing light ID. Use Relink in Advanced first.")
+                raise ValueError("Duplicate or missing light ID. Use Relink in Classic rigs first.")
             ver = int(row["version"])
             src = self.library(name, ver).get(uid)
             if not src or src["class"] != here["class"]:

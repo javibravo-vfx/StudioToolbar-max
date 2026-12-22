@@ -213,8 +213,46 @@ def interface(root):
     sys.path.insert(0, str(folder.parent / "tools"))
     import stm_rig_ui
 
+    scene = dict(resolution=[1920, 1080, 1.0], renderer={}, passes=[])
+    L.read_render = lambda: copy.deepcopy(scene)
+    L.overscan_camera = lambda: None
+
+    def write(values, log, *args, **kwargs):
+        if L.RR.RES in values:
+            scene["resolution"] = list(values[L.RR.RES])
+        return 0, len(values)
+
+    L.write_render = write
     p = panel.build(Base, Classic, L, stm_rig_ui)()
     assert p.model, p.sum_lbl.text()
+    assert [p.tabs.tabText(i).split()[0] for i in range(3)] == ["Lights", "Render", "Project"]
+    p.project = {
+        "plate": [1920, 1080, 1.0],
+        "final": {"by": "pct", "value": 100},
+        "preview": {"size": {"by": "pct", "value": 50}},
+    }
+    old = copy.deepcopy(props[mix.KEY])
+    p.btn_prev.click()
+    assert p.btn_prev.isChecked() and scene["resolution"][:2] == [960, 540]
+    p.chk_pv_passes.click()
+    p.tabs.setCurrentIndex(1)
+    assert p.rtree.topLevelItemCount() == 3
+    p.render_source.setCurrentIndex(1)
+    assert p.rig
+    p.tabs.setCurrentIndex(2)
+    p.btn_final.click()
+    assert p.btn_final.isChecked() and scene["resolution"][:2] == [1920, 1080]
+    p.tabs.setCurrentIndex(1)
+    scene["resolution"] = [1280, 720, 1.0]
+    p._test_confirm = "cancel"
+    p._apply_render(False)
+    assert scene["resolution"][:2] == [1280, 720]
+    p._test_confirm = "apply"
+    p._apply_render(False)
+    assert scene["resolution"][:2] == [1920, 1080]
+    assert props[mix.KEY] == old
+    p.tabs.setCurrentIndex(0)
+    print("PASS integrated Render, Project and Preview/Final round trip")
     assert p.list.topLevelItemCount() == len(nodes)
     p.search.setText("not available")
     assert all(p.list.topLevelItem(i).isHidden() for i in range(p.list.topLevelItemCount()))

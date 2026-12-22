@@ -22,13 +22,588 @@ def _lightrig_modules():
     return lr_scene, lr_rig
 
 
-class LightRigDialog(StmToolDialog):
+class LightRigRenderControls:
+    """Render and project operations shared by both light interfaces."""
+    def _build_render_tabs(self):
+        page = QtWidgets.QWidget(); c = QtWidgets.QVBoxLayout(page); c.setContentsMargins(0, 8, 0, 0); c.setSpacing(6)
+        self.tabs.addTab(page, "Render")
+        self.rtree = QtWidgets.QTreeWidget()
+        self.rtree.setHeaderLabels(["Setting", "Status", "This shot → should be"])
+        self.rtree.setUniformRowHeights(True)
+        self.rtree.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        self.rtree.setColumnWidth(0, 230); self.rtree.setColumnWidth(1, 95)
+        self.rtree.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.rtree.customContextMenuRequested.connect(self._render_menu)
+        self.rtree.header().setStretchLastSection(True)
+        c.addWidget(self.rtree, 1)
+        row = QtWidgets.QHBoxLayout()
+        self.rsum_lbl = self.label("", "result"); row.addWidget(self.rsum_lbl, 1)
+        row.addWidget(self.flat_button("Keep as this shot's", self._keep_render,
+                      "The selected settings stay as they are in this shot (an undistort's resolution, a pass of its "
+                      "own…): Sync and a new standard don't touch them. Revert gives them back"))
+        c.addLayout(row)
+        c.addWidget(self._hint("Resolution (plate × Final scale) and the standard passes come from the project (tab "
+                               "Project); renderer settings and the look's passes (Light Selects…) from the rig. A camera "
+                               "with an active Overscan Modifier drives the resolution: Light Rig leaves it alone and "
+                               "Preview scales it. Sync creates the missing passes and asks before changing what this "
+                               "shot already has."))
+
+        page = QtWidgets.QWidget(); c = QtWidgets.QVBoxLayout(page); c.setContentsMargins(0, 8, 0, 0); c.setSpacing(6)
+        self.tabs.addTab(page, "Project")
+        self.proj_lbl = self.label("", "value"); self.proj_lbl.setWordWrap(True); c.addWidget(self.proj_lbl)
+        self.proj_file_lbl = self.label("", "hint"); self.proj_file_lbl.setWordWrap(True); c.addWidget(self.proj_file_lbl)
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
+        row.addWidget(self.flat_button("Make these the project standard…", self._make_standard,
+                      "The plate (how the footage arrives), the Final render scale and this scene's passes (Light Selects aside) "
+                      "become the standard of every shot of the project"))
+        row.addWidget(self.flat_button("Make these settings Preview", self._make_preview,
+                      "What this scene has now, compared with Final (resolution %, settings, passes off), becomes the Preview profile"))
+        row.addWidget(self.flat_button("Make these settings Final", self._make_final,
+                      "The scene as it is now counts as Final (and can give the project its Final scale)"))
+        row.addStretch()
+        c.addLayout(row)
+        c.addStretch()
+        c.addWidget(self._hint("The project standard is the same for every sequence and shot, so comp's templates work "
+                               "everywhere. The Preview profile is kept as what changes from Final, so it follows the Final."))
+
+    def _hint(self, text):
+        l = self.label(text, "hint"); l.setWordWrap(True)
+        return l
+
+    @staticmethod
+    def _tail(path, n):
+        parts = [x for x in str(path).replace("/", "\\").split("\\") if x]
+        return "\\".join(parts[-n:])
+
+    def _rig_render(self):
+        return (self.rig or {}).get("render") or {}
+
+    def _project_keys(self):
+        return set(self.RR.expected(self.project, None, self.RR.FINAL))
+
+    def _overscan(self):
+        try:
+            return self.S.overscan_camera()
+        except Exception:
+            return None
+
+    def _keep_render(self):
+        keys = [self.rrows[it.data(0, QtCore.Qt.UserRole)]["key"] for it in self.rtree.selectedItems()
+                if it.data(0, QtCore.Qt.UserRole) is not None]
+        keys = [k for k in keys if any(r["key"] == k and r["status"] in ("changed", "extra") for r in self.rrows)]
+        if not keys:
+            QtWidgets.QMessageBox.information(self, "Light Rig",
+                "Select settings marked Changed (the resolution of an undistort, a setting of this shot…) to keep "
+                "them as this shot's own."); return
+        self.S.keep_render_overrides(keys)
+        self._save_shot()
+        self._refresh_render()
+        self.sum_lbl.setText(f"{len(keys)} render setting(s) kept as this shot's own — Revert gives them back")
+
+    def _quality(self):
+        try:
+            return self.S.get_quality()
+        except Exception:
+            return "final"
+
+    def _refresh_render(self):
+        try:
+            scene = self.RR.flat(self.S.read_render())
+            ovr = self.S.get_render_overrides()
+        except Exception as e:
+            self.rsum_lbl.setText(f"Could not read the render settings: {e}"); self.rrows = []; return
+        q = self._quality()
+        try:
+            pv_off = self.S.get_preview_passes_off()
+        except Exception:
+            pv_off = True
+        want = self.RR.expected(self.project, self._rig_render(), q, res_owner=self._overscan(), passes_off=pv_off)
+        if q == "preview" and self.RR.RES in ovr and self.RR.RES in want:
+            want.pop(self.RR.RES)            # its own size, scaled by Preview: nothing to compare
+        self.rrows = self.RR.diff(want, scene, ovr)
+        proj = self._project_keys()
+        # Shot mode, on its pinned version: a change of the look's settings is this shot's (project keys aren't:
+        # the standard can change for everyone, Sync brings it)
+        if self.mode == "shot" and self.rig and self.pinned and int(self.rig.get("version", 0)) == self.pinned:
+            auto = [r["key"] for r in self.rrows if r["status"] == "changed" and r["key"] not in proj]
+            if auto:
+                self.S.keep_render_overrides(auto)
+                self.rrows = self.RR.diff(want, scene, self.S.get_render_overrides())
+                self._save_shot()
+        key = self.mode == "key"
+        self.rtree.clear()
+        groups = {}
+        for name in ("Resolution", "Renderer", "Passes"):
+            g = QtWidgets.QTreeWidgetItem([name, "", ""])
+            g.setFirstColumnSpanned(True)
+            f = g.font(0); f.setBold(True); g.setFont(0, f)
+            groups[name] = g
+        okc = {"Resolution": 0, "Renderer": 0, "Passes": 0}
+        osc = self._overscan()
+        if osc:
+            cur = scene.get(self.RR.RES) or [0, 0]
+            it = QtWidgets.QTreeWidgetItem(["Resolution", "Overscan", f"{cur[0]}×{cur[1]}  ·  the Overscan Modifier on {osc} "
+                                            "drives it — Light Rig leaves it alone, Preview scales it"])
+            it.setForeground(1, QtGui.QColor(IC_ACCENT)); it.setToolTip(2, it.text(2))
+            groups["Resolution"].addChild(it)
+        for i, r in enumerate(self.rrows):
+            st = r["status"]
+            if st == "ok" and r["section"] == "Renderer":
+                okc["Renderer"] += 1
+                continue
+            text = {"ok": "OK", "changed": "Changed", "override": "Override", "missing": "Missing", "extra": "Shot pass"}[st]
+            col = {"ok": "#70aa70", "changed": IC_ACCENT2, "override": IC_ACCENT, "missing": "#e06060", "extra": "#8c8c8c"}[st]
+            if key and st in ("changed", "missing", "extra") and r["key"] not in proj:
+                text, col = ("Unpublished" if st != "extra" else "New"), IC_ACCENT2
+            have, want_v = r["have"], r["want"]
+            if r["key"] == self.RR.RES:
+                val = (f"{have[0]}×{have[1]}" if have else "—") + "  →  " + (f"{want_v[0]}×{want_v[1]}" if want_v else "—")
+                if st == "override":
+                    text, val = "Own", f"{have[0]}×{have[1]}  ·  this shot's own size (undistort…), kept"
+            elif r["section"] == "Passes":
+                val = ("not in this shot — Sync creates it" if st == "missing" else
+                       "only in this shot" if st == "extra" else ", ".join(r["changed"]) or "")
+            else:
+                val = f"{self._short(have)}  →  {self._short(want_v)}"
+            it = QtWidgets.QTreeWidgetItem([self.RR.label(r["key"]), text, val])
+            it.setForeground(1, QtGui.QColor(col)); it.setData(0, QtCore.Qt.UserRole, i)
+            it.setToolTip(2, val)
+            groups[r["section"]].addChild(it)
+            if st == "ok":
+                okc[r["section"]] += 1
+        for name, g in groups.items():
+            n = g.childCount()
+            g.setText(0, f"{name}" + (f"   ·   {okc[name]} ok" if okc[name] else "") + (f"   ·   {n - (okc[name] if name != 'Renderer' else 0)} to look at" if n and name == "Renderer" else ""))
+            self.rtree.addTopLevelItem(g)
+            g.setExpanded(True)
+        s = self.RR.summary(self.rrows)
+        parts = [f"{s[k]} {lbl}" for k, lbl in (("changed", "changed"), ("override", "override"), ("missing", "missing"),
+                                               ("extra", "shot pass")) if s[k]]
+        self.rsum_lbl.setText(f"{q.capitalize()}  ·  " + ("  ·  ".join(parts) if parts else "everything in step"))
+        self.tabs.setTabText(1, "Render" + (" ●" if (s["changed"] or s["missing"]) else ""))
+        self._show_quality()
+
+    @staticmethod
+    def _short(v):
+        if v is None:
+            return "—"
+        if isinstance(v, dict):
+            if "color" in v:
+                return "(" + ", ".join(f"{x:.0f}" for x in v["color"]) + ")"
+            if "name" in v:
+                return v["name"]
+            return "…"
+        if isinstance(v, float):
+            return f"{v:.4g}"
+        return str(v)
+
+    def _show_quality(self):
+        q = self._quality()
+        self.btn_prev.setChecked(q == "preview"); self.btn_final.setChecked(q == "final")
+        prj = self.project or {}
+        pv = prj.get("preview") or {}
+        plate, fr, pr = prj.get("plate"), self.RR.final_res(prj), self.RR.preview_res(prj)
+        osc = self._overscan()
+        try:
+            pv_off = self.S.get_preview_passes_off()
+        except Exception:
+            pv_off = True
+        self.chk_pv_passes.blockSignals(True); self.chk_pv_passes.setChecked(not pv_off); self.chk_pv_passes.blockSignals(False)
+        self.chk_pv_passes.setToolTip("Ticked: Preview keeps every pass on, so comp can try them. Unticked: Preview "
+                                      "renders without passes (the first renders). Remembered per shot")
+        fdesc = f"Final {self.RR.describe_size(prj.get('final'))} → {fr[0]}×{fr[1]}" if fr else ""
+        pdesc = f"Preview {self.RR.describe_size(pv.get('size'))} → {pr[0]}×{pr[1]}" if pr else ""
+        if self.ctx:
+            self.proj_line.setText(
+                f"Project {self.ctx.get('project','')}   ·   " +
+                (f"Plate {plate[0]}×{plate[1]}   ·   {fdesc}" if plate else "no render standard yet (tab Project)") +
+                (f"   ·   {pdesc}" if pdesc else "") +
+                (f"   ·   Overscan Modifier on {osc}" if osc else ""))
+        else:
+            self.proj_line.setText("")
+        self.quality_lbl.setStyleSheet("color: #ff9a3c; font-weight: 600;" if q == "preview" else "")
+        if q == "preview":
+            self.quality_lbl.setText("THIS SHOT IS IN PREVIEW — Final before sending it to render")
+        elif pv:
+            bits = [f"{pr[0]}×{pr[1]}" + (f" ({self.RR.describe_size(pv.get('size'))})" if pv.get("size", {}).get("by") == "pct" else "")] if pr else []
+            bits += [f"{len(pv.get('renderer') or {})} setting(s)"] if pv.get("renderer") else []
+            bits += ["with passes" if not pv_off else "without passes"]
+            self.quality_lbl.setText("Preview: " + ", ".join(bits) if bits else "Preview profile empty")
+        else:
+            self.quality_lbl.setText("No Preview profile yet — Project › Make these settings Preview")
+        std = prj.get("passes") or []
+        pvs = []
+        if pr: pvs.append(f"{self.RR.describe_size(pv.get('size'))} of the plate → {pr[0]}×{pr[1]}")
+        if pv.get("renderer"): pvs.append(", ".join(f"{k} {self._short(v)}" for k, v in list(pv["renderer"].items())[:4]))
+        pvs.append("passes: each shot chooses (Quality › Passes in Preview)")
+        self.proj_lbl.setText(
+            (f"Plate  {plate[0]} × {plate[1]}" + (f"   ·   pixel aspect {plate[2]:g}" if len(plate) > 2 else "") +
+             f"\nFinal  {self.RR.describe_size(prj.get('final'))}  →  {fr[0]} × {fr[1]}" if plate else "Plate  — not set") +
+            f"\nStandard passes  ({len(std)})  " + (", ".join(p["name"] for p in std[:12]) + (" …" if len(std) > 12 else "") if std else "— none") +
+            "\nPreview  " + ("   ·   ".join(pvs) if pvs else "— not set"))
+        pdir = (self.ctx or {}).get("project_dir")
+        if pdir:
+            pf = self.RR.project_file(pdir)
+            saved = prj.get("saved")
+            self.proj_file_lbl.setText(f"…\\{self._tail(pf, 3)}" + (f"   ·   saved {str(saved).replace('T', ' ')[:16]} by {prj.get('user', '?')}" if saved else "   ·   not saved yet"))
+            self.proj_file_lbl.setToolTip(pf)
+
+    def _pv_passes_toggled(self, on):
+        """Passes on / off in Preview, for this shot. In Preview it applies right away."""
+        try:
+            prev = self._quality() == "preview"
+            if prev:
+                self.S.to_final()
+            self.S.set_preview_passes_off(not on)
+            if prev:
+                self.S.to_preview(self.project)
+        except Exception as e:
+            print(f"[Light Rig] {e}")
+        self._save_shot(); self._show_quality(); self._refresh_render()
+        self.sum_lbl.setText("Preview keeps the passes on in this shot" if on else "Preview turns the passes off in this shot")
+
+    def _size_picker(self, plate_of, spec):
+        """A row to choose a size against the plate. plate_of(): the plate now. Returns (layout, get_spec, update)."""
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
+        cb = QtWidgets.QComboBox(); cb.addItems(["% of the plate", "Width", "Height"])
+        sp = QtWidgets.QDoubleSpinBox(); sp.setRange(1, 32768); sp.setDecimals(0); sp.setMinimumWidth(80)
+        pre = QtWidgets.QComboBox(); pre.setToolTip("Sizes used often — the project's own come after the built-in ones")
+        out = self.label("", "result")
+        save = self.flat_button("Save as preset", lambda: None, "Keeps this size in the project's presets")
+        row.addWidget(cb); row.addWidget(sp); row.addWidget(pre); row.addWidget(out, 1); row.addWidget(save)
+        by_i = {"pct": 0, "width": 1, "height": 2}
+        def get():
+            return {"by": ("pct", "width", "height")[cb.currentIndex()],
+                    "value": round(sp.value(), 2) if cb.currentIndex() == 0 else int(sp.value())}
+        def fill_presets():
+            pre.blockSignals(True); pre.clear(); pre.addItem("Presets…", None)
+            for x in self.RR.presets(self.project):
+                r = self.RR.size_from(plate_of(), x)
+                pre.addItem(f"{self.RR.describe_size(x)}" + (f"  →  {r[0]}×{r[1]}" if r else ""), x)
+            pre.blockSignals(False)
+        def update(*_):
+            sp.setDecimals(2 if cb.currentIndex() == 0 else 0)
+            r = self.RR.size_from(plate_of(), get())
+            out.setText(f"→  {r[0]} × {r[1]}" if r else "")
+        def set_spec(x):
+            cb.blockSignals(True); cb.setCurrentIndex(by_i.get(x.get("by"), 0)); cb.blockSignals(False)
+            sp.setDecimals(2 if cb.currentIndex() == 0 else 0); sp.setValue(float(x.get("value") or 100)); update()
+        def by_changed(i):
+            r = self.RR.size_from(plate_of(), get_prev[0])
+            if r:
+                set_spec(self.RR.spec_for(plate_of(), r, ("pct", "width", "height")[i]))
+        get_prev = [dict(spec)]
+        def track(*_):
+            get_prev[0] = get(); update()
+        def preset_picked(i):
+            x = pre.itemData(i)
+            if x:
+                set_spec(x); get_prev[0] = dict(x)
+            pre.blockSignals(True); pre.setCurrentIndex(0); pre.blockSignals(False)
+        def save_preset():
+            d = (self.ctx or {}).get("project_dir")
+            x = get()
+            if not d or x in self.RR.presets(self.project):
+                return
+            self.project.setdefault("size_presets", []).append(x)
+            self.RR.save_project(d, self.project)
+            fill_presets()
+        cb.currentIndexChanged.connect(by_changed); sp.valueChanged.connect(track)
+        pre.activated.connect(preset_picked)
+        save.clicked.connect(save_preset)
+        fill_presets(); set_spec(spec)
+        def refresh():
+            fill_presets(); update()
+        return row, get, refresh
+
+    def _size_dialog(self, title, text, spec, hint=""):
+        """Asks for a size (against the plate). Returns the spec or None."""
+        if getattr(self, "_test_size", None) is not None:           # offline tests
+            return self._test_size
+        plate = (self.project or {}).get("plate")
+        dlg = QtWidgets.QDialog(self); dlg.setWindowTitle(title); dlg.setStyleSheet(self.styleSheet())
+        v = QtWidgets.QVBoxLayout(dlg); v.setSpacing(8)
+        v.addWidget(self.label(text, "value"))
+        row, get, _ = self._size_picker(lambda: plate, spec)
+        v.addLayout(row)
+        if hint:
+            v.addWidget(self._hint(hint))
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
+        dlg.resize(620, dlg.sizeHint().height())
+        if (dlg.exec() if hasattr(dlg, "exec") else dlg.exec_()) != QtWidgets.QDialog.Accepted:
+            return None
+        return get()
+
+    def _set_quality(self, q):
+        cur = self._quality()
+        if q == cur:
+            self._show_quality(); return
+        if q == "preview" and not (self.project or {}).get("preview"):
+            QtWidgets.QMessageBox.information(self, "Light Rig · Preview",
+                "The project has no Preview profile yet.\n\nSet the scene up as you want previews (lower resolution, "
+                "sampling, passes off) and use Project › Make these settings Preview.")
+            self._show_quality(); return
+        out = self._run(q.capitalize(), lambda: self.S.to_preview(self.project) if q == "preview" else self.S.to_final())
+        if out:
+            print("[Light Rig]\n  " + "\n  ".join(out))
+            self.sum_lbl.setText(out[0])
+        self._save_shot()
+        self._show_quality()
+        self._refresh_render()
+
+    def _project_dir(self):
+        d = (self.ctx or {}).get("project_dir")
+        if not d:
+            QtWidgets.QMessageBox.warning(self, "Light Rig · Project", "Save the scene in a shot of the pipeline first.")
+        return d
+
+    def _standard_dialog(self, sc_res, n_passes):
+        """Plate + Final size for the project standard. Returns (plate, final spec) or None."""
+        if getattr(self, "_test_standard", None):                  # offline tests
+            pl, f = self._test_standard
+            return pl, (f if isinstance(f, dict) else {"by": "pct", "value": f})
+        prj = self.project or {}
+        plate = list(prj.get("plate") or [3840, 2160, 1.0])
+        final = prj.get("final") or (self.RR.spec_for(plate, sc_res, "width") if sc_res else {"by": "pct", "value": 50})
+        dlg = QtWidgets.QDialog(self); dlg.setWindowTitle("Light Rig · Project standard")
+        dlg.setStyleSheet(self.styleSheet())
+        v = QtWidgets.QVBoxLayout(dlg); v.setSpacing(8)
+        v.addWidget(self.label(f"Render standard of project {self.ctx['project']}", "value"))
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
+        sw, sh = QtWidgets.QSpinBox(), QtWidgets.QSpinBox()
+        for sb, val in ((sw, plate[0]), (sh, plate[1])):
+            sb.setRange(16, 32768); sb.setValue(int(val))
+        row.addWidget(self.label("Plate", "field_lbl")); row.addWidget(sw); row.addWidget(QtWidgets.QLabel("×")); row.addWidget(sh)
+        row.addWidget(self._hint("how the footage arrives (UHD…)"), 1)
+        v.addLayout(row)
+        v.addWidget(self.label("Final render", "field_lbl"))
+        frow, get, refresh = self._size_picker(lambda: [sw.value(), sh.value(), 1.0], final)
+        v.addLayout(frow)
+        sw.valueChanged.connect(refresh); sh.valueChanged.connect(refresh)
+        v.addWidget(self._hint("The size every shot renders at — 50%, 2500 wide… keeping the plate's aspect. A shot with an "
+                               "undistort or an Overscan Modifier keeps its own size."))
+        v.addWidget(self._hint(f"Standard passes from this scene: {n_passes} (Light Selects stay with each rig). "
+                               "The current standard is kept as project.json.bak."))
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
+        dlg.resize(640, dlg.sizeHint().height())
+        if (dlg.exec() if hasattr(dlg, "exec") else dlg.exec_()) != QtWidgets.QDialog.Accepted:
+            return None
+        return [sw.value(), sh.value(), float(plate[2] if len(plate) > 2 else 1.0)], get()
+
+    def _make_standard(self):
+        return self._as_final(self._make_standard_final)
+
+    def _make_standard_final(self):
+        d = self._project_dir()
+        if not d:
+            return
+        sc = self.S.read_render()
+        n = len([p for p in sc.get("passes", []) if not self.RR.is_light_pass(p)])
+        got = self._standard_dialog(sc.get("resolution"), n)
+        if not got:
+            return
+        plate, fspec = got
+        new = self.RR.project_from_scene(sc, self.project, plate=plate, final=fspec)
+        self.RR.save_project(d, new)
+        self.project = self.RR.load_project(d)
+        fr = self.RR.final_res(self.project)
+        self._show_quality(); self._refresh_render()
+        self.sum_lbl.setText(f"Project standard saved — plate {plate[0]}×{plate[1]}, Final {self.RR.describe_size(fspec)} ({fr[0]}×{fr[1]}), "
+                             f"{len(new['passes'])} pass(es)")
+
+    def _make_preview(self):
+        d = self._project_dir()
+        if not d:
+            return
+        if self._quality() == "preview":
+            QtWidgets.QMessageBox.information(self, "Light Rig · Preview", "Already in Preview: the profile is what you see. "
+                                              "Switch to Final, set the scene up for previews, then use this again."); return
+        prj = self.project or {}
+        if not prj.get("plate"):
+            QtWidgets.QMessageBox.information(self, "Light Rig · Preview", "Set the project standard first (plate + Final)."); return
+        final = self.RR.expected(prj, self._rig_render() or self.RR.rig_render_from_scene(self.S.read_render(), prj),
+                                 self.RR.FINAL)
+        scene = self.RR.flat(self.S.read_render())
+        own_size = bool(self._overscan()) or self.RR.RES in (self.S.get_render_overrides() or [])
+        fr = self.RR.final_res(prj)
+        cur = scene.get(self.RR.RES)
+        if cur and not own_size and list(cur)[:2] != list(fr)[:2]:
+            dspec = self.RR.spec_for(prj["plate"], cur, "width")    # the scene was lowered by hand: that size
+        else:
+            dspec = (prj.get("preview") or {}).get("size") or {"by": "width", "value": 1920}
+        spec = self._size_dialog("Light Rig · Preview size", f"Preview size of project {self.ctx['project']}", dspec,
+                                 "Against the plate — 1920 wide, 50%… A shot of its own size (undistort, Overscan "
+                                 "Modifier) gets it at the same ratio.")
+        if not spec:
+            return
+        final.pop(self.RR.RES, None)
+        pv = self.RR.make_preview(final, scene)
+        pv["size"] = spec
+        pr = self.RR.size_from(prj["plate"], spec)
+        bits = [f"{pr[0]}×{pr[1]} ({self.RR.describe_size(spec)})"] + \
+               ([f"{len(pv['renderer'])} setting(s): " + ", ".join(list(pv["renderer"])[:5])] if pv.get("renderer") else []) + \
+               ([f"off: {', '.join(pv['passes_off'][:6])}"] if pv.get("passes_off") else [])
+        if not getattr(self, "_test_size", None) and QtWidgets.QMessageBox.question(self, "Light Rig · Preview profile",
+                f"Make this the Preview profile of project {self.ctx['project']}?\n\n" + "\n".join(bits) +
+                "\n\nEvery shot's Preview uses it. This scene counts as Preview now.",
+                QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
+            return
+        self.project["preview"] = pv
+        self.RR.save_project(d, self.project)
+        self.project = self.RR.load_project(d)
+        try:
+            self.S.set_preview_passes_off(bool(pv.get("passes_off")))   # passes turned off here: this shot's Preview goes without
+        except Exception:
+            pass
+        # the scene is the Preview now: keep what Final puts back, and set the Preview size
+        fin = self.RR.expected(self.project, self._rig_render(), self.RR.FINAL)
+        snap = {k: fin[k] for k in [self.RR.RP + k for k in pv.get("renderer", {})] +
+                [self.RR.PP + n for n in pv.get("passes_off", [])] if k in fin}
+        size_now = cur if own_size or list(cur or [])[:2] != list(fr)[:2] else fr
+        final_size = cur if own_size else fr
+        pres = self.RR.preview_for(self.project, final_size)
+        try:
+            if pres and cur and list(pres)[:2] != list(cur)[:2]:
+                self.S.write_render({self.RR.RES: pres}, [])
+            if final_size:
+                snap[self.RR.RES] = list(final_size)
+            self.S._set_file_prop(self.S.UP_FINAL_SNAP, json.dumps(snap))
+            self.S.set_quality("preview")
+        except Exception as e:
+            print(f"[Light Rig] {e}")
+        self._show_quality(); self._refresh_render()
+        self.sum_lbl.setText(f"Preview profile saved for the project — {pr[0]}×{pr[1]}")
+
+    def _make_final(self):
+        sc = self.S.read_render()
+        prj = self.project or {}
+        plate, cur = prj.get("plate"), sc.get("resolution")
+        d = (self.ctx or {}).get("project_dir")
+        own = bool(self._overscan()) or self.RR.RES in (self.S.get_render_overrides() or [])
+        if d and plate and cur and not own:
+            dspec = prj.get("final") if list(self.RR.final_res(prj))[:2] == list(cur)[:2] else self.RR.spec_for(plate, cur, "width")
+            spec = self._size_dialog("Light Rig · Final size", f"Final render of project {self.ctx['project']}", dspec,
+                                     "Against the plate — 2500 wide, 50%… Every shot gets it with Sync; a shot with its own "
+                                     "size (undistort, Overscan Modifier) keeps it.")
+            if spec is None:
+                return
+            if spec != prj.get("final"):
+                self.project["final"] = spec
+                self.RR.save_project(d, self.project)
+                self.project = self.RR.load_project(d)
+            fr = self.RR.final_res(self.project)
+            if list(fr)[:2] != list(cur)[:2]:
+                try:
+                    self.S.write_render({self.RR.RES: fr}, [])
+                except Exception as e:
+                    print(f"[Light Rig] {e}")
+        try:
+            self.S.mark_final()
+        except Exception:
+            pass
+        self._save_shot()
+        self._show_quality(); self._refresh_render()
+        self.sum_lbl.setText("These settings are Final" + (" — Publish to give them to every shot" if self.mode == "key" else
+                                                          " — in Shot mode they stay as this shot's overrides"))
+
+    def _render_keys_selected(self):
+        return [self.rrows[it.data(0, QtCore.Qt.UserRole)]["key"] for it in self.rtree.selectedItems()
+                if it.data(0, QtCore.Qt.UserRole) is not None]
+
+    def _add_to_standard(self, keys):
+        d = self._project_dir()
+        if not d or not keys:
+            return
+        names = [k[len(self.RR.PP):] for k in keys]
+        if not getattr(self, "_test_confirm", None) and QtWidgets.QMessageBox.question(self, "Light Rig · Project standard",
+                f"Add to the standard passes of project {self.ctx['project']}?\n\n  " + "\n  ".join(names) +
+                "\n\nEvery shot of every sequence gets them with Sync.",
+                QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
+            return
+        self.project = self.RR.project_with_passes(self.project, self.RR.flat(self.S.read_render()), names)
+        self.RR.save_project(d, self.project)
+        self.project = self.RR.load_project(d)
+        self.S.set_render_overrides([k for k in self.S.get_render_overrides() if k not in keys])
+        self._save_shot(); self._show_quality(); self._refresh_render()
+        self.sum_lbl.setText(f"{len(names)} pass(es) added to the project standard")
+
+    def _sync_render(self, keys=None, revert=False, shot=None, rig_render=None):
+        """Render sync in the shot's quality. In Preview: back to Final, sync, Preview again — so Final always
+        restores the synced values, never the ones from before the Sync."""
+        prev = self._quality() == "preview"
+        def go():
+            if prev:
+                self.S.to_final()
+            try:
+                out = self.S.sync_render(self.project, self._rig_render() if rig_render is None else rig_render,
+                                         quality="final", keys=keys, revert=revert, shot=shot)
+            finally:
+                if prev:
+                    self.S.to_preview(self.project)
+            return (out[0], out[1], out[2] + (["  (in Preview: synced as Final, Preview applied again)"] if prev else []))
+        return self._run("Render", go)
+
+    def _confirm_render(self, keys=None):
+        """Before a render Sync changes what this shot already has: Apply / Keep this shot's / Cancel.
+        Returns False to stop. Passes it creates and its overrides are never asked about."""
+        try:
+            ch = self.S.would_change(self.project, self._rig_render(), keys)
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Light Rig", f"Cannot compare render settings: {exc}")
+            return False
+        if not ch:
+            return True
+        fmt = lambda k, v: (f"{v[0]}×{v[1]}" if k == self.RR.RES else
+                            ("on" if v.get("enabled", True) else "off") if k.startswith(self.RR.PP) else self._short(v))
+        lines = [f"{self.RR.label(k)}:  {fmt(k, have)}  →  {fmt(k, want)}" for k, have, want in ch[:14]]
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("Light Rig · Sync render")
+        box.setText(f"Sync changes {len(ch)} render setting(s) this shot already has:\n\n" + "\n".join(lines) +
+                    (f"\n… and {len(ch) - 14} more" if len(ch) > 14 else "") +
+                    "\n\nMissing passes are created anyway. Ctrl+Z undoes the Sync.")
+        b_go = box.addButton("Apply", QtWidgets.QMessageBox.AcceptRole)
+        b_keep = box.addButton("Keep this shot's", QtWidgets.QMessageBox.ActionRole)
+        box.addButton(QtWidgets.QMessageBox.Cancel)
+        if getattr(self, "_test_confirm", None):                    # offline tests: "apply" / "keep" / "cancel"
+            pick = {"apply": b_go, "keep": b_keep}.get(self._test_confirm)
+            self._asked = lines
+        else:
+            box.exec() if hasattr(box, "exec") else box.exec_()
+            pick = box.clickedButton()
+        if pick is b_keep:
+            self.S.keep_render_overrides([k for k, _, _ in ch])
+            return True
+        return pick is b_go
+
+    def _as_final(self, fn):
+        """Runs fn with the scene in Final (Preview put back after): what's published or taken as the standard is
+        always the Final look, and you stay in Preview."""
+        if self._quality() != "preview":
+            return fn()
+        try:
+            self.S.to_final()
+        except Exception as e:
+            print(f"[Light Rig] {e}")
+        try:
+            return fn()
+        finally:
+            try:
+                self.S.to_preview(self.project)
+            except Exception as e:
+                print(f"[Light Rig] {e}")
+            self._save_shot(); self._show_quality(); self._refresh_render()
+
+
+class LightRigDialog(StmToolDialog, LightRigRenderControls):
     """The lighting of a sequence as a versioned file.
     · The sequence shot (…_0000, or the one chosen) keeps the rig: <shot>/3D/8_lighting/3_publish/lightrig.
     · The key shot is where the base is lit (any shot): in Key shot mode what you change is the rig — Publish
       sends it to the sequence shot.
     · Every other shot is in Shot mode: pinned to a rig version, what you change there stays as its override
       (automatically), Update brings a newer version without touching those overrides."""
+    RenderControls = LightRigRenderControls
     CFG = os.path.join(PIPE_DIR, "lightrig.json")
     ST = {"ok": ("OK", "#70aa70"), "changed": ("Changed", IC_ACCENT2), "override": ("Override", IC_ACCENT),
           "missing": ("Missing", "#e06060"), "removed": ("Not in rig", "#8c8c8c"), "untracked": ("Untracked", "#8c8c8c")}
@@ -245,46 +820,7 @@ class LightRigDialog(StmToolDialog):
         self.lights_hint = self._hint("")
         c.addWidget(self.lights_hint)
 
-        page = QtWidgets.QWidget(); c = QtWidgets.QVBoxLayout(page); c.setContentsMargins(0, 8, 0, 0); c.setSpacing(6)
-        self.tabs.addTab(page, "Render")
-        self.rtree = QtWidgets.QTreeWidget()
-        self.rtree.setHeaderLabels(["Setting", "Status", "This shot → should be"])
-        self.rtree.setUniformRowHeights(True)
-        self.rtree.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        self.rtree.setColumnWidth(0, 230); self.rtree.setColumnWidth(1, 95)
-        self.rtree.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
-        self.rtree.customContextMenuRequested.connect(self._render_menu)
-        self.rtree.header().setStretchLastSection(True)
-        c.addWidget(self.rtree, 1)
-        row = QtWidgets.QHBoxLayout()
-        self.rsum_lbl = self.label("", "result"); row.addWidget(self.rsum_lbl, 1)
-        row.addWidget(self.flat_button("Keep as this shot's", self._keep_render,
-                      "The selected settings stay as they are in this shot (an undistort's resolution, a pass of its "
-                      "own…): Sync and a new standard don't touch them. Revert gives them back"))
-        c.addLayout(row)
-        c.addWidget(self._hint("Resolution (plate × Final scale) and the standard passes come from the project (tab "
-                               "Project); renderer settings and the look's passes (Light Selects…) from the rig. A camera "
-                               "with an active Overscan Modifier drives the resolution: Light Rig leaves it alone and "
-                               "Preview scales it. Sync creates the missing passes and asks before changing what this "
-                               "shot already has."))
-
-        page = QtWidgets.QWidget(); c = QtWidgets.QVBoxLayout(page); c.setContentsMargins(0, 8, 0, 0); c.setSpacing(6)
-        self.tabs.addTab(page, "Project")
-        self.proj_lbl = self.label("", "value"); self.proj_lbl.setWordWrap(True); c.addWidget(self.proj_lbl)
-        self.proj_file_lbl = self.label("", "hint"); self.proj_file_lbl.setWordWrap(True); c.addWidget(self.proj_file_lbl)
-        row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
-        row.addWidget(self.flat_button("Make these the project standard…", self._make_standard,
-                      "The plate (how the footage arrives), the Final render scale and this scene's passes (Light Selects aside) "
-                      "become the standard of every shot of the project"))
-        row.addWidget(self.flat_button("Make these settings Preview", self._make_preview,
-                      "What this scene has now, compared with Final (resolution %, settings, passes off), becomes the Preview profile"))
-        row.addWidget(self.flat_button("Make these settings Final", self._make_final,
-                      "The scene as it is now counts as Final (and can give the project its Final scale)"))
-        row.addStretch()
-        c.addLayout(row)
-        c.addStretch()
-        c.addWidget(self._hint("The project standard is the same for every sequence and shot, so comp's templates work "
-                               "everywhere. The Preview profile is kept as what changes from Final, so it follows the Final."))
+        self._build_render_tabs()
 
         # ── footer ──
         self.foot.addWidget(self.flat_button("Clean up…", self._cleanup,
@@ -323,15 +859,6 @@ class LightRigDialog(StmToolDialog):
         if not (self.isMaximized() or self.isMinimized() or self.isFullScreen()):
             self._save_cfg(window_size=[self.width(),self.height()])
         super().closeEvent(event)
-
-    def _hint(self, text):
-        l = self.label(text, "hint"); l.setWordWrap(True)
-        return l
-
-    @staticmethod
-    def _tail(path, n):
-        parts = [x for x in str(path).replace("/", "\\").split("\\") if x]
-        return "\\".join(parts[-n:])
 
     # ── config ──
     def _save_cfg(self, **kw):
@@ -886,17 +1413,6 @@ class LightRigDialog(StmToolDialog):
                 "name": "name", "layer": "layer"}.get(k, k)
 
     # ── render ──
-    def _rig_render(self):
-        return (self.rig or {}).get("render") or {}
-
-    def _project_keys(self):
-        return set(self.RR.expected(self.project, None, self.RR.FINAL))
-
-    def _overscan(self):
-        try:
-            return self.S.overscan_camera()
-        except Exception:
-            return None
 
     def _sync_what_changed(self, *_):
         try:
@@ -904,427 +1420,7 @@ class LightRigDialog(StmToolDialog):
         except Exception:
             pass
 
-    def _keep_render(self):
-        keys = [self.rrows[it.data(0, QtCore.Qt.UserRole)]["key"] for it in self.rtree.selectedItems()
-                if it.data(0, QtCore.Qt.UserRole) is not None]
-        keys = [k for k in keys if any(r["key"] == k and r["status"] in ("changed", "extra") for r in self.rrows)]
-        if not keys:
-            QtWidgets.QMessageBox.information(self, "Light Rig",
-                "Select settings marked Changed (the resolution of an undistort, a setting of this shot…) to keep "
-                "them as this shot's own."); return
-        self.S.keep_render_overrides(keys)
-        self._save_shot()
-        self._refresh_render()
-        self.sum_lbl.setText(f"{len(keys)} render setting(s) kept as this shot's own — Revert gives them back")
-
-    def _quality(self):
-        try:
-            return self.S.get_quality()
-        except Exception:
-            return "final"
-
-    def _refresh_render(self):
-        try:
-            scene = self.RR.flat(self.S.read_render())
-            ovr = self.S.get_render_overrides()
-        except Exception as e:
-            self.rsum_lbl.setText(f"Could not read the render settings: {e}"); self.rrows = []; return
-        q = self._quality()
-        try:
-            pv_off = self.S.get_preview_passes_off()
-        except Exception:
-            pv_off = True
-        want = self.RR.expected(self.project, self._rig_render(), q, res_owner=self._overscan(), passes_off=pv_off)
-        if q == "preview" and self.RR.RES in ovr and self.RR.RES in want:
-            want.pop(self.RR.RES)            # its own size, scaled by Preview: nothing to compare
-        self.rrows = self.RR.diff(want, scene, ovr)
-        proj = self._project_keys()
-        # Shot mode, on its pinned version: a change of the look's settings is this shot's (project keys aren't:
-        # the standard can change for everyone, Sync brings it)
-        if self.mode == "shot" and self.rig and self.pinned and int(self.rig.get("version", 0)) == self.pinned:
-            auto = [r["key"] for r in self.rrows if r["status"] == "changed" and r["key"] not in proj]
-            if auto:
-                self.S.keep_render_overrides(auto)
-                self.rrows = self.RR.diff(want, scene, self.S.get_render_overrides())
-                self._save_shot()
-        key = self.mode == "key"
-        self.rtree.clear()
-        groups = {}
-        for name in ("Resolution", "Renderer", "Passes"):
-            g = QtWidgets.QTreeWidgetItem([name, "", ""])
-            g.setFirstColumnSpanned(True)
-            f = g.font(0); f.setBold(True); g.setFont(0, f)
-            groups[name] = g
-        okc = {"Resolution": 0, "Renderer": 0, "Passes": 0}
-        osc = self._overscan()
-        if osc:
-            cur = scene.get(self.RR.RES) or [0, 0]
-            it = QtWidgets.QTreeWidgetItem(["Resolution", "Overscan", f"{cur[0]}×{cur[1]}  ·  the Overscan Modifier on {osc} "
-                                            "drives it — Light Rig leaves it alone, Preview scales it"])
-            it.setForeground(1, QtGui.QColor(IC_ACCENT)); it.setToolTip(2, it.text(2))
-            groups["Resolution"].addChild(it)
-        for i, r in enumerate(self.rrows):
-            st = r["status"]
-            if st == "ok" and r["section"] == "Renderer":
-                okc["Renderer"] += 1
-                continue
-            text = {"ok": "OK", "changed": "Changed", "override": "Override", "missing": "Missing", "extra": "Shot pass"}[st]
-            col = {"ok": "#70aa70", "changed": IC_ACCENT2, "override": IC_ACCENT, "missing": "#e06060", "extra": "#8c8c8c"}[st]
-            if key and st in ("changed", "missing", "extra") and r["key"] not in proj:
-                text, col = ("Unpublished" if st != "extra" else "New"), IC_ACCENT2
-            have, want_v = r["have"], r["want"]
-            if r["key"] == self.RR.RES:
-                val = (f"{have[0]}×{have[1]}" if have else "—") + "  →  " + (f"{want_v[0]}×{want_v[1]}" if want_v else "—")
-                if st == "override":
-                    text, val = "Own", f"{have[0]}×{have[1]}  ·  this shot's own size (undistort…), kept"
-            elif r["section"] == "Passes":
-                val = ("not in this shot — Sync creates it" if st == "missing" else
-                       "only in this shot" if st == "extra" else ", ".join(r["changed"]) or "")
-            else:
-                val = f"{self._short(have)}  →  {self._short(want_v)}"
-            it = QtWidgets.QTreeWidgetItem([self.RR.label(r["key"]), text, val])
-            it.setForeground(1, QtGui.QColor(col)); it.setData(0, QtCore.Qt.UserRole, i)
-            it.setToolTip(2, val)
-            groups[r["section"]].addChild(it)
-            if st == "ok":
-                okc[r["section"]] += 1
-        for name, g in groups.items():
-            n = g.childCount()
-            g.setText(0, f"{name}" + (f"   ·   {okc[name]} ok" if okc[name] else "") + (f"   ·   {n - (okc[name] if name != 'Renderer' else 0)} to look at" if n and name == "Renderer" else ""))
-            self.rtree.addTopLevelItem(g)
-            g.setExpanded(True)
-        s = self.RR.summary(self.rrows)
-        parts = [f"{s[k]} {lbl}" for k, lbl in (("changed", "changed"), ("override", "override"), ("missing", "missing"),
-                                               ("extra", "shot pass")) if s[k]]
-        self.rsum_lbl.setText(f"{q.capitalize()}  ·  " + ("  ·  ".join(parts) if parts else "everything in step"))
-        self.tabs.setTabText(1, "Render" + (" ●" if (s["changed"] or s["missing"]) else ""))
-        self._show_quality()
-
-    @staticmethod
-    def _short(v):
-        if v is None:
-            return "—"
-        if isinstance(v, dict):
-            if "color" in v:
-                return "(" + ", ".join(f"{x:.0f}" for x in v["color"]) + ")"
-            if "name" in v:
-                return v["name"]
-            return "…"
-        if isinstance(v, float):
-            return f"{v:.4g}"
-        return str(v)
-
-    def _show_quality(self):
-        q = self._quality()
-        self.btn_prev.setChecked(q == "preview"); self.btn_final.setChecked(q == "final")
-        prj = self.project or {}
-        pv = prj.get("preview") or {}
-        plate, fr, pr = prj.get("plate"), self.RR.final_res(prj), self.RR.preview_res(prj)
-        osc = self._overscan()
-        try:
-            pv_off = self.S.get_preview_passes_off()
-        except Exception:
-            pv_off = True
-        self.chk_pv_passes.blockSignals(True); self.chk_pv_passes.setChecked(not pv_off); self.chk_pv_passes.blockSignals(False)
-        self.chk_pv_passes.setToolTip("Ticked: Preview keeps every pass on, so comp can try them. Unticked: Preview "
-                                      "renders without passes (the first renders). Remembered per shot")
-        fdesc = f"Final {self.RR.describe_size(prj.get('final'))} → {fr[0]}×{fr[1]}" if fr else ""
-        pdesc = f"Preview {self.RR.describe_size(pv.get('size'))} → {pr[0]}×{pr[1]}" if pr else ""
-        if self.ctx:
-            self.proj_line.setText(
-                f"Project {self.ctx['project']}   ·   " +
-                (f"Plate {plate[0]}×{plate[1]}   ·   {fdesc}" if plate else "no render standard yet (tab Project)") +
-                (f"   ·   {pdesc}" if pdesc else "") +
-                (f"   ·   Overscan Modifier on {osc}" if osc else ""))
-        else:
-            self.proj_line.setText("")
-        self.quality_lbl.setStyleSheet("color: #ff9a3c; font-weight: 600;" if q == "preview" else "")
-        if q == "preview":
-            self.quality_lbl.setText("THIS SHOT IS IN PREVIEW — Final before sending it to render")
-        elif pv:
-            bits = [f"{pr[0]}×{pr[1]}" + (f" ({self.RR.describe_size(pv.get('size'))})" if pv.get("size", {}).get("by") == "pct" else "")] if pr else []
-            bits += [f"{len(pv.get('renderer') or {})} setting(s)"] if pv.get("renderer") else []
-            bits += ["with passes" if not pv_off else "without passes"]
-            self.quality_lbl.setText("Preview: " + ", ".join(bits) if bits else "Preview profile empty")
-        else:
-            self.quality_lbl.setText("No Preview profile yet — Project › Make these settings Preview")
-        std = prj.get("passes") or []
-        pvs = []
-        if pr: pvs.append(f"{self.RR.describe_size(pv.get('size'))} of the plate → {pr[0]}×{pr[1]}")
-        if pv.get("renderer"): pvs.append(", ".join(f"{k} {self._short(v)}" for k, v in list(pv["renderer"].items())[:4]))
-        pvs.append("passes: each shot chooses (Quality › Passes in Preview)")
-        self.proj_lbl.setText(
-            (f"Plate  {plate[0]} × {plate[1]}" + (f"   ·   pixel aspect {plate[2]:g}" if len(plate) > 2 else "") +
-             f"\nFinal  {self.RR.describe_size(prj.get('final'))}  →  {fr[0]} × {fr[1]}" if plate else "Plate  — not set") +
-            f"\nStandard passes  ({len(std)})  " + (", ".join(p["name"] for p in std[:12]) + (" …" if len(std) > 12 else "") if std else "— none") +
-            "\nPreview  " + ("   ·   ".join(pvs) if pvs else "— not set"))
-        pdir = (self.ctx or {}).get("project_dir")
-        if pdir:
-            pf = self.RR.project_file(pdir)
-            saved = prj.get("saved")
-            self.proj_file_lbl.setText(f"…\\{self._tail(pf, 3)}" + (f"   ·   saved {str(saved).replace('T', ' ')[:16]} by {prj.get('user', '?')}" if saved else "   ·   not saved yet"))
-            self.proj_file_lbl.setToolTip(pf)
-
-    def _pv_passes_toggled(self, on):
-        """Passes on / off in Preview, for this shot. In Preview it applies right away."""
-        try:
-            prev = self._quality() == "preview"
-            if prev:
-                self.S.to_final()
-            self.S.set_preview_passes_off(not on)
-            if prev:
-                self.S.to_preview(self.project)
-        except Exception as e:
-            print(f"[Light Rig] {e}")
-        self._save_shot(); self._show_quality(); self._refresh_render()
-        self.sum_lbl.setText("Preview keeps the passes on in this shot" if on else "Preview turns the passes off in this shot")
-
     # ── sizes: % of the plate, a width or a height (the plate's aspect) ──
-    def _size_picker(self, plate_of, spec):
-        """A row to choose a size against the plate. plate_of(): the plate now. Returns (layout, get_spec, update)."""
-        row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
-        cb = QtWidgets.QComboBox(); cb.addItems(["% of the plate", "Width", "Height"])
-        sp = QtWidgets.QDoubleSpinBox(); sp.setRange(1, 32768); sp.setDecimals(0); sp.setMinimumWidth(80)
-        pre = QtWidgets.QComboBox(); pre.setToolTip("Sizes used often — the project's own come after the built-in ones")
-        out = self.label("", "result")
-        save = self.flat_button("Save as preset", lambda: None, "Keeps this size in the project's presets")
-        row.addWidget(cb); row.addWidget(sp); row.addWidget(pre); row.addWidget(out, 1); row.addWidget(save)
-        by_i = {"pct": 0, "width": 1, "height": 2}
-        def get():
-            return {"by": ("pct", "width", "height")[cb.currentIndex()],
-                    "value": round(sp.value(), 2) if cb.currentIndex() == 0 else int(sp.value())}
-        def fill_presets():
-            pre.blockSignals(True); pre.clear(); pre.addItem("Presets…", None)
-            for x in self.RR.presets(self.project):
-                r = self.RR.size_from(plate_of(), x)
-                pre.addItem(f"{self.RR.describe_size(x)}" + (f"  →  {r[0]}×{r[1]}" if r else ""), x)
-            pre.blockSignals(False)
-        def update(*_):
-            sp.setDecimals(2 if cb.currentIndex() == 0 else 0)
-            r = self.RR.size_from(plate_of(), get())
-            out.setText(f"→  {r[0]} × {r[1]}" if r else "")
-        def set_spec(x):
-            cb.blockSignals(True); cb.setCurrentIndex(by_i.get(x.get("by"), 0)); cb.blockSignals(False)
-            sp.setDecimals(2 if cb.currentIndex() == 0 else 0); sp.setValue(float(x.get("value") or 100)); update()
-        def by_changed(i):
-            r = self.RR.size_from(plate_of(), get_prev[0])
-            if r:
-                set_spec(self.RR.spec_for(plate_of(), r, ("pct", "width", "height")[i]))
-        get_prev = [dict(spec)]
-        def track(*_):
-            get_prev[0] = get(); update()
-        def preset_picked(i):
-            x = pre.itemData(i)
-            if x:
-                set_spec(x); get_prev[0] = dict(x)
-            pre.blockSignals(True); pre.setCurrentIndex(0); pre.blockSignals(False)
-        def save_preset():
-            d = (self.ctx or {}).get("project_dir")
-            x = get()
-            if not d or x in self.RR.presets(self.project):
-                return
-            self.project.setdefault("size_presets", []).append(x)
-            self.RR.save_project(d, self.project)
-            fill_presets()
-        cb.currentIndexChanged.connect(by_changed); sp.valueChanged.connect(track)
-        pre.activated.connect(preset_picked)
-        save.clicked.connect(save_preset)
-        fill_presets(); set_spec(spec)
-        def refresh():
-            fill_presets(); update()
-        return row, get, refresh
-
-    def _size_dialog(self, title, text, spec, hint=""):
-        """Asks for a size (against the plate). Returns the spec or None."""
-        if getattr(self, "_test_size", None) is not None:           # offline tests
-            return self._test_size
-        plate = (self.project or {}).get("plate")
-        dlg = QtWidgets.QDialog(self); dlg.setWindowTitle(title); dlg.setStyleSheet(self.styleSheet())
-        v = QtWidgets.QVBoxLayout(dlg); v.setSpacing(8)
-        v.addWidget(self.label(text, "value"))
-        row, get, _ = self._size_picker(lambda: plate, spec)
-        v.addLayout(row)
-        if hint:
-            v.addWidget(self._hint(hint))
-        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
-        dlg.resize(620, dlg.sizeHint().height())
-        if (dlg.exec() if hasattr(dlg, "exec") else dlg.exec_()) != QtWidgets.QDialog.Accepted:
-            return None
-        return get()
-
-    def _set_quality(self, q):
-        cur = self._quality()
-        if q == cur:
-            self._show_quality(); return
-        if q == "preview" and not (self.project or {}).get("preview"):
-            QtWidgets.QMessageBox.information(self, "Light Rig · Preview",
-                "The project has no Preview profile yet.\n\nSet the scene up as you want previews (lower resolution, "
-                "sampling, passes off) and use Project › Make these settings Preview.")
-            self._show_quality(); return
-        out = self._run(q.capitalize(), lambda: self.S.to_preview(self.project) if q == "preview" else self.S.to_final())
-        if out:
-            print("[Light Rig]\n  " + "\n  ".join(out))
-            self.sum_lbl.setText(out[0])
-        self._save_shot()
-        self._show_quality()
-        self._refresh_render()
-
-    def _project_dir(self):
-        d = (self.ctx or {}).get("project_dir")
-        if not d:
-            QtWidgets.QMessageBox.warning(self, "Light Rig · Project", "Save the scene in a shot of the pipeline first.")
-        return d
-
-    def _standard_dialog(self, sc_res, n_passes):
-        """Plate + Final size for the project standard. Returns (plate, final spec) or None."""
-        if getattr(self, "_test_standard", None):                  # offline tests
-            pl, f = self._test_standard
-            return pl, (f if isinstance(f, dict) else {"by": "pct", "value": f})
-        prj = self.project or {}
-        plate = list(prj.get("plate") or [3840, 2160, 1.0])
-        final = prj.get("final") or (self.RR.spec_for(plate, sc_res, "width") if sc_res else {"by": "pct", "value": 50})
-        dlg = QtWidgets.QDialog(self); dlg.setWindowTitle("Light Rig · Project standard")
-        dlg.setStyleSheet(self.styleSheet())
-        v = QtWidgets.QVBoxLayout(dlg); v.setSpacing(8)
-        v.addWidget(self.label(f"Render standard of project {self.ctx['project']}", "value"))
-        row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
-        sw, sh = QtWidgets.QSpinBox(), QtWidgets.QSpinBox()
-        for sb, val in ((sw, plate[0]), (sh, plate[1])):
-            sb.setRange(16, 32768); sb.setValue(int(val))
-        row.addWidget(self.label("Plate", "field_lbl")); row.addWidget(sw); row.addWidget(QtWidgets.QLabel("×")); row.addWidget(sh)
-        row.addWidget(self._hint("how the footage arrives (UHD…)"), 1)
-        v.addLayout(row)
-        v.addWidget(self.label("Final render", "field_lbl"))
-        frow, get, refresh = self._size_picker(lambda: [sw.value(), sh.value(), 1.0], final)
-        v.addLayout(frow)
-        sw.valueChanged.connect(refresh); sh.valueChanged.connect(refresh)
-        v.addWidget(self._hint("The size every shot renders at — 50%, 2500 wide… keeping the plate's aspect. A shot with an "
-                               "undistort or an Overscan Modifier keeps its own size."))
-        v.addWidget(self._hint(f"Standard passes from this scene: {n_passes} (Light Selects stay with each rig). "
-                               "The current standard is kept as project.json.bak."))
-        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
-        dlg.resize(640, dlg.sizeHint().height())
-        if (dlg.exec() if hasattr(dlg, "exec") else dlg.exec_()) != QtWidgets.QDialog.Accepted:
-            return None
-        return [sw.value(), sh.value(), float(plate[2] if len(plate) > 2 else 1.0)], get()
-
-    def _make_standard(self):
-        return self._as_final(self._make_standard_final)
-
-    def _make_standard_final(self):
-        d = self._project_dir()
-        if not d:
-            return
-        sc = self.S.read_render()
-        n = len([p for p in sc.get("passes", []) if not self.RR.is_light_pass(p)])
-        got = self._standard_dialog(sc.get("resolution"), n)
-        if not got:
-            return
-        plate, fspec = got
-        new = self.RR.project_from_scene(sc, self.project, plate=plate, final=fspec)
-        self.RR.save_project(d, new)
-        self.project = self.RR.load_project(d)
-        fr = self.RR.final_res(self.project)
-        self._show_quality(); self._refresh_render()
-        self.sum_lbl.setText(f"Project standard saved — plate {plate[0]}×{plate[1]}, Final {self.RR.describe_size(fspec)} ({fr[0]}×{fr[1]}), "
-                             f"{len(new['passes'])} pass(es)")
-
-    def _make_preview(self):
-        d = self._project_dir()
-        if not d:
-            return
-        if self._quality() == "preview":
-            QtWidgets.QMessageBox.information(self, "Light Rig · Preview", "Already in Preview: the profile is what you see. "
-                                              "Switch to Final, set the scene up for previews, then use this again."); return
-        prj = self.project or {}
-        if not prj.get("plate"):
-            QtWidgets.QMessageBox.information(self, "Light Rig · Preview", "Set the project standard first (plate + Final)."); return
-        final = self.RR.expected(prj, self._rig_render() or self.RR.rig_render_from_scene(self.S.read_render(), prj),
-                                 self.RR.FINAL)
-        scene = self.RR.flat(self.S.read_render())
-        own_size = bool(self._overscan()) or self.RR.RES in (self.S.get_render_overrides() or [])
-        fr = self.RR.final_res(prj)
-        cur = scene.get(self.RR.RES)
-        if cur and not own_size and list(cur)[:2] != list(fr)[:2]:
-            dspec = self.RR.spec_for(prj["plate"], cur, "width")    # the scene was lowered by hand: that size
-        else:
-            dspec = (prj.get("preview") or {}).get("size") or {"by": "width", "value": 1920}
-        spec = self._size_dialog("Light Rig · Preview size", f"Preview size of project {self.ctx['project']}", dspec,
-                                 "Against the plate — 1920 wide, 50%… A shot of its own size (undistort, Overscan "
-                                 "Modifier) gets it at the same ratio.")
-        if not spec:
-            return
-        final.pop(self.RR.RES, None)
-        pv = self.RR.make_preview(final, scene)
-        pv["size"] = spec
-        pr = self.RR.size_from(prj["plate"], spec)
-        bits = [f"{pr[0]}×{pr[1]} ({self.RR.describe_size(spec)})"] + \
-               ([f"{len(pv['renderer'])} setting(s): " + ", ".join(list(pv["renderer"])[:5])] if pv.get("renderer") else []) + \
-               ([f"off: {', '.join(pv['passes_off'][:6])}"] if pv.get("passes_off") else [])
-        if not getattr(self, "_test_size", None) and QtWidgets.QMessageBox.question(self, "Light Rig · Preview profile",
-                f"Make this the Preview profile of project {self.ctx['project']}?\n\n" + "\n".join(bits) +
-                "\n\nEvery shot's Preview uses it. This scene counts as Preview now.",
-                QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
-            return
-        self.project["preview"] = pv
-        self.RR.save_project(d, self.project)
-        self.project = self.RR.load_project(d)
-        try:
-            self.S.set_preview_passes_off(bool(pv.get("passes_off")))   # passes turned off here: this shot's Preview goes without
-        except Exception:
-            pass
-        # the scene is the Preview now: keep what Final puts back, and set the Preview size
-        fin = self.RR.expected(self.project, self._rig_render(), self.RR.FINAL)
-        snap = {k: fin[k] for k in [self.RR.RP + k for k in pv.get("renderer", {})] +
-                [self.RR.PP + n for n in pv.get("passes_off", [])] if k in fin}
-        size_now = cur if own_size or list(cur or [])[:2] != list(fr)[:2] else fr
-        final_size = cur if own_size else fr
-        pres = self.RR.preview_for(self.project, final_size)
-        try:
-            if pres and cur and list(pres)[:2] != list(cur)[:2]:
-                self.S.write_render({self.RR.RES: pres}, [])
-            if final_size:
-                snap[self.RR.RES] = list(final_size)
-            self.S._set_file_prop(self.S.UP_FINAL_SNAP, json.dumps(snap))
-            self.S.set_quality("preview")
-        except Exception as e:
-            print(f"[Light Rig] {e}")
-        self._show_quality(); self._refresh_render()
-        self.sum_lbl.setText(f"Preview profile saved for the project — {pr[0]}×{pr[1]}")
-
-    def _make_final(self):
-        sc = self.S.read_render()
-        prj = self.project or {}
-        plate, cur = prj.get("plate"), sc.get("resolution")
-        d = (self.ctx or {}).get("project_dir")
-        own = bool(self._overscan()) or self.RR.RES in (self.S.get_render_overrides() or [])
-        if d and plate and cur and not own:
-            dspec = prj.get("final") if list(self.RR.final_res(prj))[:2] == list(cur)[:2] else self.RR.spec_for(plate, cur, "width")
-            spec = self._size_dialog("Light Rig · Final size", f"Final render of project {self.ctx['project']}", dspec,
-                                     "Against the plate — 2500 wide, 50%… Every shot gets it with Sync; a shot with its own "
-                                     "size (undistort, Overscan Modifier) keeps it.")
-            if spec is None:
-                return
-            if spec != prj.get("final"):
-                self.project["final"] = spec
-                self.RR.save_project(d, self.project)
-                self.project = self.RR.load_project(d)
-            fr = self.RR.final_res(self.project)
-            if list(fr)[:2] != list(cur)[:2]:
-                try:
-                    self.S.write_render({self.RR.RES: fr}, [])
-                except Exception as e:
-                    print(f"[Light Rig] {e}")
-        try:
-            self.S.mark_final()
-        except Exception:
-            pass
-        self._save_shot()
-        self._show_quality(); self._refresh_render()
-        self.sum_lbl.setText("These settings are Final" + (" — Publish to give them to every shot" if self.mode == "key" else
-                                                          " — in Shot mode they stay as this shot's overrides"))
 
     def _check(self):
         try:
@@ -1526,9 +1622,6 @@ class LightRigDialog(StmToolDialog):
             return
         m.exec(tree.viewport().mapToGlobal(pos)) if hasattr(m, "exec") else m.exec_(tree.viewport().mapToGlobal(pos))
 
-    def _render_keys_selected(self):
-        return [self.rrows[it.data(0, QtCore.Qt.UserRole)]["key"] for it in self.rtree.selectedItems()
-                if it.data(0, QtCore.Qt.UserRole) is not None]
 
     def _render_menu(self, pos):
         keys = [k for k in self._render_keys_selected() if k != self.RR.RES]
@@ -1694,22 +1787,6 @@ class LightRigDialog(StmToolDialog):
         self._rig_changed(self.cb_rig.currentText())
         self.sum_lbl.setText(f"v{ver:03d} published from this shot — {len(what)} thing(s); other shots: Update")
 
-    def _add_to_standard(self, keys):
-        d = self._project_dir()
-        if not d or not keys:
-            return
-        names = [k[len(self.RR.PP):] for k in keys]
-        if not getattr(self, "_test_confirm", None) and QtWidgets.QMessageBox.question(self, "Light Rig · Project standard",
-                f"Add to the standard passes of project {self.ctx['project']}?\n\n  " + "\n  ".join(names) +
-                "\n\nEvery shot of every sequence gets them with Sync.",
-                QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
-            return
-        self.project = self.RR.project_with_passes(self.project, self.RR.flat(self.S.read_render()), names)
-        self.RR.save_project(d, self.project)
-        self.project = self.RR.load_project(d)
-        self.S.set_render_overrides([k for k in self.S.get_render_overrides() if k not in keys])
-        self._save_shot(); self._show_quality(); self._refresh_render()
-        self.sum_lbl.setText(f"{len(names)} pass(es) added to the project standard")
 
     # ── Copy to… / inbox ──
     def _copy_to(self, rows):
@@ -1938,50 +2015,6 @@ class LightRigDialog(StmToolDialog):
 
     def _main(self):
         return self._publish() if self.mode == "key" else self._sync()
-
-    def _sync_render(self, keys=None, revert=False, shot=None, rig_render=None):
-        """Render sync in the shot's quality. In Preview: back to Final, sync, Preview again — so Final always
-        restores the synced values, never the ones from before the Sync."""
-        prev = self._quality() == "preview"
-        def go():
-            pre = self.S.to_final() if prev else []
-            out = self.S.sync_render(self.project, self._rig_render() if rig_render is None else rig_render,
-                                     quality="final", keys=keys,
-                                     revert=revert, shot=shot)
-            post = self.S.to_preview(self.project) if prev else []
-            return (out[0], out[1], out[2] + (["  (in Preview: synced as Final, Preview applied again)"] if prev else []))
-        return self._run("Render", go)
-
-    def _confirm_render(self, keys=None):
-        """Before a render Sync changes what this shot already has: Apply / Keep this shot's / Cancel.
-        Returns False to stop. Passes it creates and its overrides are never asked about."""
-        try:
-            ch = self.S.would_change(self.project, self._rig_render(), keys)
-        except Exception:
-            return True
-        if not ch:
-            return True
-        fmt = lambda k, v: (f"{v[0]}×{v[1]}" if k == self.RR.RES else
-                            ("on" if v.get("enabled", True) else "off") if k.startswith(self.RR.PP) else self._short(v))
-        lines = [f"{self.RR.label(k)}:  {fmt(k, have)}  →  {fmt(k, want)}" for k, have, want in ch[:14]]
-        box = QtWidgets.QMessageBox(self)
-        box.setWindowTitle("Light Rig · Sync render")
-        box.setText(f"Sync changes {len(ch)} render setting(s) this shot already has:\n\n" + "\n".join(lines) +
-                    (f"\n… and {len(ch) - 14} more" if len(ch) > 14 else "") +
-                    "\n\nMissing passes are created anyway. Ctrl+Z undoes the Sync.")
-        b_go = box.addButton("Apply", QtWidgets.QMessageBox.AcceptRole)
-        b_keep = box.addButton("Keep this shot's", QtWidgets.QMessageBox.ActionRole)
-        box.addButton(QtWidgets.QMessageBox.Cancel)
-        if getattr(self, "_test_confirm", None):                    # offline tests: "apply" / "keep" / "cancel"
-            pick = {"apply": b_go, "keep": b_keep}.get(self._test_confirm)
-            self._asked = lines
-        else:
-            box.exec() if hasattr(box, "exec") else box.exec_()
-            pick = box.clickedButton()
-        if pick is b_keep:
-            self.S.keep_render_overrides([k for k, _, _ in ch])
-            return True
-        return pick is b_go
 
     def _relink(self):
         if not self.ctx or self.mode!="shot" or not self.rig or self._scene_path()!=self._ctx_path:
@@ -2256,23 +2289,6 @@ class LightRigDialog(StmToolDialog):
         self.cb_rig.setCurrentText(keep)
         return True
 
-    def _as_final(self, fn):
-        """Runs fn with the scene in Final (Preview put back after): what's published or taken as the standard is
-        always the Final look, and you stay in Preview."""
-        if self._quality() != "preview":
-            return fn()
-        try:
-            self.S.to_final()
-        except Exception as e:
-            print(f"[Light Rig] {e}")
-        try:
-            return fn()
-        finally:
-            try:
-                self.S.to_preview(self.project)
-            except Exception as e:
-                print(f"[Light Rig] {e}")
-            self._save_shot(); self._show_quality(); self._refresh_render()
 
     def _save_new_rig(self):
         if self._scene_path()!=self._ctx_path:

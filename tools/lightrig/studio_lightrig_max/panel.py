@@ -55,7 +55,7 @@ def buttons(dialog, layout, text):
 def choose(parent, model, change=False):
     rigs = model.S.R.list_rigs(model.root) if model.root else []
     if not rigs:
-        raise ValueError("No published rigs. Check Sequence shot in Advanced.")
+        raise ValueError("No published rigs. Check Sequence shot in Classic rigs.")
     dlg = W.QDialog(parent)
     dlg.setWindowTitle("Change source" if change else "Import rig")
     box = W.QVBoxLayout(dlg)
@@ -188,7 +188,7 @@ def review(parent, model, rows):
 
 
 def build(Base, Classic, S, presentation):
-    class Panel(Base):
+    class Panel(Base, Classic.RenderControls):
         CFG = Classic.CFG
         _scene_path = staticmethod(Classic._scene_path)
         _context = Classic._context
@@ -218,21 +218,43 @@ def build(Base, Classic, S, presentation):
             self.cb_rig.hide()
             head = self.card()
             self.shot = self.label("", "value_big")
-            self.quality = self.label("", "result")
-            line(
-                head,
-                self.shot,
-                None,
-                self.quality,
-                self.flat_button("Render", lambda: self.advanced(1)),
-                self.flat_button("Project", lambda: self.advanced(2)),
-                self.flat_button(
-                    "Advanced…",
-                    lambda: self.advanced(0),
-                    "Key shot, publish, Preview / Final, classic sync, relink and recovery",
-                ),
+            self.RR = S.RR
+            self.mode, self.pinned, self.rig, self.rrows = "shot", None, None, []
+            self.btn_prev = W.QPushButton("Preview")
+            self.btn_final = W.QPushButton("Final")
+            for button in (self.btn_prev, self.btn_final):
+                button.setObjectName("seg")
+                button.setCheckable(True)
+            self.btn_prev.clicked.connect(lambda: self.valid() and self._set_quality("preview"))
+            self.btn_final.clicked.connect(lambda: self.valid() and self._set_quality("final"))
+            self.chk_pv_passes = W.QCheckBox("Passes in Preview")
+            self.chk_pv_passes.toggled.connect(lambda on: self.valid() and self._pv_passes_toggled(on))
+            more = W.QToolButton()
+            more.setText("•••")
+            more.setToolTip("Publishing and recovery")
+            options = W.QMenu(more)
+            options.addAction("Classic rigs · Publish, relink and recover…").triggered.connect(
+                lambda: self.classic()
             )
-            body = self.card("Lights")
+            more.setMenu(options)
+            more.setPopupMode(W.QToolButton.InstantPopup)
+            line(head, self.shot, None, self.btn_prev, self.btn_final, self.chk_pv_passes, more)
+            self.quality_lbl = self._hint("")
+            head.addWidget(self.quality_lbl)
+            self.tabs = W.QTabWidget()
+            self.tabs.setStyleSheet("""
+                QTabBar::tab { background: transparent; color: #aaaaaa; padding: 6px 15px;
+                                border-bottom: 2px solid transparent; }
+                QTabBar::tab:selected { color: #ffffff; border-bottom-color: #4ec9c9; }
+                QTabBar::tab:hover { color: #eeeeee; background: #363636; }
+            """)
+            self.tabs.setDocumentMode(True)
+            self.tabs.tabBar().setDrawBase(False)
+            self.card().addWidget(self.tabs, 1)
+            lights = W.QWidget()
+            self.tabs.addTab(lights, "Lights")
+            body = W.QVBoxLayout(lights)
+            body.setContentsMargins(0, 8, 0, 0)
             self.fold = W.QPushButton("Instances")
             self.fold.setCheckable(True)
             self.fold.setObjectName("seg")
@@ -285,6 +307,7 @@ def build(Base, Classic, S, presentation):
             self.foot.addWidget(self.sum_lbl, 1)
             self.foot.addWidget(self.flat_button("Refresh", self.refresh))
             self.foot.addWidget(self.flat_button("Close", self.close))
+            self._build_pages()
             self.setMinimumSize(670, 450)
             presentation.fit(self, 920, self.cfg.get("mix_size"))
             self.refresh()
@@ -310,13 +333,147 @@ def build(Base, Classic, S, presentation):
                 if self._scene_path() != self._ctx_path:
                     self.refresh()
 
-        def advanced(self, index):
+        def _build_pages(self):
+            self._build_render_tabs()
+            self.rtree.setStyleSheet(self.list.styleSheet())
+            self.proj_line = self._hint("")
+            self.tabs.widget(2).layout().insertWidget(0, self.proj_line)
+            row = W.QHBoxLayout()
+            row.addWidget(self.label("Render source", "field_lbl"))
+            self.render_source = W.QComboBox()
+            row.addWidget(self.render_source, 1)
+            self.render_source.currentIndexChanged.connect(self._source_changed)
+            row.addWidget(self.flat_button("Revert selected…", lambda: self._apply_render(True)))
+            row.addWidget(self.main_button("Sync render…", lambda: self._apply_render(False)))
+            self.tabs.widget(1).layout().insertLayout(0, row)
+            self.tabs.currentChanged.connect(self._page_changed)
+
+        def _refresh_render(self):
+            if not self.source_error:
+                Classic.RenderControls._refresh_render(self)
+
+        def _page_changed(self, index):
+            if self.valid():
+                self._show_quality()
+                if index == 1:
+                    self._refresh_render()
+
+        def _load_sources(self, previous):
+            box = self.render_source
+            box.blockSignals(True)
+            box.clear()
+            box.addItem("Project only", "")
+            self.sources = {}
+            for number, (gid, g) in enumerate(self.model.groups.items(), 1):
+                for v in sorted({r["version"] for r in g["items"].values()}, reverse=True):
+                    key = f"{gid}/{v}"
+                    self.sources[key] = (g["name"], v, gid)
+                    box.addItem(f"{g['name']}  ·  #{number}  ·  v{v:03d}", key)
+            if self.root:
+                for i in range(self.cb_rig.count()):
+                    name = self.cb_rig.itemText(i)
+                    for v, _ in reversed(self.R.list_versions(self.root, name)):
+                        key = f"published/{name}/{v}"
+                        self.sources[key] = (name, v, None)
+                        box.addItem(f"{name}  ·  v{v:03d}  ·  Published", key)
+            saved = previous if previous is not None else S._file_prop("lightrig_render_source_v4", "")
+            box.setCurrentIndex(max(0, box.findData(saved)))
+            box.blockSignals(False)
+            self._source_changed()
+
+        def _source_changed(self, *_):
+            self.rig = None
+            self.source_error = None
+            self.rtree.clear()
+            self.rrows = []
+            self._show_quality()
+            source = self.sources.get(self.render_source.currentData())
+            if source:
+                name, v, gid = source
+                try:
+                    rig = self.R.load_rig(self.R.version_path(self.root, name, v))
+                    if gid:
+                        members = self.model.groups[gid]["items"]
+                        mapping = {
+                            rec["source"]: uid
+                            for uid, rec in members.items()
+                            if self.model.rows[uid]["here"]
+                        }
+                        for entry in (rig.get("render") or {}).get("passes", []):
+                            for value in (entry.get("props") or {}).values():
+                                if isinstance(value, dict) and "light_ids" in value:
+                                    value["light_ids"] = [
+                                        mapping[k] for k in value["light_ids"] if k in mapping
+                                    ]
+                    self.rig = rig
+                except Exception as exc:
+                    self.source_error = str(exc)
+                    self.rsum_lbl.setText(self.source_error)
+                    return
+            if self.tabs.currentIndex() == 1:
+                self._refresh_render()
+
+        def _save_shot(self):
+            # The scene already stores quality and override flags. Do not rewrite
+            # any classic rig's shot setup when working with a mix.
+            if self.ctx and not self.source_error:
+                S._set_file_prop("lightrig_render_source_v4", self.render_source.currentData() or "")
+
+        def _apply_render(self, revert):
+            if not self.valid() or self.source_error:
+                return
+            keys = self._render_keys_selected()
+            if (revert or self.rtree.selectedItems()) and not keys:
+                W.QMessageBox.information(self, "Render", "Select individual settings or passes first.")
+                return
+            if revert:
+                if (
+                    W.QMessageBox.question(
+                        self,
+                        "Revert render",
+                        "Reset the selected render overrides?",
+                        W.QMessageBox.Ok | W.QMessageBox.Cancel,
+                        W.QMessageBox.Cancel,
+                    )
+                    != W.QMessageBox.Ok
+                ):
+                    return
+            elif not self._confirm_render(keys or None):
+                return
+            if not self.valid():
+                return
+            out = self._sync_render(keys=keys or None, revert=revert)
+            if out:
+                self._save_shot()
+                self._report(out[2] or ["Render settings synced"])
+            self._refresh_render()
+
+        def _render_menu(self, pos):
+            keys = self._render_keys_selected()
+            if not keys:
+                return
+            menu = W.QMenu(self)
+            menu.addAction("Keep as this shot's").triggered.connect(self._keep_render)
+            menu.addAction("Revert selected…").triggered.connect(lambda: self._apply_render(True))
+            scene = self.RR.flat(S.read_render())
+            passes = [
+                key
+                for key in keys
+                if key.startswith(self.RR.PP) and key in scene and not self.RR.is_light_pass(scene[key])
+            ]
+            if passes:
+                menu.addAction("Add to project standard…").triggered.connect(
+                    lambda: self._add_to_standard(passes)
+                )
+            (menu.exec if hasattr(menu, "exec") else menu.exec_)(self.rtree.viewport().mapToGlobal(pos))
+
+        def classic(self):
             window = Classic(self)
-            window.tabs.setCurrentIndex(index)
+            window.tabs.setCurrentIndex(0)
             window.setWindowModality(Qt.WindowModal)
             window.finished.connect(lambda *_: self.refresh())
             window.show()
-            self._advanced = window
+            self._classic = window
 
         def _rig_changed(self, name):
             self.refresh()
@@ -344,6 +501,11 @@ def build(Base, Classic, S, presentation):
             return self.model is not None
 
         def refresh(self, *_):
+            previous = (
+                self.render_source.currentData()
+                if self._scene_path() == getattr(self, "_ctx_path", None)
+                else None
+            )
             self._ctx_path = self._scene_path()
             self.model = None
             self.list.clear()
@@ -354,7 +516,7 @@ def build(Base, Classic, S, presentation):
                 self.root = (self.ctx or {}).get("root")
                 self.project = S.RR.load_project((self.ctx or {}).get("project_dir"))
                 self.shot.setText((self.ctx or {}).get("shot") or "Outside pipeline")
-                self.quality.setText(S.get_quality().upper())
+
                 self.cb_rig.clear()
                 if self.root:
                     self.cb_rig.addItems(self.R.list_rigs(self.root))
@@ -363,6 +525,7 @@ def build(Base, Classic, S, presentation):
                         self.cb_rig.setCurrentText(tagged)
                 self.model = mix.SceneMix(S, self.root)
                 self.draw()
+                self._load_sources(previous)
             except Exception as e:
                 self.model = None
                 self.sum_lbl.setText(str(e))
@@ -428,7 +591,7 @@ def build(Base, Classic, S, presentation):
             self.scope.blockSignals(False)
             self.filter()
             self.sum_lbl.setText(
-                "Right-click lights for actions. Classic lights keep their original links in Advanced."
+                "Right-click a light for actions. Use ••• for classic publishing and recovery."
             )
             if m.orphaned:
                 self.sum_lbl.setText(
@@ -537,7 +700,7 @@ def build(Base, Classic, S, presentation):
             if any(r["status"] == "Classic" for r in rows):
                 if all(r["status"] == "Classic" for r in rows):
                     add("Use in mixer…", "adopt")
-                menu.addAction("Manage classic lights…").triggered.connect(lambda: self.advanced(0))
+                menu.addAction("Manage classic lights…").triggered.connect(lambda: self.classic())
             else:
                 if all(r["gid"] and r["here"] for r in rows):
                     add("Update from rig…", "update")

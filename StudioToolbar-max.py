@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "3.10.5"
+VERSION = "4.0.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -2857,7 +2857,7 @@ class StudioToolbar(QtWidgets.QWidget):
         return self._open_tool_window("_magictools_win", "MagicToolsDialog")
 
     def _open_lightrig(self):
-        return self._open_tool_window("_lightrig_win", "LightRigDialog")
+        return self._open_tool_window("_lightrig_win", "SceneLightsDialog")
 
     def _open_overscan(self):
         return self._open_tool_window("_overscan_win", "OverscanDialog")

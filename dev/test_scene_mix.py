@@ -1,0 +1,237 @@
+"""Offline regression for mixed rigs. Same shared/python dependency as the other Max tests."""
+
+from test_rig_workflow import L, rt, NS, shift, Path, tempfile, W
+from PySide6 import QtCore, QtGui
+import copy, sys, types, os, json
+
+folder = Path(__file__).resolve().parent
+pkg = types.ModuleType("studio_lightrig_max")
+pkg.__path__ = [
+    str(folder if (folder / "mix.py").exists() else folder.parent / "tools/lightrig/studio_lightrig_max")
+]
+sys.modules[pkg.__name__] = pkg
+from studio_lightrig_max import mix, panel
+
+
+class Light:
+    kind = "VRayLight"
+
+    def __init__(self):
+        self.handle = max([n.handle for n in nodes] + [0]) + 1
+        self.name = "temp"
+        self.layer = NS(name="Current")
+        self.multiplier = 1.0
+        self.temperature = 5000.0
+        self.normalizeColor = 0
+        self.on = True
+        self.transform = shift(0)
+        self.target = self.parent = None
+        self.children = []
+        self.props = {}
+        nodes.append(self)
+
+
+class Hold:
+    prior = None
+
+    def Holding(self):
+        return self.prior is not None
+
+    def Begin(self):
+        self.prior = copy.deepcopy(nodes)
+
+    def Accept(self, label):
+        self.prior = None
+
+    def Cancel(self):
+        nodes[:] = self.prior
+        self.prior = None
+
+
+nodes = []
+props = {}
+rt.theHold = Hold()
+rt.VRayLight = Light
+rt.getNodeByName = lambda name, **k: next((n for n in nodes if n.name == name), None)
+rt.isValidNode = lambda n: n in nodes
+rt.delete = nodes.remove
+rt.maxFileName = "3100.max"
+rt.maxFilePath = "scene/"
+rt.select = lambda n: None
+
+
+def duplicate(n):
+    dup = copy.deepcopy(n)
+    dup.handle = max(n.handle for n in nodes) + 1
+    nodes.append(dup)
+    return dup
+
+
+rt.copy = duplicate
+rt.getPropNames = lambda n: ["on", "multiplier", "temperature", "normalizeColor"]
+L.scene_light_nodes = lambda: nodes
+L.is_light = lambda n: True
+L._file_prop = lambda k, d="": props.get(k, d)
+L._set_file_prop = lambda k, v: props.update({k: v})
+L.move_to_layer = lambda n, layer: setattr(n.layer, "name", layer)
+
+
+def publish(root, rig, values):
+    data = []
+    for i, value in enumerate(values):
+        data.append(
+            dict(
+                id=str(i),
+                name="Lamp" + str(i),
+                layer="LGT_" + rig,
+                transform=L._matrix(shift(i)),
+                params=dict(on=i == 0, temperature=5000.0, multiplier=value, normalizeColor=3),
+                **{"class": "VRayLight"},
+            )
+        )
+    L.R.save_rig(root, L.R.new_rig(rig, data))
+
+
+def check(root):
+    def read():
+        return mix.SceneMix(L, root)
+
+    publish(root, "A", [1.0, 2.0])
+    publish(root, "B", [10.0, 20.0])
+    legacy = Light()
+    legacy.name = "Lamp0"
+    legacy.props = {L.UP_ID: "0", L.UP_RIG: "A", L.UP_VER: "1"}
+    a = read().import_lights("A", 1, ["0", "1"])
+    b = read().import_lights("B", 1, ["0"], True)
+    c = read().import_lights("A", 1, ["0"])
+    m = read()
+    assert len(nodes) == 5 and len(set(n.name for n in nodes)) == 5
+    assert c != a and len(m.groups) == 3 and len(L.read_lights()) == 1
+    assert all(r["status"] == "OK" for r in m.rows.values() if r["gid"]), m.rows
+    assert not nodes[3].on
+    m.mute(a)
+    assert [n.on for n in nodes] == [True, False, False, False, True]
+    read().mute(a)
+    assert [n.on for n in nodes] == [True, True, False, False, True]
+    first, second = read().groups[a]["items"]
+    nodes[1].multiplier = 234.0
+    publish(root, "A", [6.0, 9.0])
+    m = read()
+    assert m.rows[first]["keys"] == ["multiplier"]
+    m.apply([m.rows[first], m.rows[second]], "update")
+    assert [n.multiplier for n in nodes] == [1.0, 234.0, 9.0, 10.0, 1.0]
+    m = read()
+    assert m.rows[first]["version"] == 2 and m.rows[first]["status"] == "Override"
+    nodes[1].temperature = 3000.0
+    m = read()
+    m.apply([m.rows[first]], "color")
+    assert nodes[1].multiplier == 234.0 and nodes[1].temperature == 5000.0
+    m = read()
+    m.apply([m.rows[first]], "intensity")
+    assert nodes[1].multiplier == 6.0
+    m = read()
+    m.duplicate([m.rows[first]])
+    assert not L.get_tag(nodes[-1], L.UP_RIG)
+    m = read()
+    m.detach([m.rows[second]], "remove")
+    assert second not in read().rows and len(nodes) == 5
+    nodes.pop(1)
+    m = read()
+    assert m.rows[first]["status"] == "Missing"
+    m.repair([m.rows[first]])
+    m = read()
+    assert m.rows[first]["status"] == "OK"
+    m.detach([m.rows[first]], "change", ("B", 1, "1"))
+    assert a not in read().groups and nodes[-1].multiplier == 6.0
+    m = read()
+    m.detach([m.rows[next(iter(m.groups[b]["items"]))]], "local")
+    assert b not in read().groups and nodes[1].on
+    old = copy.deepcopy(props)
+    total = len(nodes)
+    m = read()
+    m.library("A", 2)["1"]["class"] = "NoPlugin"
+    try:
+        m.import_lights("A", 2, ["0", "1"])
+        assert False
+    except RuntimeError:
+        pass
+    assert len(nodes) == total and old == props
+    m = read()
+    classic = [r for r in m.rows.values() if r["status"] == "Classic"]
+    group = m.adopt(classic, "3100")
+    assert "0" in L.get_excluded("A") and group in read().groups
+    assert len(nodes) == total
+    print("PASS classic adoption without duplication")
+    print(
+        "PASS multi-instance import, mute, update, restores, duplicate, removal, repair, detach, rollback"
+    )
+
+
+def interface(root):
+    app = W.QApplication.instance() or W.QApplication([])
+
+    class Base(W.QDialog):
+        def __init__(self, *a):
+            super().__init__()
+            self.outer = W.QVBoxLayout(self)
+            self.foot = W.QHBoxLayout()
+
+        def card(self, *a):
+            box = W.QVBoxLayout()
+            self.outer.addLayout(box)
+            return box
+
+        def flat_button(self, name, fn, *a):
+            btn = W.QPushButton(name)
+            btn.clicked.connect(fn)
+            return btn
+
+        main_button = flat_button
+        label = lambda self, s, *a: W.QLabel(s)
+
+    scope = dict(
+        os=os,
+        sys=sys,
+        json=json,
+        QtCore=QtCore,
+        QtWidgets=W,
+        QtGui=QtGui,
+        PIPE_DIR=root,
+        StmToolDialog=Base,
+        IC_ACCENT="#4ec9c9",
+        IC_ACCENT2="#d4b44a",
+        G_LIGHTRIG="",
+        rt=rt,
+    )
+    ui = folder / "ui.py"
+    if not ui.exists():
+        ui = folder.parent / "tools/lightrig/ui.py"
+    exec(ui.read_text(encoding="utf8"), scope)
+    Classic = scope["LightRigDialog"]
+    Classic.MIX_ICON = ""
+    Classic._context = lambda self: dict(shot="3100", root=root)
+    sys.path.insert(0, str(folder.parent / "tools"))
+    import stm_rig_ui
+
+    p = panel.build(Base, Classic, L, stm_rig_ui)()
+    assert p.model, p.sum_lbl.text()
+    assert p.list.topLevelItemCount() == len(nodes)
+    p.search.setText("not available")
+    assert all(p.list.topLevelItem(i).isHidden() for i in range(p.list.topLevelItemCount()))
+    p.search.clear()
+
+    def accept():
+        app.activeModalWidget().accept()
+
+    QtCore.QTimer.singleShot(15, accept)
+    assert panel.choose(p, p.model)[:2] == ("A", 2)
+    QtCore.QTimer.singleShot(15, accept)
+    assert panel.review(p, p.model, [r for r in p.model.rows.values() if r["update"]]) is not None
+    p.close()
+    print("PASS scene panel, selection, import and review dialogs")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as root:
+        check(root)
+        interface(root)

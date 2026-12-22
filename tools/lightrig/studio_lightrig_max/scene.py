@@ -246,7 +246,7 @@ def read_light(node):
     }
 
 
-def read_lights(nodes=None):
+def read_lights(nodes=None, include_mix=False):
     """Lights of the scene (or of nodes). A copied light (Shift+drag) has its original's id:
     only the first keeps it, the copy reads as untracked until it is published."""
     out, seen = [], set()
@@ -254,6 +254,8 @@ def read_lights(nodes=None):
         if not is_light(n):
             continue
         d = read_light(n)
+        if not include_mix and d["rig"].startswith("@mix/"):
+            continue
         if d["id"] in seen:
             d.update(id="", rig="", overrides=[], duplicate=True)
         elif d["id"]:
@@ -665,7 +667,7 @@ def publish(root, rig_name, nodes=None, source=None, note="", render=None):
 
 def new_rig_plan():
     """All live lights, independent of the selected rows and current rig membership."""
-    rows = read_lights()
+    rows = read_lights(include_mix=True)
     if not rows:
         raise ValueError("No lights in the scene.")
     used = {l["name"].strip().casefold() for l in rows}
@@ -688,6 +690,9 @@ def fork_rig(root, projects, name, shot, preview, project=None, collect=None):
     """Create a separate v001 and key-shot setup. Never Sync back onto the live lights."""
     if not name.strip() or R.safe_name(name)!=name:
         raise ValueError("Choose a valid rig name.")
+    mix_raw = _file_prop("lightrig_mix_v1","")
+    if mix_raw and any(g["muted"] for g in json.loads(mix_raw).get("groups",{}).values()):
+        raise ValueError("Unmute rig instances before saving a new rig.")
     rows = new_rig_plan()
     def signature(items):
         return [(r["_node"],r["name"],r["_new_name"],r["id"],r["rig"]) for r in items]
@@ -746,9 +751,16 @@ def fork_rig(root, projects, name, shot, preview, project=None, collect=None):
             with open(setup,"x",encoding="utf-8") as f:
                 wrote_setup = True
                 json.dump(data,f,indent=1,ensure_ascii=False)
+            if mix_raw and json.loads(mix_raw).get("groups"):
+                empty = '{"schema":1,"groups":{}}'
+                _set_file_prop("lightrig_mix_v1",empty)
+                if _file_prop("lightrig_mix_v1","") != empty:
+                    raise RuntimeError("Could not reset mix.")
             version,path = R.save_rig(root,rig)
         except Exception as exc:
             failure = str(exc)
+            if mix_raw and json.loads(mix_raw).get("groups"):
+                _set_file_prop("lightrig_mix_v1",mix_raw)
             for node,old_name,values in prior:
                 try:
                     if str(node.name)!=old_name:

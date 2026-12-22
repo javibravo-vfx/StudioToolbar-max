@@ -2547,3 +2547,14 @@ class LightRigCleanupDialog(StmToolDialog):
             "Shot mode: the new names stay as this shot's overrides (Key shot + Publish to give them to every shot)."
         self.lr.sum_lbl.setText(f"Clean up: {renamed} renamed, {moved} moved to their layer. {tail}")
         self.close()
+
+
+def SceneLightsDialog(parent=None):
+    """Open the mixer separately from the classic authoring and render window."""
+    if TOOLS_DIR not in sys.path:
+        sys.path.insert(0,TOOLS_DIR)
+    import stm_rig_ui as presentation
+    S,_ = _lightrig_modules()
+    from studio_lightrig_max import panel
+    LightRigDialog.MIX_ICON = G_LIGHTRIG
+    return panel.build(StmToolDialog,LightRigDialog,S,presentation)(parent)

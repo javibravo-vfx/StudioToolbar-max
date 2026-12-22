@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.0.0
+- Light Rig opens a scene-wide Lights panel. Import all or selected lights, even multiple instances of a rig. Search by light or rig and filter local edits, missing lights and updates.
+- Open Instances to mute or restore a rig, select its lights, update or remove it. Right-click lights for per-property restore, update review, local copies, changing source and removal. Missing entries can be rebuilt explicitly.
+- Save the .max to retain the mix. Render and Project stay separate. Open Advanced for classic publishing, recovery, Preview and Final. Existing lights remain Classic until explicitly adopted in a non-key shot.
+- Save as new rig publishes the entire scene as an independent key shot. Unmute instances first and save a separate scene copy if you also want to retain the original mix.
+
 ## v3.10.5
 - Light Rig adds Save as new rig. Preview the entire scene, including local copies, publish an independent v001 with unique names and fresh IDs, and make this shot its key shot. Sync warns before adding missing lights alongside a different rig.
 

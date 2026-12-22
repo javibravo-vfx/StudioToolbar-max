@@ -63,7 +63,18 @@ def is_light(node):
         return False
 
 
+PARK = "lightrig_parked_v1"
+
+
+def is_parked(node):
+    return get_tag(node, PARK).startswith(str(int(node.handle)) + "/")
+
+
 def scene_light_nodes():
+    return [o for o in all_light_nodes() if not is_parked(o)]
+
+
+def all_light_nodes():
     return [o for o in rt.objects if is_light(o)]
 
 
@@ -751,15 +762,19 @@ def fork_rig(root, projects, name, shot, preview, project=None, collect=None):
             with open(setup,"x",encoding="utf-8") as f:
                 wrote_setup = True
                 json.dump(data,f,indent=1,ensure_ascii=False)
-            if mix_raw and json.loads(mix_raw).get("groups"):
-                empty = '{"schema":1,"groups":{}}'
+            if mix_raw and json.loads(mix_raw).get("schema")==1:
+                state = json.loads(mix_raw)
+                if name in state.get("parked", {}):
+                    raise ValueError("This rig name is in use in this scene.")
+                state.update(groups={}, active=name)
+                empty = json.dumps(state, separators=(",",":")) if state.get("parked") else '{"schema":1,"groups":{}}'
                 _set_file_prop("lightrig_mix_v1",empty)
                 if _file_prop("lightrig_mix_v1","") != empty:
                     raise RuntimeError("Could not reset mix.")
             version,path = R.save_rig(root,rig)
         except Exception as exc:
             failure = str(exc)
-            if mix_raw and json.loads(mix_raw).get("groups"):
+            if mix_raw and json.loads(mix_raw).get("schema")==1:
                 _set_file_prop("lightrig_mix_v1",mix_raw)
             for node,old_name,values in prior:
                 try:

@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.2.0
+- Switch entire lighting setups from Rig. Inactive lights are kept off and hidden in the scene. Returning restores local edits, links and power states. Import rig still adds lights. Save the .max to persist the switch.
+- Publish versions or selected lights and render settings directly from the workspace. Right-click Rig for folder, relink, cleanup and recovery. Sequence shot is in Project. Copy lights to other shots as independent copies.
+- Removed the extra authoring window from the panel. For earlier links, right-click linked lights and choose Track in Lights.
+
 ## v4.1.0
 - Light Rig now keeps Preview, Final and the preview passes switch above Lights, Render and Project. Classic publishing and recovery remain under the overflow menu.
 - Choose a render source independently from the light mix. Sync project settings alone or include a rig version and its passes. Importing lights leaves render settings alone.

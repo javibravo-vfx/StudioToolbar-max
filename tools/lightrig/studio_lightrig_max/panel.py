@@ -1,4 +1,4 @@
-"""Scene-wide Lights panel. The original authoring window remains available on demand."""
+"""Scene-wide Lights panel. One workspace for scene lights and publication."""
 
 import json
 
@@ -55,7 +55,7 @@ def buttons(dialog, layout, text):
 def choose(parent, model, change=False):
     rigs = model.S.R.list_rigs(model.root) if model.root else []
     if not rigs:
-        raise ValueError("No published rigs. Check Sequence shot in Classic rigs.")
+        raise ValueError("No published rigs. Check Sequence shot in Project.")
     dlg = W.QDialog(parent)
     dlg.setWindowTitle("Change source" if change else "Import rig")
     box = W.QVBoxLayout(dlg)
@@ -229,16 +229,7 @@ def build(Base, Classic, S, presentation):
             self.btn_final.clicked.connect(lambda: self.valid() and self._set_quality("final"))
             self.chk_pv_passes = W.QCheckBox("Passes in Preview")
             self.chk_pv_passes.toggled.connect(lambda on: self.valid() and self._pv_passes_toggled(on))
-            more = W.QToolButton()
-            more.setText("•••")
-            more.setToolTip("Publishing and recovery")
-            options = W.QMenu(more)
-            options.addAction("Classic rigs · Publish, relink and recover…").triggered.connect(
-                lambda: self.classic()
-            )
-            more.setMenu(options)
-            more.setPopupMode(W.QToolButton.InstantPopup)
-            line(head, self.shot, None, self.btn_prev, self.btn_final, self.chk_pv_passes, more)
+            line(head, self.shot, None, self.btn_prev, self.btn_final, self.chk_pv_passes)
             self.quality_lbl = self._hint("")
             head.addWidget(self.quality_lbl)
             self.tabs = W.QTabWidget()
@@ -255,13 +246,36 @@ def build(Base, Classic, S, presentation):
             self.tabs.addTab(lights, "Lights")
             body = W.QVBoxLayout(lights)
             body.setContentsMargins(0, 8, 0, 0)
+
+            class RigChoice(W.QComboBox):
+                def wheelEvent(self, event):
+                    event.ignore()
+
+            self.rigs = RigChoice()
+            self.rigs.setToolTip("Switch all lighting. Right-click for rig and recovery actions.")
+            self.rigs.activated.connect(self.activate)
+            self.rigs.setContextMenuPolicy(Qt.CustomContextMenu)
+            self.rigs.customContextMenuRequested.connect(self.rig_menu)
+            top = W.QHBoxLayout()
+            top.addWidget(self.label("Rig", "field_lbl"))
+            top.addWidget(self.rigs, 1)
+            top.addWidget(self.flat_button("Publish version…", lambda: self.publish()))
+            top.addWidget(self.flat_button("Save as new rig…", self.save_new))
+            body.addLayout(top)
+            self.inbox_box = W.QWidget()
+            inbox = W.QHBoxLayout(self.inbox_box)
+            self.inbox_lbl = self.label("", "hint")
+            self.inbox_lbl.setWordWrap(True)
+            inbox.addWidget(self.inbox_lbl, 1)
+            inbox.addWidget(self.flat_button("Import", self.receive))
+            inbox.addWidget(self.flat_button("Dismiss", self._inbox_dismiss))
+            body.addWidget(self.inbox_box)
             self.fold = W.QPushButton("Instances")
             self.fold.setCheckable(True)
             self.fold.setObjectName("seg")
             line(
                 body,
                 self.main_button("+ Import rig…", lambda: self.act("import")),
-                self.flat_button("Save as new rig…", self.save_new),
                 self.flat_button("Check updates…", self.updates),
                 None,
                 self.fold,
@@ -282,7 +296,7 @@ def build(Base, Classic, S, presentation):
             self.scope, self.status = W.QComboBox(), W.QComboBox()
             self.scope.setMaximumWidth(255)
             self.status.addItems(
-                ["All status", "Overrides", "Updates", "Missing", "Local", "Unavailable", "Classic"]
+                ["All status", "Overrides", "Updates", "Missing", "Local", "Unavailable", "Linked"]
             )
             self.diff = W.QCheckBox("Differences")
             line(body, self.search, self.scope, self.status, self.diff)
@@ -336,6 +350,12 @@ def build(Base, Classic, S, presentation):
         def _build_pages(self):
             self._build_render_tabs()
             self.rtree.setStyleSheet(self.list.styleSheet())
+            self.cb_seq = W.QComboBox()
+            self.cb_seq.activated.connect(self._seq_picked)
+            seq = W.QHBoxLayout()
+            seq.addWidget(self.label("Sequence shot", "field_lbl"))
+            seq.addWidget(self.cb_seq, 1)
+            self.tabs.widget(2).layout().insertLayout(0, seq)
             self.proj_line = self._hint("")
             self.tabs.widget(2).layout().insertWidget(0, self.proj_line)
             row = W.QHBoxLayout()
@@ -453,6 +473,11 @@ def build(Base, Classic, S, presentation):
             if not keys:
                 return
             menu = W.QMenu(self)
+            publishable = [k for k in keys if k != self.RR.RES]
+            if publishable:
+                menu.addAction("Publish settings to rig…").triggered.connect(
+                    lambda: self.publish(keys=publishable)
+                )
             menu.addAction("Keep as this shot's").triggered.connect(self._keep_render)
             menu.addAction("Revert selected…").triggered.connect(lambda: self._apply_render(True))
             scene = self.RR.flat(S.read_render())
@@ -467,13 +492,189 @@ def build(Base, Classic, S, presentation):
                 )
             (menu.exec if hasattr(menu, "exec") else menu.exec_)(self.rtree.viewport().mapToGlobal(pos))
 
-        def classic(self):
-            window = Classic(self)
-            window.tabs.setCurrentIndex(0)
-            window.setWindowModality(Qt.WindowModal)
-            window.finished.connect(lambda *_: self.refresh())
-            window.show()
-            self._classic = window
+        _save_cfg = Classic._save_cfg
+        _versions = Classic._versions
+        _key_label = staticmethod(Classic._key_label)
+        _shot_path = Classic._shot_path
+        _seq_picked = Classic._seq_picked
+        _set_sequence_shot = Classic._set_sequence_shot
+        _show_inbox = Classic._show_inbox
+        _inbox_dismiss = Classic._inbox_dismiss
+        _copy_to = Classic._copy_to
+
+        def receive(self):
+            if self.valid():
+                Classic._inbox_import(self)
+                self.refresh()
+
+        def _refresh_diff(self):
+            self.refresh()
+
+        def load_choices(self):
+            m = self.model
+            active = m.active_name()
+            self.rigs.clear()
+            names = [self.cb_rig.itemText(i) for i in range(self.cb_rig.count())]
+            for name in dict.fromkeys([active, *m.data.get("parked", {}), *names]):
+                self.rigs.addItem(name or "Scene mix", name)
+            self.rigs.setCurrentIndex(0)
+            self.cb_rig.setCurrentIndex(self.cb_rig.findText(active) if active else -1)
+            self.rigs.setEnabled(bool(names or m.data.get("parked")))
+            self.cb_seq.clear()
+            ctx = self.ctx or {}
+            for shot in ctx.get("shots", []):
+                self.cb_seq.addItem(shot, shot)
+            if ctx.get("shots"):
+                self.cb_seq.addItem("+ New sequence shot…", "new:")
+            self.cb_seq.setCurrentIndex(self.cb_seq.findData(ctx.get("master") or ""))
+            self._show_inbox()
+
+        def activate(self, index):
+            if not self.valid() or index < 0:
+                return
+            name = self.rigs.itemData(index)
+            if name == self.model.active_name():
+                return
+
+            def go():
+                fresh = mix.SceneMix(S, self.root)
+                if fresh.data != self.model.data:
+                    raise ValueError("Scene changed. Refresh before switching.")
+                fresh.activate(name)
+                return True
+
+            render_choice = self.sources.get(self.render_source.currentData())
+            ok = self._run("Switch rig", go)
+            msg = self.sum_lbl.text()
+            self.search.clear()
+            self.scope.setCurrentIndex(0)
+            self.status.setCurrentIndex(0)
+            self.diff.setChecked(False)
+            self.refresh()
+            if ok and render_choice and self.model and not self.render_source.currentData():
+                i = self.render_source.findData("published/%s/%s" % render_choice[:2])
+                if i >= 0:
+                    self.render_source.setCurrentIndex(i)
+            if self.model:
+                self.sum_lbl.setText(
+                    "Switched lighting. Save the .max to keep the active rig." if ok else msg
+                )
+
+        def destination(self, title, preferred=""):
+            names = [self.cb_rig.itemText(i) for i in range(self.cb_rig.count())]
+            if not names:
+                W.QMessageBox.information(
+                    self, title, "No published rigs. Choose a sequence shot in Project or save a new rig."
+                )
+                return
+            if preferred in names:
+                return preferred
+            result, ok = W.QInputDialog.getItem(self, title, "Destination rig", names, 0, False)
+            if ok and self.valid():
+                return result
+
+        def rig_menu(self, pos):
+            if not self.valid():
+                return
+            menu = W.QMenu(self)
+            for title, key in [
+                ("Open rig folder", "_open_folder"),
+                ("Relink scene lights…", "_relink"),
+                ("Clean sync…", "_clean_sync"),
+                ("Clean up names and layers…", "_cleanup"),
+                ("Delete published rig…", "_delete_rig"),
+            ]:
+                menu.addAction(title).triggered.connect(lambda _, k=key: self.manage(k))
+            (menu.exec if hasattr(menu, "exec") else menu.exec_)(self.rigs.mapToGlobal(pos))
+
+        def manage(self, key):
+            if not self.valid():
+                return
+            name = self.destination("Choose rig", self.model.active_name() if key != "_relink" else "")
+            if not name:
+                return
+            self.cb_rig.setCurrentText(name)
+
+            def go():
+                if key == "_clean_sync" and (self.model.groups or self.model.data.get("parked")):
+                    raise ValueError(
+                        "Clean sync needs an empty scene. Use Restore missing for existing instances."
+                    )
+                version, path = self._versions()[-1]
+                self.rig = self.R.load_rig(path)
+                self.cb_ver = W.QComboBox()
+                self.cb_ver.addItem(str(version), version)
+                getattr(Classic, key)(self)
+                return True
+
+            self._run("Rig", go)
+            msg = self.sum_lbl.text()
+            self.refresh()
+            self.sum_lbl.setText(msg)
+
+        def publish(self, rows=None, keys=None):
+            if not self.valid() or not self.ctx:
+                return
+            full = rows is None and keys is None
+            if full:
+                self.refresh()
+                if not self.valid():
+                    return
+            model = self.model
+            rows = list(model.rows.values()) if full else rows or []
+            sources = {r["rig"] for r in rows if r["gid"] or r["status"] == "Classic"}
+            preferred = model.active_name() if full else next(iter(sources)) if len(sources) == 1 else ""
+            if keys and self.rig:
+                preferred = self.rig["name"]
+            name = self.destination("Publish version", preferred)
+            if not name:
+                return
+
+            def go():
+                render = None
+                if keys:
+                    base = self.R.load_rig(self.R.latest(self.root, name)[1])
+                    sc = self._as_final(lambda: self.RR.flat(S.read_render()))
+                    render = self.RR.look_with(base.get("render"), sc, keys)
+                elif full:
+                    render = self._as_final(
+                        lambda: self.RR.rig_render_from_scene(S.read_render(), self.project)
+                    )
+                new, mapping = model.publication(name, rows, self.ctx["shot"], render, full)
+                summary = (
+                    "Replace the published light list and render settings with the active scene"
+                    if full
+                    else "Update selected entries only"
+                )
+                removed = (
+                    [
+                        d["name"]
+                        for d in model.library(name, new["version"]).values()
+                        if d["id"] not in mapping.values()
+                    ]
+                    if full
+                    else []
+                )
+                if removed:
+                    summary += "\nRemoved from this version: " + ", ".join(removed)
+                if (
+                    W.QMessageBox.question(
+                        self,
+                        "Publish version",
+                        f"{name}   →   v{new['version'] + 1:03d}\n{summary}\n{len(rows)} lights · {len(keys or [])} selected settings\nEarlier versions stay available.",
+                        W.QMessageBox.Yes | W.QMessageBox.Cancel,
+                        W.QMessageBox.Cancel,
+                    )
+                    != W.QMessageBox.Yes
+                    or not self.valid()
+                ):
+                    return
+                new, log = self._collect_data(new)
+                version, _ = model.commit_publication(new, mapping)
+                self.refresh()
+                self._report([f"Published {name} v{version:03d}. Save the scene to keep the links."] + log)
+
+            self._run("Publish", go)
 
         def _rig_changed(self, name):
             self.refresh()
@@ -482,6 +683,18 @@ def build(Base, Classic, S, presentation):
             self.sum_lbl.setText(log[0])
             for msg in log[1:]:
                 print("[Light Rig]", msg)
+
+        def track_saved(self, target):
+            rows = [r for r in self.model.rows.values() if r["status"] == "Classic" and r["rig"] == target]
+            if not rows:
+                return True
+            ok = self._run("Rig saved. Track lights", lambda: self.model.adopt(rows, self.ctx["shot"]))
+            self.refresh()
+            if not ok:
+                self.sum_lbl.setText(
+                    "Rig published. Select the linked lights and use Track in Lights to enable updates."
+                )
+            return bool(ok)
 
         def save_new(self):
             if self.valid():
@@ -520,10 +733,8 @@ def build(Base, Classic, S, presentation):
                 self.cb_rig.clear()
                 if self.root:
                     self.cb_rig.addItems(self.R.list_rigs(self.root))
-                    tagged = Classic._tagged_rig(self)
-                    if tagged and not tagged.startswith(mix.PREFIX):
-                        self.cb_rig.setCurrentText(tagged)
                 self.model = mix.SceneMix(S, self.root)
+                self.load_choices()
                 self.draw()
                 self._load_sources(previous)
             except Exception as e:
@@ -569,7 +780,7 @@ def build(Base, Classic, S, presentation):
                     known.add(label)
                 version = r["version"]
                 version = ("v%03d" % int(version)) if str(version).isdigit() else "—"
-                status = r["status"]
+                status = "Linked" if r["status"] == "Classic" else r["status"]
                 if r["update"]:
                     version += " ↑"
                 if r["gid"] and m.groups[r["gid"]]["muted"]:
@@ -590,9 +801,7 @@ def build(Base, Classic, S, presentation):
             self.scope.setCurrentIndex(max(0, self.scope.findData(prev)))
             self.scope.blockSignals(False)
             self.filter()
-            self.sum_lbl.setText(
-                "Right-click a light for actions. Use ••• for classic publishing and recovery."
-            )
+            self.sum_lbl.setText("Right-click Rig for maintenance or a light for actions.")
             if m.orphaned:
                 self.sum_lbl.setText(
                     "Check %d lights with missing instance metadata. They are shown as Local."
@@ -697,16 +906,25 @@ def build(Base, Classic, S, presentation):
             add("Select in scene", "select")
             if all(r["here"] for r in rows):
                 add("Duplicate as local", "duplicate")
+                menu.addAction("Publish selected to rig…").triggered.connect(lambda: self.publish(rows))
+                menu.addAction("Copy to shots…").triggered.connect(
+                    lambda: self._run(
+                        "Copy", lambda: self._copy_to([dict(r, scene=r["here"]) for r in rows])
+                    )
+                )
+                if all(not r["gid"] for r in rows):
+                    menu.addAction("Relink scene lights…").triggered.connect(lambda: self.manage("_relink"))
             if any(r["status"] == "Classic" for r in rows):
                 if all(r["status"] == "Classic" for r in rows):
-                    add("Use in mixer…", "adopt")
-                menu.addAction("Manage classic lights…").triggered.connect(lambda: self.classic())
+                    add("Track in Lights…", "adopt")
+
             else:
                 if all(r["gid"] and r["here"] for r in rows):
                     add("Update from rig…", "update")
                     sub = menu.addMenu("Restore")
                     for title, group in [
                         ("Position and links", "pose"),
+                        ("Use published root", "root"),
                         ("Intensity", "intensity"),
                         ("Color", "color"),
                         ("Properties", "properties"),
@@ -756,9 +974,8 @@ def build(Base, Classic, S, presentation):
                         not self.ctx
                         or W.QMessageBox.question(
                             self,
-                            "Use in mixer",
-                            "Move these lights from Classic to a separate instance? Their current values stay. "
-                            "Classic Sync will skip them in this shot. The key shot is unchanged.",
+                            "Track in Lights",
+                            "Track these lights as an instance? Current values stay. Published rigs are unchanged.",
                             W.QMessageBox.Yes | W.QMessageBox.Cancel,
                             W.QMessageBox.Cancel,
                         )

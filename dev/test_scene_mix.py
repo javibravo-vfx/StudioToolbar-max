@@ -24,6 +24,7 @@ class Light:
         self.temperature = 5000.0
         self.normalizeColor = 0
         self.on = True
+        self.isNodeHidden = False
         self.transform = shift(0)
         self.target = self.parent = None
         self.children = []
@@ -69,7 +70,7 @@ def duplicate(n):
 
 rt.copy = duplicate
 rt.getPropNames = lambda n: ["on", "multiplier", "temperature", "normalizeColor"]
-L.scene_light_nodes = lambda: nodes
+L.all_light_nodes = lambda: nodes
 L.is_light = lambda n: True
 L._file_prop = lambda k, d="": props.get(k, d)
 L._set_file_prop = lambda k, v: props.update({k: v})
@@ -265,6 +266,68 @@ def interface(root):
     assert panel.choose(p, p.model)[:2] == ("A", 2)
     QtCore.QTimer.singleShot(15, accept)
     assert panel.review(p, p.model, [r for r in p.model.rows.values() if r["update"]]) is not None
+    assert p.rigs.currentText() == "Scene mix"
+    assert not hasattr(p, "classic")
+    prior = [(n.handle, n.on, n.multiplier, n.isNodeHidden) for n in nodes]
+    p.rigs.setCurrentIndex(p.rigs.findData("B"))
+    p.rigs.activated.emit(p.rigs.currentIndex())
+    assert p.rigs.currentText() == "B" and len(p.model.rows) == 2
+    assert all(n.isNodeHidden and not n.on for n in nodes[: len(prior)])
+    active = L.scene_light_nodes()
+    assert len(L.new_rig_plan()) == 2
+    assert [n.multiplier for n in active] == [10.0, 20.0]
+    active[0].multiplier = 2500.0
+    p.activate(p.rigs.findData("A"))
+    assert len(p.model.rows) == 2
+    p.activate(p.rigs.findData(""))
+    assert prior == [(n.handle, n.on, n.multiplier, n.isNodeHidden) for n in L.scene_light_nodes()]
+    p.activate(p.rigs.findData("B"))
+    assert [(n.multiplier, n.on) for n in L.scene_light_nodes()] == [(2500.0, True), (20.0, False)]
+    assert len(nodes) == len(prior) + 4
+    assert props.get(mix.KEY)
+    assert scene["resolution"][:2] == [1920, 1080]
+    m = p.model
+    new, ids = m.publication("B", list(m.rows.values())[:1], "3100")
+    assert m.commit_publication(new, ids)[0] == 2
+    assert {
+        l["id"]: l["params"]["multiplier"] for l in L.R.load_rig(L.R.latest(root, "B")[1])["lights"]
+    } == {"0": 2500.0, "1": 20.0}
+    assert L.R.latest(root, "A")[0] == 2
+    publish(root, "C", [1.0, 2.0])
+    m = mix.SceneMix(L, root)
+    m.library("C", 1)["1"]["class"] = "Unavailable"
+    before = props[mix.KEY]
+    try:
+        m.activate("C")
+        assert False
+    except RuntimeError:
+        pass
+    assert props[mix.KEY] == before
+    assert [(n.multiplier, n.on) for n in L.scene_light_nodes()] == [(2500.0, True), (20.0, False)]
+    print(
+        "PASS lighting switch, parked lights, independent overrides, selected publish, failed import rollback"
+    )
+    p.refresh()
+    m=p.model
+    new,ids=m.publication("B",list(m.rows.values()),"3100",full=True)
+    assert len(new["lights"])==2
+    assert m.commit_publication(new,ids)[0]==3
+    p.refresh()
+    p.ctx.update(shots=["3100","3200"],projects_of=lambda sh:os.path.join(root,sh))
+    p._test_shots=["3200"]
+    p._copy_to([dict(row,scene=row["here"]) for row in p.model.rows.values()])
+    assert len(L.R.read_inbox(os.path.join(root,"3200")))==2
+    priorB=Path(L.R.latest(root,"B")[1]).read_bytes()
+    L.fork_rig(root,root,"D","3100",L.new_rig_plan())
+    p.refresh()
+    assert p.track_saved("D")
+    assert len(p.model.rows)==2 and p.model.active_name()=="D" and len(p.model.groups)==1
+    assert priorB==Path(L.R.latest(root,"B")[1]).read_bytes()
+    p.activate(p.rigs.findData(""))
+    assert prior==[(n.handle,n.on,n.multiplier,n.isNodeHidden) for n in L.scene_light_nodes()]
+    p.activate(p.rigs.findData("D"))
+    assert len(L.scene_light_nodes())==2
+    print("PASS full version, copy to shots and new rig with other lighting parked")
     p.close()
     print("PASS scene panel, selection, import and review dialogs")
 

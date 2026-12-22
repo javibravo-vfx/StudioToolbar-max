@@ -1804,7 +1804,7 @@ class LightRigDialog(StmToolDialog, LightRigRenderControls):
                 it = QtWidgets.QListWidgetItem(sh); it.setFlags(it.flags() | QtCore.Qt.ItemIsUserCheckable)
                 it.setCheckState(QtCore.Qt.Unchecked); lst.addItem(it)
             v.addWidget(lst)
-            v.addWidget(self._hint("When that shot opens, Light Rig offers to import them. A rig light brings its values "
+            v.addWidget(self._hint("Each shot receives independent light copies in its inbox." if hasattr(self,"rigs") else "When that shot opens, Light Rig offers to import them. A rig light brings its values "
                                    "(they become that shot's overrides); a light of this shot comes as that shot's own."))
             bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
             bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
@@ -1812,6 +1812,13 @@ class LightRigDialog(StmToolDialog, LightRigRenderControls):
                 return
             picked = [lst.item(i).text() for i in range(lst.count()) if lst.item(i).checkState() == QtCore.Qt.Checked]
         if not picked:
+            return
+        if hasattr(self,"rigs"):
+            for sh in picked:
+                for row in rows:
+                    light=dict(row["scene"],id=self.S.new_id())
+                    self.R.send_light(self.ctx["projects_of"](sh),light,self.ctx["shot"],row["rig"])
+            self.sum_lbl.setText(f"Sent {len(rows)} independent lights to {len(picked)} shots.")
             return
         if any(not r["scene"].get("id") for r in rows):
             self._save_shot()                                   # untracked lights get their id
@@ -2354,6 +2361,8 @@ class LightRigDialog(StmToolDialog, LightRigRenderControls):
             self.cb_rig.setCurrentText(target)
             self.cb_rig.blockSignals(False)
             self._rig_changed(target)
+            if hasattr(self,"track_saved") and not self.track_saved(target):
+                return
             self._report(["Published %s v001 · %d lights. Save the .max scene to keep the new links." %
                           (target,len(plan))]+result[2])
 
@@ -2566,7 +2575,7 @@ class LightRigCleanupDialog(StmToolDialog):
 
 
 def SceneLightsDialog(parent=None):
-    """Open the mixer separately from the classic authoring and render window."""
+    """Open the unified lighting workspace."""
     if TOOLS_DIR not in sys.path:
         sys.path.insert(0,TOOLS_DIR)
     import stm_rig_ui as presentation

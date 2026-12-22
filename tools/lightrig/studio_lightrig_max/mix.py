@@ -2,7 +2,7 @@
 
 import copy
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from studio_lighting import rig as R
 
@@ -128,7 +128,7 @@ class SceneMix:
 
     def latest(self, name):
         if not self.root or R.safe_name(name) != name:
-            raise ValueError("Choose the sequence shot in Classic rigs.")
+            raise ValueError("Choose the sequence shot in Project.")
         if name not in self.versions:
             last = R.latest(self.root, name)
             if not last:
@@ -246,7 +246,7 @@ class SceneMix:
             self.switch(n, key, False)
         return n
 
-    def import_lights(self, name, version, ids, muted=False):
+    def validate_import(self, name, version, ids):
         lights = self.library(name, version)
         units = self.publications[name, version].get("units")
         current = self.S.units()
@@ -258,21 +258,117 @@ class SceneMix:
             raise ValueError("Different system units. Check the publication and scene before importing.")
         if not ids or len(set(ids)) != len(ids) or set(ids) - lights.keys():
             raise ValueError("Select unique published lights.")
+
+    def active_name(self):
+        if "active" in self.data:
+            return self.data["active"]
+        names = {r["rig"] for r in self.rows.values() if r["gid"] or r["status"] == "Classic"}
+        return next(iter(names)) if len(names) == 1 and len(self.groups) <= 1 else ""
+
+    def activate(self, name):
+        """Swap whole light sets without rebuilding live overrides, targets or controllers."""
+        current = self.active_name()
+        if current == name:
+            return
+        s = self.S
+        nodes = {handle(s, n): n for n in s.all_light_nodes()}
+        previous = self.data.get("parked", {}).get(name)
+        if previous is None:
+            version = self.latest(name)
+            ids = list(self.library(name, version))
+            self.validate_import(name, version, ids)
+        if set(self.live) != {h for h, n in nodes.items() if not s.is_parked(n)}:
+            raise ValueError("Lights changed. Refresh before switching.")
+        self.occupied.update(str(n.name).casefold() for n in nodes.values())
+        animate = getattr(s.pymxs, "animate", None)
+        with (
+            animate(False) if animate else nullcontext(),
+            transaction(s, self.data, "Switch lighting") as data,
+        ):
+            parked = data.setdefault("parked", {})
+            if current in parked:
+                raise ValueError("Ambiguous active rig.")
+            snapshot = dict(groups=data["groups"], nodes={})
+            targets = set()
+            for row in self.rows.values():
+                if not row["here"]:
+                    continue
+                n = self.assert_live(row)
+                h = handle(s, n)
+                key = power_key(row["here"])
+                if hasattr(s.rt, "getPropertyController"):
+                    ctrl = s.rt.getPropertyController(n, s.rt.Name(key))
+                    if not s._undef(ctrl) and getattr(ctrl, "isAnimated", False):
+                        raise ValueError(
+                            "Animated on/off switch on "
+                            + str(n.name)
+                            + ". Switch rigs in a separate scene."
+                        )
+                info = dict(key=key, on=bool(s._get(n, key)), hidden=bool(n.isNodeHidden), token=s.new_id())
+                snapshot["nodes"][h] = info
+                target = s._get(n, "target")
+                if not s._undef(target) and handle(s, target) not in targets:
+                    info["target"] = [handle(s, target), bool(target.isNodeHidden)]
+                    targets.add(handle(s, target))
+                    target.isNodeHidden = True
+                s.set_tag(n, s.PARK, h + "/" + info["token"])
+                if not s.is_parked(n):
+                    raise ValueError("Cannot mark " + str(n.name))
+                self.switch(n, key, False)
+                n.isNodeHidden = True
+            if self.live or self.groups:
+                parked[current] = snapshot
+            data["active"] = name
+            data["groups"] = {}
+            if previous is not None:
+                restored = parked.pop(name)
+                data["groups"] = restored["groups"]
+                for h, info in restored["nodes"].items():
+                    n = nodes.get(h)
+                    if n is None or s.get_tag(n, s.PARK) != h + "/" + info["token"]:
+                        raise ValueError(
+                            "A hidden light was deleted or replaced. Undo that edit before switching."
+                        )
+                    self.switch(n, info["key"], info["on"])
+                    n.isNodeHidden = info["hidden"]
+                    if "target" in info:
+                        t = s._get(n, "target")
+                        if s._undef(t) or handle(s, t) != info["target"][0]:
+                            raise ValueError("A parked target changed.")
+                        t.isNodeHidden = info["target"][1]
+                    s.set_tag(n, s.PARK, "")
+                    if s.is_parked(n):
+                        raise ValueError("Cannot restore " + str(n.name))
+            else:
+                self.insert(data, name, version, ids, False)
+            for entry in parked.values():
+                for h, info in entry["nodes"].items():
+                    if h in nodes and s._get(nodes[h], info["key"]):
+                        raise ValueError("Linked power controls prevent an isolated switch.")
+
+    def import_lights(self, name, version, ids, muted=False):
+        self.validate_import(name, version, ids)
+        with transaction(self.S, self.data, "Import rig") as data:
+            if "active" not in data and not self.groups and not self.rows:
+                data["active"] = self.active_name() or name
+            return self.insert(data, name, version, ids, muted)
+
+    def insert(self, data, name, version, ids, muted):
+        lights = self.library(name, version)
         gid = self.S.new_id()
         group = dict(name=name, items={}, muted=muted)
-        with transaction(self.S, self.data, "Import rig") as data:
-            data["groups"][gid] = group
-            for lid in ids:
-                src = lights[lid]
-                uid = self.S.new_id()
-                rec = dict(
-                    source=lid,
-                    version=version,
-                    alias=self.alias(src["name"]),
-                    layer=src.get("layer") or "LGT_" + name,
-                )
-                group["items"][uid] = rec
-                self.spawn(gid, group, uid, rec)
+        data["groups"][gid] = group
+        for lid in ids:
+            src = lights[lid]
+            uid = self.S.new_id()
+            rec = dict(
+                source=lid,
+                version=version,
+                alias=self.alias(src["name"]),
+                layer=src.get("layer") or "LGT_" + name,
+            )
+            group["items"][uid] = rec
+            self.spawn(gid, group, uid, rec)
         return gid
 
     def assert_live(self, row):
@@ -308,6 +404,13 @@ class SceneMix:
         source = self.source(row, version)
         if row["here"]["class"] != source["class"]:
             raise ValueError("Incompatible light class.")
+        if action == "root":
+            if not source.get("parent_chain"):
+                raise ValueError("No published parent hierarchy for " + source["name"])
+            source = self.S.placed(source, root=True)
+            if source is None:
+                raise ValueError("No matching parent for " + row["name"])
+            source = dict(source, parent_chain=[])
         target = self.expected(row, source)
         vals = R.light_values(target)
         colors = {
@@ -350,7 +453,11 @@ class SceneMix:
                 if values:
                     self.write(node, target, values)
                     failed = set(
-                        self.S.placement_keys(self.source(row, version), self.S.read_light(node), target)
+                        self.S.placement_keys(
+                            target if action == "root" else self.source(row, version),
+                            self.S.read_light(node),
+                            target,
+                        )
                     ) & set(values)
                     if failed:
                         raise ValueError(row["name"] + ": could not verify " + ", ".join(sorted(failed)))
@@ -456,15 +563,14 @@ class SceneMix:
             here = row["here"]
             uid = here["id"]
             if not uid or sum(d["id"] == uid for d in self.live.values()) != 1:
-                raise ValueError("Duplicate or missing light ID. Use Relink in Classic rigs first.")
+                raise ValueError("Duplicate or missing light ID. Use Relink first.")
             ver = int(row["version"])
             src = self.library(name, ver).get(uid)
             if not src or src["class"] != here["class"]:
                 raise ValueError("Cannot identify " + row["name"] + " in the pinned publication.")
             pub = self.publications[name, ver]
-            if (pub.get("source") or {}).get("shot") == shot:
-                raise ValueError("This is the publishing key shot. Use a different shot to mix this rig.")
-            picked.add(uid)
+            if (pub.get("source") or {}).get("shot") != shot:
+                picked.add(uid)
         try:
             with transaction(s, self.data, "Use in mixer") as data:
                 group = dict(name=name, muted=False, items={})
@@ -472,7 +578,7 @@ class SceneMix:
                 for row in rows:
                     n = self.assert_live(row)
                     here = row["here"]
-                    uid = s.new_id()
+                    uid = s.new_id() if here["id"] in picked else here["id"]
                     ver = int(row["version"])
                     group["items"][uid] = dict(
                         source=here["id"],
@@ -482,10 +588,105 @@ class SceneMix:
                         layer=here["layer"],
                     )
                     self.tag(n, gid, uid, ver)
-                s.set_excluded(name, list(old | picked))
+                if picked:
+                    s.set_excluded(name, list(old | picked))
                 if set(s.get_excluded(name)) != old | picked:
                     raise RuntimeError("Could not retire the classic links.")
         except Exception:
             s.set_excluded(name, list(old))
             raise
         return gid
+
+    def publication(self, name, rows, shot, render=None, full=False):
+        version = self.latest(name)
+        old = self.library(name, version)
+        base = self.publications[name, version]
+        units = base.get("units")
+        if units and units != self.S.units():
+            raise ValueError("Check system units before publishing.")
+        mapped = {}
+        picked = []
+        used = set()
+        for row in rows:
+            if not row["here"]:
+                raise ValueError("Restore or remove missing entries before publishing.")
+            self.assert_live(row)
+            if row["gid"] and self.groups[row["gid"]]["muted"]:
+                raise ValueError("Unmute the instance before publishing.")
+            value = dict(row["here"])
+            linked = row["rig"] == name and (row["gid"] or row["status"] == "Classic")
+            lid = (row["rec"]["source"] if row["gid"] else value["id"]) if linked else value["id"]
+            if linked and int(row["version"] or 0) != version:
+                prior = self.library(name, int(row["version"] or 0)).get(lid)
+                if not prior or prior != old.get(lid):
+                    raise ValueError("Update " + row["name"] + " before publishing to " + name)
+            if not linked and lid in old and row["gid"]:
+                raise ValueError(
+                    "This light already has a counterpart in the destination. Save a new rig or relink it."
+                )
+            if not linked and (not lid or lid in old):
+                lid = self.S.new_id()
+            if not lid or lid in used:
+                raise ValueError(
+                    "Multiple lights refer to the same source. Publish one instance or save a new rig."
+                )
+            if linked and lid not in old:
+                raise ValueError("Missing source for " + value["name"])
+            used.add(lid)
+            mapped[row["uid"]] = lid
+            if linked and row["gid"] and value["name"] == row["rec"]["alias"]:
+                value["name"] = old[lid]["name"]
+            picked.append(dict(value, id=lid))
+        new = R.rig_with_lights(base, picked)
+        if full:
+            if not picked:
+                raise ValueError("Cannot publish an empty rig.")
+            new["lights"] = [R.strip_light(d) for d in picked]
+        if len({d["name"].casefold() for d in new["lights"]}) != len(new["lights"]):
+            raise ValueError("Rename duplicate lights before publishing.")
+        self.S.record_links(new, picked)
+        new["source"] = dict(new.get("source") or {}, piece_from=shot)
+        new["note"] = "From " + shot
+        if render is not None:
+            new["render"] = copy.deepcopy(render)
+        valid = {d["id"] for d in new["lights"]}
+        lookup = {}
+        for r in self.rows.values():
+            if r["here"] and r["here"]["id"]:
+                dest = mapped.get(r["uid"])
+                if not dest and r["gid"] and r["rig"] == name:
+                    dest = r["rec"]["source"]
+                if dest:
+                    lookup[r["here"]["id"]] = dest
+        for entry in (new.get("render") or {}).get("passes", []):
+            link = (entry.get("props") or {}).get("lights") or {}
+            if isinstance(link, dict) and link.get("light_ids"):
+                ids = [lookup.get(i, i) for i in link["light_ids"]]
+                if not set(ids) <= valid:
+                    raise ValueError("Check Light Select membership: " + entry["name"])
+                link["light_ids"] = ids
+        return new, mapped
+
+    def commit_publication(self, new, mapped):
+        name = new["name"]
+        if R.latest(self.root, name)[0] != new["version"]:
+            raise ValueError("A new version appeared. Refresh before publishing.")
+        s = self.S
+        with transaction(s, self.data, "Publish lights") as data:
+            if {handle(s, n) for n in s.scene_light_nodes()} != set(self.live):
+                raise ValueError("Lights changed. Refresh before publishing.")
+            version = new["version"] + 1
+            for uid, lid in mapped.items():
+                r = self.rows[uid]
+                n = self.assert_live(r)
+                if r["gid"]:
+                    if r["rig"] == name:
+                        data["groups"][r["gid"]]["items"][uid]["version"] = version
+                        self.tag(n, r["gid"], uid, version)
+                elif r["status"] == LOCAL or r["rig"] == name:
+                    s.set_tag(n, s.UP_ID, lid)
+                    s.set_tag(n, s.UP_ONLY, "")
+                    s.set_tag(n, s.UP_FROM, "")
+                    s.tag_published(n, name, version)
+            store(s, data)
+            return R.save_rig(self.root, new)

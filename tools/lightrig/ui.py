@@ -779,12 +779,19 @@ class LightRigDialog(StmToolDialog):
         # Shot mode, compared with the pinned version: what differs is this shot's — an override on its own
         if self.mode == "shot" and self.rig and self.pinned and int(self.rig.get("version", 0)) == self.pinned:
             auto = [r for r in self.rows if r["status"] == "changed"]
-            if auto:
+            try:
+                cleared = self.S.clear_inherited_pose(self.rows)
+            except Exception as e:
+                print(f"[Light Rig] could not clear inherited pose flags: {e}")
+                cleared = False
+            if auto or cleared:
                 try:
-                    self.S.keep_overrides(auto)
+                    if auto:
+                        self.S.keep_overrides(auto)
                     self.rows = self.S.placement_diff(self.rig, self.S.read_lights())
                     self._drop_excluded()
-                    self._save_shot()
+                    if auto or not any(r["status"] == "missing" for r in self.rows):
+                        self._save_shot()
                 except Exception as e:
                     print(f"[Light Rig] could not keep the overrides: {e}")
         key = self.mode == "key"
@@ -858,7 +865,7 @@ class LightRigDialog(StmToolDialog):
 
     @staticmethod
     def _key_label(k):
-        return {"transform": "position", "target": "target", "parent": "parent", "class": "light type",
+        return {"transform": "position / rotation / scale", "target": "target", "parent": "parent", "class": "light type",
                 "name": "name", "layer": "layer"}.get(k, k)
 
     # ── render ──

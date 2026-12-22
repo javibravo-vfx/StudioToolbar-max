@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.10.3
+- Light Rig compares linked lights in parent space and recognizes target-driven world-up orientation. Refresh in the pinned shot clears redundant pose flags when the old world comparison alone caused a difference. Local edits and unrelated overrides stay in place.
+
 ## v3.10.2
 - Light Rig · Sync and Update now ask before restoring missing local lights or replaying saved overrides on recreated lights. Sync only keeps live overrides. Explicit recovery skips duplicate saved names.
 - Clean Sync in Shot mode loads the latest key publication into an empty rig, backs up the shot file and resets lighting links, exclusions and saved light overrides. It pins the latest version without applying render settings.

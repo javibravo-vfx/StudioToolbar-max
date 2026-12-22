@@ -173,9 +173,9 @@ def differences(S,old,new,ids=None):
             continue
         if here.get("class")!=after.get("class"):
             raise ValueError("Different light types for "+light["name"])
-        mine = set(R.changed_keys(before,here)) if before else set(here.get("overrides",[]))
+        mine = set(S.placement_keys(prior[uid],here,before)) if before else set(here.get("overrides",[]))
         incoming = set(R.changed_keys(after,before)) if before else set(R.light_values(after))
-        for key in R.changed_keys(after,here):
+        for key in S.placement_keys(light,here,after):
             rows.append((uid,light["name"],key,key in incoming,key in mine))
     return rows
 
@@ -215,7 +215,7 @@ def apply(S,rig,rows,take,save=None):
                     keep = keys-set(values)
                 if values:
                     S.write_light(node,values,log)
-                    failed = set(R.changed_keys(source,S.read_light(node))) & set(values)
+                    failed = set(S.placement_keys(light,S.read_light(node),source)) & set(values)
                     if failed:
                         raise ValueError(light["name"]+" could not apply "+", ".join(sorted(failed)))
                 S.set_overrides(node,list(keep))

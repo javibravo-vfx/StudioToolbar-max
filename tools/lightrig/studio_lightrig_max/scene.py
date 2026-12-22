@@ -343,11 +343,103 @@ def placed(light, log=None, root=False):
     return None
 
 
+def _near(a, b):
+    return len(a) == len(b) and all(abs(x-y) <= R.TOL_POS for x,y in zip(a,b))
+
+
+def _aim_basis(light):
+    """Express all three world rows in the target's world-up frame.
+    Keeps roll, scale and handedness. At a pole there is no unique right axis.
+    """
+    def unit(v):
+        length = sum(x*x for x in v)**0.5
+        return [x/length for x in v] if length > 1e-6 else None
+
+    tm, aim = light.get(R.TRANSFORM), light.get(R.TARGET)
+    if not tm or not aim:
+        return None
+    forward = unit([a-b for a,b in zip(aim,tm[9:])])
+    if not forward:
+        return None
+    x,y,z = forward
+    right = unit([y,-x,0.0])
+    if not right:
+        return None
+    a,b,_ = right
+    up = [-b*z,a*z,b*x-a*y]
+    return [sum(u*v for u,v in zip(tm[i:i+3],axis))
+            for i in (0,3,6) for axis in (right,up,forward)]
+
+
+def _comparison(light, here, expected):
+    """Comparison only. Never feed a target controller's evaluated rows back to Sync."""
+    chain = light.get("parent_chain")
+    if not chain or not here or not expected or here.get(R.PARENT) != expected.get(R.PARENT):
+        return expected
+    item = next((p for p in chain if p["name"] == here.get(R.PARENT)), None)
+    if not item or not here.get(R.TRANSFORM):
+        return expected
+    parent = _unique(item["name"])
+    if _undef(parent):
+        return expected
+    try:
+        inv = rt.inverse(parent.transform)
+        local = _matrix(_tm(here[R.TRANSFORM]) * inv)
+    except (RuntimeError, ValueError):
+        return expected
+    ref = dict(expected)
+    if item.get("aim") and here.get(R.TARGET):
+        pt = rt.Point3(*here[R.TARGET]) * inv
+        if _near(item["aim"], [pt.x,pt.y,pt.z]):
+            ref[R.TARGET] = here[R.TARGET]
+    if _near(local[9:],item["local"][9:]):
+        same = _near(local[:9],item["local"][:9])
+        if not same and item.get("aim"):
+            source, current = _aim_basis(light), _aim_basis(here)
+            same = source and current and _near(source,current)
+        if same:
+            ref[R.TRANSFORM] = here[R.TRANSFORM]
+    return ref
+
+
+def placement_keys(light, here, expected):
+    return R.changed_keys(_comparison(light, here, expected), here)
+
+
 def placement_diff(rig, lights):
     if not rig:
         return R.diff(rig,lights)
-    expected = [placed(l) or l for l in rig["lights"]]
-    return R.diff(dict(rig,lights=expected),lights)
+    live = {l["id"]:l for l in lights if l.get("id")}
+    expected, inherited = [], {}
+    for light in rig["lights"]:
+        uid = light["id"]
+        here = live.get(uid)
+        original = placed(light)
+        ref = _comparison(light, here, original)
+        if ref is not original and here.get("overrides"):
+            inherited[uid] = (set(R.changed_keys(original,here)) - set(R.changed_keys(ref,here)))
+        expected.append(ref or light)
+    rows = R.diff(dict(rig,lights=expected),lights)
+    for row in rows:
+        if row["id"] in inherited:
+            row["_inherited_pose"] = inherited[row["id"]]
+    return rows
+
+
+def clear_inherited_pose(rows):
+    """Only retire flags proven to come from the old world comparison."""
+    changed = False
+    for row in rows:
+        stale = row.get("_inherited_pose")
+        if not stale or POSE.intersection(row["changed"] + row["overridden"]):
+            continue
+        here = row["scene"]
+        keys = set(here.get("overrides") or ())
+        if keys & stale and not POSE.issubset(keys):
+            set_overrides(here["_node"],keys-stale)
+            here["overrides"] = sorted(keys-stale)
+            changed = True
+    return changed
 
 
 POSE = {R.TRANSFORM,R.PARENT,R.TARGET}

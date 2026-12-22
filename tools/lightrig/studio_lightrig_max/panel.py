@@ -502,6 +502,10 @@ def build(Base, Classic, S, presentation):
             )
             self.versions.activated.connect(self.switch_version)
             top.addWidget(self.versions)
+            self.available = self.label("", "hint")
+            self.available.setStyleSheet("color:#efb75a;font-weight:bold")
+            self.available.setToolTip("Check updates to review the newer rig before applying changes.")
+            top.addWidget(self.available)
             top.addWidget(self.flat_button("Publish version…", lambda: self.publish()))
             top.addWidget(self.flat_button("Save as new rig…", self.save_new))
             body.addLayout(top)
@@ -709,6 +713,12 @@ def build(Base, Classic, S, presentation):
             if not box.count():
                 box.addItem("—", None)
             box.setEnabled(box.count() > 1)
+            current = box.currentData()
+            latest = box.itemData(0)
+            self.available.setText(
+                f"v{latest:03d} available" if current and latest and latest > current else ""
+            )
+            self.available.setVisible(bool(self.available.text()))
 
         def switch_version(self, index):
             if index < 0 or not self.valid():
@@ -757,6 +767,13 @@ def build(Base, Classic, S, presentation):
                     and not W.QApplication.activePopupWidget()
                 ):
                     self.refresh_lights()
+                elif (
+                    self.model and self.tabs.currentIndex() == 0 and not W.QApplication.activePopupWidget()
+                ):
+                    try:
+                        self.version_choices()
+                    except OSError as exc:
+                        self.sum_lbl.setText(str(exc))
 
         def _build_project_page(self, layout):
             page = W.QWidget()

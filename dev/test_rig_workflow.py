@@ -138,6 +138,65 @@ def materials(folder):
     assert S.R.load_shot_setup(path)["based_on"]==2
     print("PASS graph switching, overrides, Update and missing library")
 
+def master(folder):
+    app=W.QApplication.instance() or W.QApplication([])
+    rt.maxFilePath=str(folder)
+    rt.maxFileName="2700.max"
+    root=str(folder/"library")
+    setup=str(folder/"shots")
+    rt.objects=[NS(name=k,material=NS(name=k,roughness=.25),props={S.UP_ASSET:"AMB",S.UP_ID:k}) for k in ("paint","trim")]
+    S.set_overrides("AMB",{"mats":{},"assign":[]})
+    v1,path,_=S.publish(root,"AMB",shot="2500",expected=0)
+    base=S.R.load_rig(path)
+    pin=S.R.shot_file(setup,"AMB")
+    S.R.save_shot_setup(pin,S.R.make_shot_setup(base,{}, {}, {},shot="2700",mode="key"))
+    tab=ShadingTab(W.QWidget())
+    tab._context=lambda:dict(project="ERSO",shot="2700",seq="105",project_root=root,seq_root=None,projects=setup)
+    tab._test_yes=True
+    tab._test_note="test"
+    tab.collect_maps.setChecked(False)
+    tab.refresh()
+    assert tab.pinned==1 and tab.b_main.text()=="Sync" and not hasattr(tab,"b_key")
+    tab.dlg.show()
+    tab.show()
+    app.processEvents()
+    rt.objects[0].material.roughness=.6
+    _,path2,_=S.publish(root,"AMB",shot="3100",expected=1)
+    rt.objects[0].material.roughness=.25
+    rt.objects[1].material.roughness=.8
+    tab.check_updates()
+    assert tab.pinned==1 and tab.cb_ver.count()==2 and tab.b_update.isVisible(),tab.sum_lbl.text()
+    assert tab.asset_updates=={"paint"}
+    assert not tab._publish()
+    tab._publish_piece(materials=["paint"])
+    assert S.R.latest(root,"AMB")[0]==2 and "paint" in tab._last_warning
+    tab._publish_piece(materials=["trim"])
+    v,path3=S.R.latest(root,"AMB")
+    assert v==3 and tab.pinned==1, getattr(tab,"_last_warning","")
+    data=S.R.load_rig(path3)
+    assert data["source"]["shot"]=="2700"
+    assert data["materials"]["paint"]["params"]["roughness"]==.6
+    assert data["materials"]["trim"]["params"]["roughness"]==.8
+    assert rt.objects[0].material.roughness==.25
+    try:
+        S.publish_piece(root,path2,"AMB",materials=["trim"],shot="3100")
+        assert False
+    except ValueError as exc:
+        assert "Another version" in str(exc)
+    tab._test_update_skip=set()
+    tab._update()
+    assert tab.pinned==3,tab.sum_lbl.text()
+    rt.objects[0].material.roughness=.1
+    tab.b_main.click()
+    assert rt.objects[0].material.roughness==.1
+    tab._restore_asset()
+    assert rt.objects[0].material.roughness==.6,tab.sum_lbl.text()
+    rt.objects[0].material.roughness=.9
+    assert tab._publish(),getattr(tab,"_last_warning","")
+    assert tab.pinned==4 and S.scene_version("AMB","2700")==4
+    tab.close()
+    print("PASS master, legacy pin, focus, safe partial publish, conflict, lock, update, restore, full publish")
+
 def search():
     app=W.QApplication.instance() or W.QApplication([])
     from PySide6 import QtCore
@@ -173,3 +232,4 @@ if __name__=="__main__":
     lights()
     with tempfile.TemporaryDirectory() as d: materials(Path(d))
     search()
+    with tempfile.TemporaryDirectory() as d: master(Path(d))

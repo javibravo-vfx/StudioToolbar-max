@@ -683,6 +683,10 @@ class LookdevRigDialog(QtWidgets.QDialog):
 
     def changeEvent(self, e):
         super(LookdevRigDialog, self).changeEvent(e)
+        if e.type() == QtCore.QEvent.ActivationChange and self.isActiveWindow() and not getattr(self,"_loading",True):
+            tab = getattr(self,"shading",None)
+            if hasattr(tab,"check_updates") and not QtWidgets.QApplication.activeModalWidget():
+                tab.check_updates()
         if e.type() == QtCore.QEvent.ActivationChange and self.isActiveWindow() \
                 and not self._loading and self._sync_project():
             self.refresh()

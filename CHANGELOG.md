@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.7.0
+- Lookdev Rig replaces Key shot and Shot modes with a shared, versioned master. Any shot can publish the full asset or selected materials and assignments. Existing shot setups keep their pinned versions.
+- Review updates on open and focus. Sync respects local edits. Restore asset resets linked objects to the selected master version.
+- Whole-asset publishing requires a current version. Older shots can publish nonconflicting selections onto the latest master while keeping their own version. Publication checks the latest version again under the write lock.
+- Light Rig shows an available version next to the current rig version.
+
 ## v4.6.1
 - Lookdev Rig attaches Shading filters to their page before showing them. This removes four transient windows at startup.
 - Light Rig separates Render settings and Storage in Project. Published rigs show the shared location and Shot lighting shows the current shot. Hover for paths. Change the shared location explicitly or open Settings for custom storage.

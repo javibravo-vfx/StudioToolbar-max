@@ -547,7 +547,31 @@ def _texture_source(value):
     return local
 
 
-def _save_version(root, data, mats, texture_root):
+def selection_conflicts(old, latest, materials, objects):
+    """Compare the published bases, without mixing in the shot's linked materials."""
+    before = {o["id"]:o for o in old["objects"]}
+    after = {o["id"]:o for o in latest["objects"]}
+    conflicts = []
+    for key in objects or ():
+        if before.get(key) != after.get(key):
+            conflicts.append((after.get(key) or before[key])["name"])
+    for key in materials or ():
+        if old["materials"].get(key) != latest["materials"].get(key):
+            conflicts.append(key)
+    return sorted(set(conflicts))
+
+
+def scene_version(asset, shot):
+    try:
+        saved = json.loads(_file_prop("lookrig_pin_"+R.safe_name(asset), "{}"))
+        if saved.get("shot")==shot:
+            return int(saved["version"])
+    except (ValueError, KeyError, AttributeError, TypeError):
+        pass
+    return None
+
+
+def _save_version(root, data, mats, texture_root, expected=None, selected=None):
     """Publish the JSON last, after Max has written a complete material library."""
     name = R.safe_name(data["name"])
     folder = os.path.join(root, name)
@@ -556,6 +580,8 @@ def _save_version(root, data, mats, texture_root):
     if texture_root:
         pool = Collector(os.path.join(texture_root, name))
         for key, flat in data["materials"].items():
+            if selected is not None and key not in selected:
+                continue
             for prop, value in flat["params"].items():
                 if not texture_param(prop, value):
                     continue
@@ -579,7 +605,7 @@ def _save_version(root, data, mats, texture_root):
                     raise ValueError("Cannot relink %s to %s" % (leaf, target))
             lib = rt.materialLibrary()
             for key in data["materials"]:
-                if changes:
+                if changes and (selected is None or key in selected):
                     data["materials"][key] = read_material(mats[key])
                 rt.append(lib, mats[key])
             if rt.saveTempMaterialLibrary(lib, temp_mat) is False or not os.path.getsize(temp_mat):
@@ -590,6 +616,8 @@ def _save_version(root, data, mats, texture_root):
             try:
                 last = R.latest(root, name)
                 ver = last[0] + 1 if last else 1
+                if expected is not None and ver != expected+1:
+                    raise ValueError("Another version was published. Refresh and review it before publishing.")
                 path = R.version_path(root, name, ver)
                 dest = R.matlib_path(path)
                 if os.path.exists(path) or os.path.exists(dest):
@@ -614,14 +642,14 @@ def _save_version(root, data, mats, texture_root):
     return ver, path, report
 
 
-def publish(root, asset, scope=R.PROJECT, note="", shot="", texture_root=None):
+def publish(root, asset, scope=R.PROJECT, note="", shot="", texture_root=None, expected=None):
     """New version of the asset from this shot: every object's material and every material (values + .mat).
     The shot's overrides go into it (they're the asset now). Returns (version, path, log)."""
     objs, flat, mats = read_asset(asset)
     if not objs:
         raise ValueError("no objects of %s in this scene" % asset)
     rig = R.new_rig(asset, objs, flat, scope=scope, source={"shot": shot, "file": str(rt.maxFileName)}, note=note)
-    ver, path, report = _save_version(root, rig, mats, texture_root)
+    ver, path, report = _save_version(root, rig, mats, texture_root, expected)
     set_overrides(asset, {"assign": [], "mats": {}})
     return ver, path, ["Published %s v%03d — %d objects, %d materials (%s)" % (rig["name"], ver, len(objs), len(mats), scope)] + report
 
@@ -634,27 +662,32 @@ def publish_piece(root, base_path, asset, materials=None, objects=None, shot="",
     objs, flat, mats = read_asset(asset)
     by_id = {o["id"]: o for o in objs}
     new = _copy.deepcopy(base)
-    new["source"] = dict(new.get("source") or {}, user=R._user(), date=R._now(), piece_from=shot)   # key shot stays
+    new["source"] = dict(new.get("source") or {}, user=R._user(), date=R._now(), shot=shot, piece_from=shot, file=str(rt.maxFileName))
     take = set(materials or [])
     for i in objects or []:
         o = by_id.get(i)
         if o is None:
-            continue
+            raise ValueError("Object missing from the scene. Refresh before publishing.")
         new["objects"] = [x for x in new["objects"] if x["id"] != i] + [{"id": i, "name": o["name"], "material": o["material"]}]
         if o["material"] and o["material"] not in new["materials"]:
             take.add(o["material"])
     for m in take:
-        if m in flat:
-            new["materials"][m] = flat[m]
+        if m not in flat:
+            raise ValueError("Missing scene material: "+m)
+        new["materials"][m] = flat[m]
     used = {o["material"] for o in new["objects"] if o["material"]}
-    new["materials"] = {k: v for k, v in new["materials"].items() if k in used}
+    if take-used:
+        raise ValueError("No master object uses "+", ".join(sorted(take-used))+". Publish its object assignment first.")
+    # Only prune materials orphaned by the selected assignments.
+    old_used = {o["material"] for o in base["objects"]}
+    new["materials"] = {k: v for k, v in new["materials"].items() if k in used or k not in old_used}
     what = sorted(take) + [by_id[i]["name"] for i in objects or [] if i in by_id]
     new["note"] = "from %s: %s" % (shot or "?", ", ".join(what[:8]) + (" …" if len(what) > 8 else ""))
     lib_old = load_matlib(R.matlib_path(base_path))
     merged = {k: (mats if k in take else lib_old).get(k) for k in new["materials"]}
     if any(m is None for m in merged.values()):
         raise ValueError("Missing material in the scene or base library. Sync before publishing.")
-    ver, path, report = _save_version(root, new, merged, texture_root)
+    ver, path, report = _save_version(root, new, merged, texture_root, base["version"], selected=take)
     ovr = get_overrides(asset)
     ovr["assign"] = [i for i in ovr["assign"] if i not in set(objects or [])]
     for m in take:
@@ -1110,7 +1143,9 @@ def save_shot(path, rig, asset, shot="", mode=R.SHOT):
             data[LINKS] = links
     # The shared writer rotates to .bak before saving. Keep the last pin on I/O failure.
     try:
-        return R.save_shot_setup(path, data), data
+        result = R.save_shot_setup(path, data)
+        _set_file_prop("lookrig_pin_"+R.safe_name(asset),json.dumps(dict(shot=shot,version=rig["version"])))
+        return result, data
     except OSError:
         if not os.path.exists(path) and os.path.exists(path+".bak"):
             os.replace(path+".bak",path)

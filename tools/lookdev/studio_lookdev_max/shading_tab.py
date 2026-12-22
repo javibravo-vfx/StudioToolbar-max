@@ -2,9 +2,7 @@
 """
 Lookdev Rig · Shading tab — an asset's materials tracked like Light Rig tracks the lighting.
 
-    Key shot   where the asset is shaded: what you change is the asset — Publish… writes a new version
-    Shot       pinned to a version: what you change stays as this shot's override (a value of a material, the
-               material an object has); Sync brings the asset, Update a newer version (pick what comes)
+    Published versions are shared. Every scene keeps local changes until explicit publication.
 
 Each asset is published in its scope, chosen when it's first published: Project (every sequence) or Sequence (one
 sequence, kept in its master shot) — and it can move. Engine: shading.py · rules: shared studio_shading/rig.py.
@@ -27,8 +25,6 @@ from studio_shading import rig as R
 C_OK, C_WARN, C_ERR, C_ACCENT, C_DIM, C_KEY = "#70aa70", "#d4b44a", "#e06060", "#4ec9c9", "#8c8c8c", "#d4b44a"
 ST = {"ok": ("OK", C_OK), "changed": ("Changed", C_WARN), "override": ("Override", C_ACCENT),
       "missing": ("Missing", C_ERR), "new": ("New", C_DIM), "rebuild": ("Maps changed", C_WARN)}
-ST_KEY = {"changed": ("Unpublished", C_KEY), "override": ("Unpublished", C_KEY), "new": ("New", C_KEY),
-          "rebuild": ("Unpublished", C_KEY), "missing": ("Not here", C_ERR)}
 SEQ_MARK = "_sequences.json"            # <project>/.lookrig/_sequences.json: {seq: master shot}
 
 
@@ -93,7 +89,6 @@ class ShadingTab(QtWidgets.QWidget):
         self.ctx = None
         self.rig = None
         self.rig_path = None
-        self.mode = "shot"
         self.pinned = None
         self.scope, self.root = None, None
         self.d = {"objects": [], "materials": []}
@@ -125,31 +120,22 @@ class ShadingTab(QtWidgets.QWidget):
         row.addWidget(self.info_toggle)
         self.badge = _label("", "badge"); row.addWidget(self.badge)
         v.addLayout(row)
-        # mode
-        row = QtWidgets.QHBoxLayout(); row.setSpacing(0)
-        row.addWidget(_label("Working as", "formlabel")); row.addSpacing(8)
-        self.b_key = QtWidgets.QPushButton(); self.b_key.setText("Key shot"); self.b_key.setObjectName("seg"); self.b_key.setCheckable(True)
-        self.b_key.setToolTip("Where the asset is shaded: what you change is the asset — Publish… writes a new version")
-        self.b_shot = QtWidgets.QPushButton(); self.b_shot.setText("Shot"); self.b_shot.setObjectName("seg"); self.b_shot.setCheckable(True)
-        self.b_shot.setToolTip("Pinned to a version: what you change here stays as this shot's override")
-        self.b_key.clicked.connect(lambda: self._switch_mode("key")); self.b_shot.clicked.connect(lambda: self._switch_mode("shot"))
-        row.addWidget(self.b_key); row.addWidget(self.b_shot); row.addSpacing(10)
-        self.mode_lbl = _label("", "dim", True); row.addWidget(self.mode_lbl, 1)
-        row.addStretch()
-        v.addLayout(row)
+        self.mode_lbl = _label("", "dim", True)
+        v.addWidget(self.mode_lbl)
         v = presentation.card(stack,"Asset")
         row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
         row.addWidget(_label("Asset", "formlabel"))
-        self.cb_asset = QtWidgets.QComboBox(); self.cb_asset.setMinimumWidth(220)
+        self.cb_asset = QtWidgets.QComboBox(); self.cb_asset.setMinimumWidth(135); self.cb_asset.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         self.cb_asset.setToolTip("Assets of this scene and the ones published for this project / sequence")
         self.cb_asset.currentIndexChanged.connect(lambda *_: self._asset_changed())
         row.addWidget(self.cb_asset, 1)
         self.scope_lbl = _label("", "badge"); self.scope_lbl.setToolTip("Where the asset is published")
         row.addWidget(self.scope_lbl)
         row.addWidget(_label("Version", "formlabel"))
-        self.cb_ver = QtWidgets.QComboBox(); self.cb_ver.setMinimumWidth(150)
+        self.cb_ver = QtWidgets.QComboBox(); self.cb_ver.setMinimumWidth(105); self.cb_ver.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.cb_ver.currentIndexChanged.connect(lambda *_: self._ver_changed())
         row.addWidget(self.cb_ver)
+        version_row=row
         v.addLayout(row)
         row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
         for text, fn, tip in (("New from selection…", self._new_asset, "The selected objects become an asset (a car: all its parts)"),
@@ -188,12 +174,14 @@ class ShadingTab(QtWidgets.QWidget):
                      "stays an XRef, so modeling updates keep coming")
         b.clicked.connect(self._make_local); xb.addWidget(b)
         v.addWidget(self.xref_box); self.xref_box.hide()
-        row = QtWidgets.QHBoxLayout()
-        self.update_lbl = _label(""); self.update_lbl.setStyleSheet(f"color: {C_ACCENT};"); row.addWidget(self.update_lbl, 1)
-        self.b_update = QtWidgets.QPushButton("Update…"); self.b_update.clicked.connect(self._update)
-        self.b_update.setToolTip("Choose published changes. Local overrides start unchecked.")
-        row.addWidget(self.b_update)
-        v.addLayout(row)
+        self.update_lbl = _label("")
+        self.update_lbl.setStyleSheet("color:#efb75a;font-weight:bold")
+        self.b_update = QtWidgets.QPushButton("Update…")
+        self.b_update.clicked.connect(self._update)
+        self.b_update.hide()
+        self.update_lbl.hide()
+        version_row.addWidget(self.update_lbl)
+        version_row.addWidget(self.b_update)
         v = presentation.card(stack)
         # objects / materials
         self.tabs = QtWidgets.QTabWidget(); self.tabs.setDocumentMode(True); self.tabs.tabBar().setDrawBase(False)
@@ -227,9 +215,9 @@ class ShadingTab(QtWidgets.QWidget):
         object_line = QtWidgets.QHBoxLayout()
         controls = QtWidgets.QHBoxLayout()
         self.source = QtWidgets.QComboBox()
-        self.source.addItems(["Material source…","Key shot","Local · override","From shot…"])
+        self.source.addItems(["Material source…","Master","Local · override","From shot…"])
         self.source.model().item(0).setEnabled(False)
-        self.source.setToolTip("Select materials on the pinned version. Key shot and From shot save local edits. Local restores them.")
+        self.source.setToolTip("Select materials on the pinned version. Master and From shot save local edits. Local restores them.")
         self.source.activated.connect(self._change_source)
         self.search = QtWidgets.QLineEdit()
         self.search.setClearButtonEnabled(True)
@@ -259,6 +247,7 @@ class ShadingTab(QtWidgets.QWidget):
         self.link_update = QtWidgets.QPushButton()
         self.link_update.clicked.connect(self._update_links)
         self.link_update.hide()
+        self.asset_updates = set()
         self.pending = {}
         source_line.addWidget(self.link_update)
         object_line.addWidget(self.search,1)
@@ -284,12 +273,18 @@ class ShadingTab(QtWidgets.QWidget):
         foot.setSpacing(8)
         self.b_revert = QtWidgets.QPushButton("Revert"); self.b_revert.clicked.connect(self._revert)
         foot.addWidget(self.b_revert)
+        self.b_restore=QtWidgets.QPushButton("Restore asset…")
+        self.b_restore.clicked.connect(self._restore_asset)
+        foot.addWidget(self.b_restore)
         foot.addStretch()
+        self.b_publish=QtWidgets.QPushButton("Publish version…")
+        self.b_publish.clicked.connect(self._publish)
+        foot.addWidget(self.b_publish)
         close = QtWidgets.QPushButton("Close")
         close.clicked.connect(lambda: self.window().close())
         foot.addWidget(close)
         b = QtWidgets.QPushButton("Refresh"); b.clicked.connect(self.refresh); foot.addWidget(b)
-        self.b_main = QtWidgets.QPushButton("Sync"); self.b_main.setObjectName("ok_btn"); self.b_main.clicked.connect(self._main)
+        self.b_main = QtWidgets.QPushButton("Sync"); self.b_main.setObjectName("ok_btn"); self.b_main.clicked.connect(lambda:self._sync())
         self.b_main.setMinimumWidth(110)
         foot.addWidget(self.b_main)
 
@@ -326,7 +321,7 @@ class ShadingTab(QtWidgets.QWidget):
         self.link_update.setVisible(not obj and bool(self.pending))
         self.search.setVisible(obj)
         self.matches.setVisible(obj)
-        self.source.setVisible(not obj and self.mode=="shot")
+        self.source.setVisible(not obj)
         rows = self.t_mat.selectedItems()
         self.source.setEnabled(bool(rows and self.rig and self.pinned==self.rig.get("version")))
         states = {it.data(0,QtCore.Qt.UserRole+1) for it in rows}
@@ -350,7 +345,7 @@ class ShadingTab(QtWidgets.QWidget):
         self._controls()
 
     def _source_ready(self):
-        return bool(not self._scene_changed() and self.ctx and self.mode=="shot" and
+        return bool(not self._scene_changed() and self.ctx and
                     self.rig and self.pinned==self.rig["version"])
 
     def _share_selected(self):
@@ -562,13 +557,13 @@ class ShadingTab(QtWidgets.QWidget):
             self.scope_lbl.setText("NOT PUBLISHED"); self.scope_lbl.setToolTip("Publish… asks where it goes")
         self.a_move.setEnabled(bool(self.scope) and bool(self.ctx))
         vers = R.list_versions(self.root, a) if (self.root and a) else []
-        self._read_mode(vers)
+        self._read_pin(vers)
         latest = vers[-1][0] if vers else None
         self.cb_ver.blockSignals(True); self.cb_ver.clear()
         for ver, p in reversed(vers):
-            tags = [t for t, on in (("latest", ver == latest), ("pinned", self.mode == "shot" and ver == self.pinned)) if on]
+            tags = [t for t, on in (("latest", ver == latest), ("pinned", ver == self.pinned)) if on]
             self.cb_ver.addItem(f"v{ver:03d}" + (f"  ({', '.join(tags)})" if tags else ""), p)
-        want = self.pinned if (self.mode == "shot" and self.pinned) else latest
+        want = self.pinned or latest
         for i in range(self.cb_ver.count()):
             if want and self.cb_ver.itemText(i).startswith(f"v{want:03d}"):
                 self.cb_ver.setCurrentIndex(i)
@@ -583,17 +578,12 @@ class ShadingTab(QtWidgets.QWidget):
         a = self._asset()
         return R.shot_file(self.ctx["projects"], a) if (self.ctx and a) else None
 
-    def _read_mode(self, vers):
+    def _read_pin(self, vers):
         d = R.load_shot_setup(self._shot_path())
-        mode = (d or {}).get("mode")
-        pinned = int(d["based_on"]) if d and d.get("based_on") else None
-        if mode not in ("key", "shot"):
-            if not vers:
-                mode = "key"
-            else:
-                src = (R.load_rig(vers[-1][1]).get("source") or {}).get("shot", "")
-                mode = "key" if (self.ctx and src and src.lower() == self.ctx["shot"].lower()) else "shot"
-        self.mode, self.pinned = mode, pinned
+        self.pinned = S.scene_version(self._asset(),(self.ctx or {}).get("shot","")) or (
+            int(d["based_on"]) if d and d.get("based_on") else None)
+        if not vers:
+            self.pinned=None
 
     def _ver_changed(self):
         self.rig_path = self.cb_ver.currentData()
@@ -601,19 +591,20 @@ class ShadingTab(QtWidgets.QWidget):
         if self.rig_path:
             try:
                 base = R.load_rig(self.rig_path)
-                links = (R.load_shot_setup(self._shot_path()) or {}).get(S.LINKS,{}) if self.mode=="shot" else {}
+                links = (R.load_shot_setup(self._shot_path()) or {}).get(S.LINKS,{})
                 self.rig = S.compose_materials(self.ctx,base,links)
             except Exception as e:  # noqa: BLE001
                 self.t_mat.clear()
                 self.t_obj.clear()
                 self._check_links()
                 self._controls()
+                self._show_version()
                 self._warn(f"Could not read {self.rig_path}: {e}")
                 return
         self._check_links()
         self.asset_updates = set()
         versions = self._versions()
-        if self.mode=="shot" and self.rig and versions and versions[-1][0]>self.rig["version"]:
+        if self.rig and versions and versions[-1][0]>self.rig["version"]:
             try:
                 latest = R.load_rig(versions[-1][1])
                 self.asset_updates = {c["id"] for c in R.rig_changes(self.rig,latest)
@@ -623,41 +614,105 @@ class ShadingTab(QtWidgets.QWidget):
         if self.rig:
             src = self.rig.get("source") or {}
             self.info_lbl.setText(f"{len(self.rig['objects'])} objects  ·  {len(self.rig['materials'])} materials  ·  "
-                                  f"key shot {src.get('shot') or '?'}  ·  {src.get('user', '?')}  ·  "
+                                  f"published from {src.get('shot') or '?'}  ·  {src.get('user', '?')}  ·  "
                                   f"{str(src.get('date', '')).replace('T', ' ')[:16]}" +
                                   (f"  ·  {self.rig['note']}" if self.rig.get("note") else ""))
         elif self._asset():
-            self.info_lbl.setText("Not published yet — Publish… (Key shot) asks whether it's the project's or this sequence's.")
+            self.info_lbl.setText("Not published yet — Publish version… asks whether it's the project's or this sequence's.")
         else:
             self.info_lbl.setText("No asset yet: select the parts of an asset (a car: body, glass, wheels…) and "
                                   "New from selection…")
-        self._show_mode()
+        self._show_version()
         self._refresh_diff()
 
-    def _show_mode(self):
-        key = self.mode == "key"
-        self.b_key.setChecked(key); self.b_shot.setChecked(not key)
-        self.badge.setText("KEY SHOT" if key else "SHOT")
-        color = "#d4b44a" if key else "#4ec9c9"
-        edge = "#806c2c" if key else "#2f7f8f"
-        self.badge.setStyleSheet(f"color:{color}; border:1px solid {edge}; border-radius:3px; padding:1px 8px; font-size:8pt; font-weight:600")
-        self.mode_lbl.setText("What you change is the asset — Publish… writes a new version" if key else
-                              "Pinned to a version — what you change here stays as this shot's override")
-        self.b_main.setText("Publish…" if key else "Sync")
-        self.b_main.setToolTip("New version of the asset with this shot's materials" if key else
-                               "Puts the asset's materials and values back — this shot's overrides stay")
-        self.b_revert.setToolTip("Puts the asset's values back on the selected materials / objects" + (
-            " (drops what isn't published)" if key else " (drops their overrides)"))
-        self.hint.setText(
-            "Key shot: shade the asset here. Unpublished = differs from the latest version; Publish… makes it the "
-            "asset for every shot. Right-click: select its objects." if key else
-            "Select materials to use Key shot, Local or From shot. Local edits stay in this shot. "
-            "Right-click to publish a selection.")
-        vers = self._versions()
-        latest = vers[-1][0] if vers else None
-        newer = (not key) and self.pinned and latest and latest > self.pinned
-        self.update_lbl.setText(f"v{latest:03d} available — this shot is pinned to v{self.pinned:03d}" if newer else "")
-        self.b_update.setVisible(bool(newer)); self.update_lbl.setVisible(bool(newer))
+    def showEvent(self,event):
+        super().showEvent(event)
+        if hasattr(self,"_loaded_file"):
+            self.check_updates()
+
+    def check_updates(self, *_):
+        if self._busy or not hasattr(self,"_loaded_file") or not self.isVisible() or self._scene_changed() or not self._asset():
+            return
+        try:
+            versions = self._versions()
+            latest = versions[-1][0] if versions else None
+            if latest != getattr(self,"_last_latest",None):
+                # Keep the loaded version and the current selection when focus returns.
+                if self.rig and latest and self.rig["version"] != latest:
+                    self.cb_ver.blockSignals(True)
+                    try:
+                        self.cb_ver.clear()
+                        for v,path in reversed(versions):
+                            tag=" (latest)" if v==latest else " (pinned)" if v==self.pinned else ""
+                            self.cb_ver.addItem(f"v{v:03d}"+tag,path)
+                        self.cb_ver.setCurrentIndex(self.cb_ver.findData(self.rig_path))
+                    finally:
+                        self.cb_ver.blockSignals(False)
+                    self._show_version()
+                    self._mark_updates(versions)
+                    return
+                self._asset_changed()
+        except Exception as exc:
+            self.sum_lbl.setText("Cannot check published versions. "+str(exc))
+
+    def _mark_updates(self, versions):
+        self.asset_updates=set()
+        if not self.rig or not versions or versions[-1][0]<=self.rig["version"]:
+            return
+        latest=R.load_rig(versions[-1][1])
+        self.asset_updates={c["id"] for c in R.rig_changes(self.rig,latest)
+                            if c["kind"]=="material" and c["id"] not in self.rig.get(S.LINKS,{})}
+        for i in range(self.t_mat.topLevelItemCount()):
+            it=self.t_mat.topLevelItem(i)
+            if it.text(0) in self.asset_updates:
+                it.setData(0,QtCore.Qt.UserRole+2,list(set(it.data(0,QtCore.Qt.UserRole+2) or [])|{2}))
+                if it.text(1)=="OK":
+                    it.setText(1,"Update available")
+                    it.setForeground(1,QtGui.QColor(C_WARN))
+        self._filter_list()
+
+    def _show_version(self):
+        versions=self._versions()
+        latest=versions[-1][0] if versions else None
+        self._last_latest=latest
+        self.badge.setText("v%03d in scene"%self.pinned if self.pinned else "Unlinked" if latest else "Local")
+        self.mode_lbl.setText("Edits stay local until you publish a new master version.")
+        self.b_main.setEnabled(bool(self.rig))
+        self.b_restore.setEnabled(bool(self.rig))
+        self.b_publish.setEnabled(bool(self._asset() and self.ctx))
+        self.b_publish.setToolTip("Publish all materials and assignments from this scene. Right-click for selected entries.")
+        self.b_main.setToolTip("Sync the selected version and keep local overrides.")
+        self.b_revert.setToolTip("Restore selected materials or objects from their assigned source.")
+        self.hint.setText("Right-click to publish selected materials or assignments. Sync keeps local overrides.")
+        newer=bool(latest and self.pinned and latest>self.pinned)
+        self.update_lbl.setText(f"v{latest:03d} available" if newer else "")
+        self.b_update.setText("Update…")
+        self.b_update.setVisible(newer)
+        self.update_lbl.setVisible(newer)
+
+    def _restore_asset(self):
+        if self._scene_changed() or not self.rig:
+            return
+        if not self._ask("Restore asset",f"Restore {self._asset()} v{self.rig['version']:03d} on linked objects? This clears local overrides and material sources from other shots.") or self._scene_changed():
+            return
+        def restore():
+            base=R.load_rig(self.rig_path)
+            base[S.LINKS]={}
+            names=set(base["materials"])
+            ids={o["id"] for o in base["objects"]}
+            before=S.get_overrides(self._asset())
+            try:
+                S.set_overrides(self._asset(),{"assign":[],"mats":{}})
+                out=S.sync(base,self.rig_path,materials=names,objects=ids,revert=True,force=names,strict=True)
+                S.save_shot(self._shot_path(),base,self._asset(),shot=self.ctx["shot"])
+                return out
+            except Exception:
+                S.set_overrides(self._asset(),before)
+                raise
+        out=self._run("Restore asset",restore)
+        if out:
+            self._asset_changed()
+            self._report(out[2])
 
     def _show_xref(self, a):
         try:
@@ -693,26 +748,24 @@ class ShadingTab(QtWidgets.QWidget):
         except Exception as e:  # noqa: BLE001
             self.sum_lbl.setText(f"Could not read the asset: {e}"); return
         self.d = R.diff(self.rig, objs, flat, ovr)
-        if self.mode == "shot" and self.rig and self.pinned and int(self.rig.get("version", 0)) == self.pinned:
+        if self.rig and self.pinned and int(self.rig.get("version", 0)) == self.pinned:
             if any(r["status"] == R.CHANGED for r in self.d["objects"] + self.d["materials"]):
                 S.keep_overrides(a, self.d)
                 ovr = S.get_overrides(a)
                 self.d = R.diff(self.rig, objs, flat, ovr)
                 self._save_shot()
-        key = self.mode == "key"
         order = {"changed": 0, "rebuild": 1, "missing": 2, "override": 3, "new": 4, "ok": 5}
         for tree, rows, kind in ((self.t_mat, self.d["materials"], "m"), (self.t_obj, self.d["objects"], "o")):
             tree.clear()
             for i, r in sorted(enumerate(rows), key=lambda x: (order[x[1]["status"]], x[1]["name"].lower())):
-                text, col = (ST_KEY.get(r["status"]) if key else None) or ST[r["status"]]
+                text, col = ST[r["status"]]
                 if kind == "m":
                     det = {"missing": "not in this shot — Sync brings it from the .mat",
                            "rebuild": "maps or sub-materials differ — Sync brings it from the .mat (overridden values stay)",
-                           "new": "not in the asset" + (" — Publish adds it" if key else "")}.get(r["status"]) or \
+                           "new": "not in the asset"}.get(r["status"]) or \
                         ", ".join(r["changed"] + [f"{k} (this shot's)" for k in r["overridden"]])
                 else:
-                    det = {"missing": "not in this shot", "new": f"{r['have'] or '—'}  ·  not in the asset" + (
-                        " — Publish adds it" if key else "")}.get(r["status"]) or (
+                    det = {"missing": "not in this shot", "new": f"{r['have'] or '—'}  ·  not in the asset"}.get(r["status"]) or (
                         r["have"] or "—") + ("" if r["status"] == "ok" else f"  →  {r['want'] or '—'}")
                 if kind == "m" and r["name"] in {m for _, m in (getattr(self, "_xref", None) or [])}:
                     text, col, det = "XRef", C_WARN, "comes from an XRef (read-only) — Make materials local"
@@ -721,8 +774,8 @@ class ShadingTab(QtWidgets.QWidget):
                     paths = ovr["mats"].get(r["name"],[])
                     name = r["name"]
                     ref = (self.rig or {}).get(S.LINKS,{}).get(name)
-                    local = not key and bool(paths or r["status"] in ("changed","rebuild","new"))
-                    source = "%s v%03d"%(ref["shot"],ref["version"]) if ref else "Key shot"
+                    local = bool(paths or r["status"] in ("changed","rebuild","new"))
+                    source = "%s v%03d"%(ref["shot"],ref["version"]) if ref else "Master"
                     it.setText(3,("Local · "+source if ref else "Local") if local else source)
                     it.setToolTip(3,it.text(3))
                     it.setData(0,QtCore.Qt.UserRole+1,2 if local else 3 if ref else 1)
@@ -732,6 +785,9 @@ class ShadingTab(QtWidgets.QWidget):
                         it.setText(1,"Override")
                         it.setText(2,"Local material · protected from Sync")
                         col = C_WARN
+                    if name in self.asset_updates and text=="OK" and not local:
+                        it.setText(1,"Update available")
+                        col=C_WARN
                     if ref and text!="XRef" and r["status"]!="missing":
                         if name in self.pending:
                             it.setText(1,"Update available")
@@ -752,14 +808,14 @@ class ShadingTab(QtWidgets.QWidget):
             bits.append(f"{so['missing']} missing objects")
         self.tabs.setTabText(0, f"Materials ({len(self.d['materials'])})" + (" ●" if sm["changed"] + sm["rebuild"] + sm["missing"] else ""))
         self.tabs.setTabText(1, f"Objects ({len(self.d['objects'])})" + (" ●" if so["changed"] + so["missing"] else ""))
-        self.sum_lbl.setText("  ·  ".join(bits) if bits else ("Everything published" if key else "In step with the asset"))
+        self.sum_lbl.setText("  ·  ".join(bits) if bits else "In step with the asset")
 
     def _save_shot(self, rig=None):
         p, rig = self._shot_path(), rig or self.rig
         if not p or rig is None:
             return
         try:
-            S.save_shot(p, rig, self._asset(), shot=self.ctx.get("shot", ""), mode=self.mode)
+            S.save_shot(p, rig, self._asset(), shot=self.ctx.get("shot", ""), mode=R.SHOT)
         except Exception as e:  # noqa: BLE001
             print(f"[Lookdev Rig] could not save the shot setup {p}: {e}")
 
@@ -825,7 +881,6 @@ class ShadingTab(QtWidgets.QWidget):
                 return
         name = R.safe_name(name)
         n = S.tag_nodes(name, sel)
-        self.mode = "key"
         self.refresh()
         self.cb_asset.setCurrentIndex(max(0, self.cb_asset.findData(name)))
         self.sum_lbl.setText(f"{name}: {n} objects — shade them and Publish…")
@@ -837,8 +892,7 @@ class ShadingTab(QtWidgets.QWidget):
             return
         n = S.tag_nodes(a, sel)
         self._refresh_diff()
-        self.sum_lbl.setText(f"{n} object(s) joined {a}" + (" — Publish… adds them" if self.mode == "key" else
-                                                         " — right-click › Publish to the asset adds them for every shot"))
+        self.sum_lbl.setText(f"{n} object(s) joined {a}. Publish to include them in the master.")
 
     def _remove_sel(self):
         a = self._asset()
@@ -922,25 +976,6 @@ class ShadingTab(QtWidgets.QWidget):
             self._last_sel = tuple(sorted(ids))
 
     # ── mode ──
-    def _switch_mode(self, mode):
-        if mode == self.mode:
-            self._show_mode(); return
-        if mode == "shot" and not self._versions():
-            self._warn("Publish the asset first: Shot mode is pinned to a version."); self._show_mode(); return
-        if mode == "shot":
-            vers = self._versions()
-            self.pinned = vers[-1][0]
-            for i in range(self.cb_ver.count()):
-                if self.cb_ver.itemText(i).startswith(f"v{self.pinned:03d}"):
-                    self.cb_ver.setCurrentIndex(i)
-        self.mode = mode
-        self._save_shot()
-        self._asset_changed()
-
-    # ── publish ──
-    def _main(self):
-        return self._publish() if self.mode == "key" else self._sync()
-
     def _pick_scope(self):
         """First publish: the project's (every sequence) or this sequence's."""
         if getattr(self, "_test_scope", None):
@@ -967,7 +1002,7 @@ class ShadingTab(QtWidgets.QWidget):
             return
         a = self._asset()
         if not a or not self.ctx:
-            self._warn("Save the scene in a shot of the pipeline and pick an asset first."); return False
+            self._warn("Choose Storage or a pipeline shot, then select an asset."); return False
         if getattr(self, "_xref", None):
             self._warn("Some materials come from an XRef (read-only). Make materials local first — the geometry can "
                        "stay an XRef."); return False
@@ -979,24 +1014,41 @@ class ShadingTab(QtWidgets.QWidget):
             root = self.ctx["project_root"] if scope == R.PROJECT else self.ctx["seq_root"]
             if not root:
                 self._warn("This sequence has no master shot to keep the asset."); return False
-        vers = self._versions()
-        nxt = (vers[-1][0] if vers else 0) + 1
+        latest = R.latest(root,a)
+        nxt = (latest[0] if latest else 0) + 1
+        summary = "Publish all assignments and materials, including local edits."
+        if latest:
+            if not self.pinned or not self.rig or self.rig["version"]!=self.pinned:
+                self._warn("Sync the intended version before publishing the whole asset.")
+                return False
+            if latest[0]!=self.pinned:
+                self._warn(f"Scene v{self.pinned:03d} · Master v{latest[0]:03d}. Review Update before publishing the whole asset. You can publish an unchanged selection separately.")
+                return False
+            linked = {S.get_tag(n,S.UP_ID) for n in S.asset_nodes(a)}
+            removed = [o["name"] for o in self.rig["objects"] if o["id"] not in linked]
+            if removed:
+                summary += f"\nThis removes {len(removed)} master assignments including "+", ".join(removed[:4])
+
         if getattr(self, "_test_note", None) is not None:
             note = self._test_note
         else:
             note, ok = QtWidgets.QInputDialog.getText(self, "Lookdev Rig · Publish",
                                                       f"{a} v{nxt:03d} ({'project' if scope == R.PROJECT else 'sequence ' + self.ctx['seq']})"
-                                                      "\nNote (optional):")
+                                                      f"\n{summary}\nNote (optional):")
             if not ok:
                 return False
+        if self._scene_changed():
+            return False
         out = self._run("Publish", lambda: S.publish(root, a, scope=scope, note=note, shot=self.ctx["shot"],
-                                                     texture_root=self._texture_root()))
+                                                     texture_root=self._texture_root(),expected=nxt-1))
         if not out:
             return False
         ver, path, log = out
         self.scope, self.root = scope, root
         self.pinned = ver
-        self._save_shot(R.load_rig(path))
+        published=R.load_rig(path)
+        published[S.LINKS]={}
+        self._save_shot(published)
         self._asset_changed()
         self._report(log)
         return True
@@ -1047,20 +1099,43 @@ class ShadingTab(QtWidgets.QWidget):
         elif not S.asset_nodes(a):
             self._warn("Clear the row selection and use Sync to relink the imported asset first.")
             return
+        # Read edits made in Slate since the last refresh against the actual scene version.
+        if not revert and self.pinned:
+            def remember():
+                path = dict(self._versions()).get(self.pinned)
+                if not path:
+                    raise ValueError("The scene version is unavailable. Restore it before syncing.")
+                current=S.compose_materials(self.ctx,R.load_rig(path),self.rig.get(S.LINKS,{}))
+                linked,flat,_=S.read_asset(a)
+                edits=R.diff(current,linked,flat,S.get_overrides(a))
+                S.keep_overrides(a,edits)
+                # A changed graph must be cached as a whole, not reduced to scalar values.
+                local=S.get_overrides(a)
+                for row in edits["materials"]:
+                    if row["status"]==R.REBUILD:
+                        local["mats"][row["name"]]=[S.LOCAL_GRAPH]
+                S.set_overrides(a,local)
+                return True
+            if not self._run("Read local edits",remember):
+                return
         shot = R.load_shot_setup(self._shot_path())
         if shot:
             shot["_local_library"] = S._cache_path(self._shot_path())
         out = self._run("Sync", lambda: S.sync(self.rig, self.rig_path, materials=mats or (None if not objs else []),
                                                objects=objs or (None if not mats else []), revert=revert, shot=shot, recover=recover))
         if out:
+            if any(line.strip().startswith("!") for line in out[2]):
+                self._report(out[2])
+                self._warn("Sync reported warnings. The version stayed unchanged. Check F11.")
+                return
             partial = bool(mats or objs)
-            if self.mode=="shot" and partial and self.pinned and self.pinned!=self.rig["version"]:
-                self._save_shot(dict(self.rig,version=self.pinned))
+            if partial and self.pinned!=self.rig["version"]:
+                if self.pinned:
+                    self._save_shot(dict(self.rig,version=self.pinned))
             else:
-                if self.mode == "shot":
-                    self.pinned = int(self.rig.get("version", 0)) or self.pinned
+                self.pinned = int(self.rig.get("version", 0)) or self.pinned
                 self._save_shot()
-                self._show_mode()
+                self._asset_changed()
             self._report(out[2])
 
     def _revert(self):
@@ -1071,14 +1146,14 @@ class ShadingTab(QtWidgets.QWidget):
         m = QtWidgets.QMenu(self)
         rows = self._sel_rows(tree, self.d["materials"] if tree is self.t_mat else self.d["objects"])
         nxt = (self._versions() or [(0, None)])[-1][0] + 1
-        if tree is self.t_mat and self.mode=="shot":
+        if tree is self.t_mat:
             share = m.addAction("Publish overrides for other shots…",self._share_selected)
             share.setEnabled(bool(rows and self.rig and self.pinned==self.rig["version"]))
-        pub = [r for r in rows if r["status"] in ("changed", "override", "new", "rebuild")]
-        act = m.addAction(f"Publish to the asset (v{nxt:03d})…",
+        pub = [r for r in rows if r["status"] != "missing"]
+        act = m.addAction(f"Publish selected to master (v{nxt:03d})…",
                           lambda: self._publish_piece(materials=[r["name"] for r in pub] if tree is self.t_mat else None,
                                                       objects=[r["id"] for r in pub] if tree is self.t_obj else None))
-        act.setEnabled(bool(pub) and self.rig is not None and self.mode == "shot")
+        act.setEnabled(bool(pub) and self.rig is not None)
         m.addSeparator()
         if tree is self.t_obj:
             m.addAction("Select in the viewport", self._select_in_scene)
@@ -1098,18 +1173,41 @@ class ShadingTab(QtWidgets.QWidget):
         if not vers:
             return
         latest_v, latest_p = vers[-1]
-        if self.pinned and self.pinned < latest_v:
-            self._warn(f"This shot is on v{self.pinned:03d}; the asset has v{latest_v:03d}. Update first, then publish "
-                       "what this shot adds."); return
+        if not self._source_ready() or self.pinned not in dict(vers) or getattr(self,"_xref",None):
+            self._warn("Select the version currently in the scene. Sync unlinked assets or make XRef materials local first.")
+            return
+        stale = self.pinned != latest_v
+        if stale:
+            def compare():
+                latest=R.load_rig(latest_p)
+                incoming=set(materials or ())
+                if objects:
+                    # Publishing a new assignment can implicitly add its material.
+                    incoming.update(o["material"] for o in S.read_objects(self._asset())
+                                    if o["id"] in objects and o["material"] not in latest["materials"])
+                return S.selection_conflicts(R.load_rig(dict(vers)[self.pinned]),latest,incoming,objects)
+            conflicts=self._run("Check publication",compare)
+            if conflicts is None:
+                return
+            if conflicts:
+                self._warn(f"Changed in the master since v{self.pinned:03d}: "+", ".join(conflicts[:12])+
+                           "\nReview Update first or publish only the other entries.")
+                return
         what = list(materials or []) + [r["name"] for r in self.d["objects"] if r["id"] in set(objects or [])]
         if not self._ask("Lookdev Rig · Publish", f"Publish to {self._asset()} as v{latest_v + 1:03d}?\n\n  " +
                          "\n  ".join(what[:20]) + "\n\nOnly these go; the rest of this shot stays as it is. "
-                         "Other shots get them with Update."):
+                         "Other shots get them with Update." +
+                         (f"\nThis scene stays on v{self.pinned:03d} until you update." if stale else "")) or self._scene_changed():
             return
         out = self._run("Publish", lambda: S.publish_piece(self.root, latest_p, self._asset(), materials=materials,
                                                            objects=objects, shot=self.ctx["shot"] if self.ctx else "",
                                                            texture_root=self._texture_root()))
         if out:
+            if stale:
+                # Publishing a piece did not apply the other changes to this scene.
+                self._asset_changed()
+                self._report(out[2])
+                return
             self.pinned = out[0]
             published = R.load_rig(out[1])
             published[S.LINKS] = {n:r for n,r in self.rig.get(S.LINKS,{}).items() if n not in (materials or ())}
@@ -1126,6 +1224,9 @@ class ShadingTab(QtWidgets.QWidget):
             return
         vers = self._versions()
         if not vers or not self.pinned:
+            return
+        if self.pinned not in dict(vers):
+            self._warn("The original version is unavailable. Recover it before updating.")
             return
         latest_v, latest_p = vers[-1]
         old_p = dict(vers).get(self.pinned)
@@ -1168,7 +1269,8 @@ class ShadingTab(QtWidgets.QWidget):
                                                   "changed": f"gets {c['keys'][0] or '—'}",
                                                   "removed": "left the asset"}[c["status"]]
             sid = c["kind"][0] + ":" + c["id"]
-            if (c["kind"]=="material" and ovr["mats"].get(c["id"])) or (
+            mine=set(ovr["mats"].get(c["id"],[]))
+            if (c["kind"]=="material" and (S.LOCAL_GRAPH in mine or mine.intersection(c["keys"]))) or (
                     c["kind"]=="object" and c["id"] in ovr["assign"]):
                 self._conflicts.add(sid)
                 text += "  ·  local override"

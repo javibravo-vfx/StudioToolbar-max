@@ -442,12 +442,40 @@ def move_to_layer(node, layer_name):
     return moved
 
 
+def _finish_vray_power(node, unit_values, multiplier, expected, log):
+    """Read back after geometry and units. Never assume a conversion factor."""
+    for key, wanted in unit_values.items():
+        actual = _get(node,key)
+        if not R.same(wanted,actual):
+            raise RuntimeError("%s.%s expected %s, got %s. Check V-Ray units." %
+                               (node.name,key,wanted,actual))
+    if expected is None:
+        return
+    # A partial sync may have omitted an overridden multiplier. Avoid touching
+    # the controller unless V-Ray actually changed the numeric value.
+    actual = _get(node,multiplier)
+    if actual != expected:
+        _set(node,multiplier,expected,log)
+        actual = _get(node,multiplier)
+    if not R.same(expected,actual,tol=1e-6):
+        raise RuntimeError("%s.%s expected %s, got %s (normalizeColor=%s)" %
+                           (node.name,multiplier,expected,actual,_get(node,"normalizeColor")))
+
+
 def write_light(node, values, log):
     """Writes the keys of a sync plan (see rig.plan) on a light."""
     params = {k: v for k, v in values.items() if k not in R.NODE_KEYS}
     if values.get(R.NAME):
         rename(node, values[R.NAME])
     applied = set(values)
+    vray = str(_cls(node)).casefold()=="vraylight"
+    if vray:
+        # A VRayLight may convert multiplier when normalizeColor changes.
+        # Finish with the requested value even if the input dict is unordered.
+        multiplier = next((p for p in params if p.casefold()=="multiplier"),"multiplier")
+        expected = params.pop(multiplier) if multiplier in params else _get(node,multiplier)
+        unit_values = {p:v for p,v in params.items()
+                       if p.casefold().replace("_","") in ("normalizecolor","units")}
     order = [p for p in FIRST_PROPS if p in params] + [p for p in params if p not in FIRST_PROPS]
     for p in order:
         if not _set(node, p, from_json(params[p], _get(node, p), log), log):
@@ -484,6 +512,8 @@ def write_light(node, values, log):
             tgt.pos = rt.Point3(*values[R.TARGET])
     if values.get(R.LAYER):
         move_to_layer(node, values[R.LAYER])
+    if vray:
+        _finish_vray_power(node,unit_values,multiplier,expected,log)
     return applied
 
 

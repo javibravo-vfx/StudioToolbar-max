@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v3.10.1
+- Light Rig restores VRayLight multiplier after units, dimensions and transforms, then checks the actual value. Partial updates preserve a local multiplier when V-Ray recalculates it.
+- To repair previously imported lights, select them and right-click → Restore from lighting source → Intensity. Check the source version and exclude intentional intensity overrides first.
+
 ## v3.10.0
 - Light Rig and Lookdev Rig share window styling, versioned titles, Shot and Rig/Asset cards, tab layouts, search, filters and footers. Lookdev keeps Shading, Library and Turntable in its header.
 - Light Rig remembers each user's window size. New windows open at 92% of available screen height within desktop limits. Lookdev preserves saved geometry and splitter settings.

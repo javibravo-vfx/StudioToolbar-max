@@ -91,7 +91,7 @@ def test_max_undo():
             yield
 
     def store(n, k, v, quoteStrings):
-        assert quoteStrings is False
+        assert quoteStrings == (k == S.UP_ID)
         if n.name == "B" and k == S.UP_ID:
             raise RuntimeError("read only")
         n.props[k] = v
@@ -128,3 +128,73 @@ def test_max_undo():
 
 if __name__ == "__main__":
     test_max_undo()
+
+
+def test_converted_ids():
+    from unittest.mock import patch
+    cases = [
+        ("2312308e8728","inf"), ("5899133f21f8","5899154f"),
+        ("8f4943717e9f","-1.07374e+07f"), ("47f021850702","47f"),
+        ("6f40563e5045","6f"), ("2e7784459239","0.0"),
+        ("144f5175f8f6","5327f"), ("999837568561","999837597696.0"),
+        ("41f40487f501","40528f"), ("31016840f216","9.542e+06f"),
+        ("9248032316f4","-7.62221e+06f"), ("03243901d002","324390100.0")]
+    assert S.new_id().startswith("lr_")
+    rows = [dict(id=uid,name="Geo"+str(i),material="metal") for i,(uid,_) in enumerate(cases)]
+    rig = dict(name="Car",objects=rows)
+    rt.objects = [node(r["name"],"metal") for r in rows]
+    mats = [o.material for o in rt.objects]
+    for i,o in enumerate(rt.objects):
+        o.handle=i
+        o.props={S.UP_ASSET:"Car",S.UP_ID:cases[i][1]}
+    def plan():
+        return S.converted_id_plan(rig,S.recovery_plan(rig)[1])
+    first = rt.objects[0]
+    def buf(n):
+        return 'other = 23\r\nlookrig_id = ' + n.props[S.UP_ID]
+    with patch.object(rt,"getUserPropBuffer",buf):
+        first.props[S.UP_ID] = cases[0][0]
+        with patch.object(rt,"getUserProp",lambda n,k:"inf" if k==S.UP_ID else "Car"):
+            assert S.get_tag(first,S.UP_ID)==cases[0][0]
+            first.props[S.UP_ID] = '"'+cases[0][0]+'"'
+            assert S.get_tag(first,S.UP_ID)==cases[0][0]
+    first.props[S.UP_ID]="inf"
+    preview=plan()
+    assert len(preview)==len(cases)
+    first.props[S.UP_ID]="abcdefgh1234"
+    assert len(plan())==len(cases)-1
+    first.props[S.UP_ID]="inf"
+    first.kind="XRefObject"
+    assert len(plan())==len(cases)-1
+    first.kind="Mesh"
+    first.material.name="custom"
+    assert len(plan())==len(cases)-1
+    first.material.name="metal"
+    rt.objects.append(node(first.name,"metal"))
+    assert len(plan())==len(cases)-1
+    rt.objects.pop()
+    first.handle=99
+    try:
+        S.repair_converted_ids(rig,preview)
+        raise AssertionError("stale preview")
+    except ValueError:
+        pass
+    first.handle=0
+    def store(n,k,v):
+        if n.handle==2:
+            raise RuntimeError("locked")
+        n.props[k]=v
+    with patch.object(rt,"setUserProp",store):
+        try:
+            S.repair_converted_ids(rig,preview)
+            raise AssertionError("locked")
+        except RuntimeError:
+            assert plan()==preview
+    S.repair_converted_ids(rig,preview)
+    assert not plan() and S.recovery_plan(rig)[2]==len(cases)
+    assert all(o.material is m for o,m in zip(rt.objects,mats))
+    print("PASS raw/quoted ID, 12 legacy numeric/time IDs, duplicate, XRef, rollback, stale preview, material identity")
+
+
+if __name__=="__main__":
+    test_converted_ids()

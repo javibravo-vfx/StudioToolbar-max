@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.7.2
+- Lookdev Rig reads object IDs as literal text and prefixes new IDs to prevent number and time conversion in Max.
+- Whole-asset Sync offers a separate, undoable ID repair for unique legacy matches on the pinned version. Assignments and materials stay untouched during repair.
+
 ## v4.7.1
 - Lookdev Rig preserves absent master objects and their exclusive material graphs when publishing from a smaller shot. Shared materials still update by name.
 - Absent objects and materials used only by them appear as Not in scene and are excluded from missing material warnings.

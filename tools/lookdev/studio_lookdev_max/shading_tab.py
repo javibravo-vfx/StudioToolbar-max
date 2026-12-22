@@ -1092,6 +1092,20 @@ class ShadingTab(QtWidgets.QWidget):
             if plan is None:
                 return
             matches, skipped, linked = plan
+            if skipped and self.pinned == self.rig["version"]:
+                repairs = self._run("Check legacy IDs", lambda: S.converted_id_plan(self.rig, skipped))
+                if repairs is None:
+                    return
+                if repairs:
+                    examples = "\n".join(f"{name}   {old} -> {uid}" for uid, (_, name, old) in list(repairs.items())[:15])
+                    prompt = (f"Repair {len(repairs)} converted object IDs in {a}?\n"
+                              "Names and assigned material names match the master.\n\n"
+                              f"{examples}\n\nOnly IDs will change. Review the result before running Sync again.")
+                    if self._ask("Lookdev Rig · Repair object IDs", prompt) and not self._scene_changed():
+                        log = self._run("Repair IDs", lambda: S.repair_converted_ids(self.rig, repairs))
+                        if log:
+                            self._report(log)
+                    return
             if matches:
                 total = len(self.rig["objects"])
                 examples = ", ".join(str(n.name) for n in list(matches.values())[:3])

@@ -13,6 +13,7 @@ lookrig_overrides_<asset>) and in the shot setup file, with their values.
 
 import json
 import uuid
+import re
 import traceback
 import os
 import tempfile
@@ -69,12 +70,26 @@ def _is_map(v):
 
 
 def new_id():
-    return uuid.uuid4().hex[:12]
+    return "lr_" + uuid.uuid4().hex[:12]
 
 
 # ── tags ─────────────────────────────────────────────────────────────────────
 def get_tag(node, key):
     try:
+        # Some bridges return a typed number/time even with asString=True.
+        # Read just this literal line. Never evaluate user property text.
+        if key == UP_ID:
+            try:
+                buf = str(rt.getUserPropBuffer(node))
+                for line in buf.splitlines():
+                    lhs, sep, rhs = line.partition("=")
+                    if sep and lhs.strip().casefold() == UP_ID:
+                        value = rhs.strip()
+                        if len(value) >= 2 and value[0] == value[-1] == '"':
+                            value = value[1:-1]
+                        return value
+            except Exception:
+                pass
         # IDs are opaque text. Legacy getUserProp can turn them into numbers or time values.
         try:
             v = rt.getUserPropVal(node, key, asString=True)
@@ -87,7 +102,7 @@ def get_tag(node, key):
 
 def set_tag(node, key, value):
     try:
-        rt.setUserPropVal(node, key, str(value), quoteStrings=False)
+        rt.setUserPropVal(node, key, str(value), quoteStrings=(key == UP_ID and str(value)[:1].isdigit()))
     except (AttributeError, TypeError):
         rt.setUserProp(node, key, str(value))
 
@@ -800,6 +815,74 @@ def _xref_node(node):
         return "xref" in str(rt.classOf(node)).lower() or "xref" in str(rt.classOf(node.baseObject)).lower()
     except Exception:
         return False
+
+
+def converted_id_plan(rig, skipped):
+    """Only legacy 12-hex IDs with a numeric/time-shaped orphan on the same named part."""
+    from collections import Counter, defaultdict
+    asset = R.safe_name(rig["name"])
+    rows = rig["objects"]
+    names = Counter(r["name"].casefold() for r in rows)
+    ids = Counter(r["id"] for r in rows)
+    blocked = set(rig.get("removed_ids", [])) | set(get_overrides(asset)["assign"])
+    candidates = defaultdict(list)
+    used = Counter()
+    for node in rt.objects:
+        owner = get_tag(node, UP_ASSET).casefold()
+        uid = get_tag(node, UP_ID)
+        if owner == asset.casefold() and uid:
+            used[uid] += 1
+        if rt.superClassOf(node) in (rt.GeometryClass, rt.shape):
+            candidates[str(node.name).casefold()].append((node, owner, uid))
+    result = {}
+    for row in rows:
+        key, name, target = row["name"].casefold(), row["name"], row["id"]
+        if (name not in skipped or names[key] != 1 or ids[target] != 1 or used[target]
+                or target in blocked or len(candidates[key]) != 1
+                or not re.fullmatch(r"[0-9][0-9a-f]{11}", target)):
+            continue
+        node, owner, old = candidates[key][0]
+        mat = _get(node, "material")
+        if (owner != asset.casefold() or old in ids or old in blocked or used[old] != 1
+                or _xref_node(node) or is_xref_mtl(mat) or not row.get("material")
+                or str(_get(mat, "name")) != row["material"]):
+            continue
+        # Never reinterpret another healthy ID, even one ending in f.
+        if re.fullmatch(r"[0-9a-f]{12}", old, re.I):
+            continue
+        if not re.fullmatch(r"[+-]?(?:inf|(?:[0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?f|[0-9]+\.[0-9]+(?:e[+-]?[0-9]+)?))", old, re.I):
+            continue
+        result[target] = (int(node.handle), name, old)
+    return result
+
+
+def repair_converted_ids(rig, approved):
+    """Retag only. Keep assignments, materials, controllers and shot data intact."""
+    _, skipped, _ = recovery_plan(rig)
+    if not approved or converted_id_plan(rig, skipped) != approved:
+        raise ValueError("The matches changed. Refresh before repairing.")
+    nodes = {int(n.handle): n for n in rt.objects}
+    saved, failure = [], None
+    with pymxs.undo(True, "Lookdev Rig - Repair object IDs"):
+        try:
+            for uid, (handle, name, old) in approved.items():
+                node = nodes[handle]
+                saved.append((node, str(rt.getUserPropBuffer(node))))
+                set_tag(node, UP_ID, uid)
+                if get_tag(node, UP_ID) != uid:
+                    raise ValueError("Could not verify " + name)
+        except Exception as exc:
+            failure = str(exc)
+            for node, buf in reversed(saved):
+                try:
+                    rt.setUserPropBuffer(node, buf)
+                except Exception as err:
+                    failure += " | Check " + str(node.name) + ": " + str(err)
+            raise
+    if failure is not None:
+        raise RuntimeError(failure)
+    return [f"Verified {len(approved)} repaired object IDs. Materials unchanged."] + [
+        f"{name}: {old} -> {uid}" for uid, (_, name, old) in approved.items()]
 
 
 def _relink(rig, approved, log, saved):

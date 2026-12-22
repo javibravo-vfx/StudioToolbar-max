@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.7.7
+- Lookdev Rig reduces duplicate material reads during Sync, skips unused master materials and pauses selection polling when hidden. The Listener logs library loads and the end of the panel refresh for troubleshooting.
+
 ## v4.7.6
 - Lookdev Rig Shading gives Version more room, places Publish version beside it and groups larger Publish and Sync buttons in the footer. Update alerts now share the texture collection row.
 

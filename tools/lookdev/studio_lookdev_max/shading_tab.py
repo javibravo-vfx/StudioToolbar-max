@@ -222,7 +222,6 @@ class ShadingTab(QtWidgets.QWidget):
         self._last_sel = None
         self._sel_timer = QtCore.QTimer(self); self._sel_timer.setInterval(400)
         self._sel_timer.timeout.connect(self._from_viewport)
-        self._sel_timer.start()
         def page(name):
             widget = QtWidgets.QWidget()
             layout = QtWidgets.QVBoxLayout(widget)
@@ -658,8 +657,14 @@ class ShadingTab(QtWidgets.QWidget):
 
     def showEvent(self,event):
         super().showEvent(event)
+        if not self._busy:
+            self._sel_timer.start()
         if hasattr(self,"_loaded_file"):
             self.check_updates()
+
+    def hideEvent(self, event):
+        self._sel_timer.stop()
+        super().hideEvent(event)
 
     def check_updates(self, *_):
         if self._busy or not hasattr(self,"_loaded_file") or not self.isVisible() or self._scene_changed() or not self._asset():
@@ -887,16 +892,17 @@ class ShadingTab(QtWidgets.QWidget):
             return None
         finally:
             self._busy = False
-            if running:
+            if running and self.isVisible():
                 self._sel_timer.start()
             try:
                 rt.redrawViews()
             except Exception:  # noqa: BLE001
                 pass
 
-    def _report(self, log):
+    def _report(self, log, refresh=True):
         print("[Lookdev Rig]\n  " + "\n  ".join(log))
-        self._refresh_diff()
+        if refresh:
+            self._refresh_diff()
         warn = [l for l in log if l.strip().startswith("!")]
         self.sum_lbl.setText(log[0] + (f"   ({len(warn)} warnings — see the Listener)" if warn else ""))
 
@@ -1200,14 +1206,17 @@ class ShadingTab(QtWidgets.QWidget):
                 self._warn("Sync reported warnings. The version stayed unchanged. Check F11.")
                 return
             partial = bool(mats or objs)
-            if partial and self.pinned!=self.rig["version"]:
+            keep_pin = partial and self.pinned != self.rig["version"]
+            if keep_pin:
                 if self.pinned:
                     self._save_shot(dict(self.rig,version=self.pinned))
             else:
                 self.pinned = int(self.rig.get("version", 0)) or self.pinned
                 self._save_shot()
                 self._asset_changed()
-            self._report(out[2])
+            # _asset_changed already rebuilt both trees and read every material.
+            self._report(out[2], refresh=keep_pin)
+            print("[Lookdev Rig] Sync finished, panel refreshed")
 
     def _revert(self):
         self._sync(revert=True)

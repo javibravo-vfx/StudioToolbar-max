@@ -107,6 +107,21 @@ def materials(folder):
         return rig,jp
     first,p1=publish(1,.2)
     second,p2=publish(2,.4)
+    from unittest.mock import patch
+    # No scene user for paint while the object assignment is overridden.
+    paint = rt.objects[0].material
+    rt.objects[0].material = NS(name="local", roughness=.7)
+    S.set_overrides("AMB",dict(assign=["paint"],mats={}))
+    with patch.object(rt,"loadTempMaterialLibrary",wraps=rt.loadTempMaterialLibrary) as loader:
+        assert S.sync(first,p1)[0]==0
+        loader.assert_not_called()
+        assert rt.objects[0].material.name=="local"
+        S.set_overrides("AMB",dict(assign=[],mats={}))
+        assert S.sync(first,p1)[0]==1
+        assert rt.objects[0].material.name=="paint"
+        loader.assert_called_once()
+    rt.objects[0].material=paint
+    rt.objects[1].material.roughness=.7
     S.switch_source(first,p1,path,names,False)
     assert all(n.material.roughness==.2 for n in rt.objects)
     S.switch_source(first,p1,path,names,True)
@@ -187,7 +202,15 @@ def master(folder):
     tab._update()
     assert tab.pinned==3,tab.sum_lbl.text()
     rt.objects[0].material.roughness=.1
-    tab.b_main.click()
+    from unittest.mock import patch
+    assert tab._sel_timer.isActive()
+    tab.hide()
+    assert not tab._sel_timer.isActive()
+    tab.show()
+    assert tab._sel_timer.isActive()
+    with patch.object(tab,"_refresh_diff",wraps=tab._refresh_diff) as refresh:
+        tab.b_main.click()
+        refresh.assert_called_once()
     assert rt.objects[0].material.roughness==.1
     tab._restore_asset()
     assert rt.objects[0].material.roughness==.6,tab.sum_lbl.text()

@@ -533,6 +533,7 @@ def load_matlib(path):
     """{name: material} of a published .mat."""
     out = {}
     try:
+        print("[Lookdev Rig] Loading material library:", path)
         lib = rt.loadTempMaterialLibrary(path)
     except Exception:  # noqa: BLE001
         return out
@@ -1204,16 +1205,22 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
         raise ValueError("No linked objects found. Check the shot, object names and asset before syncing.")
     # Ignore unrelated scene materials, including identically named materials on other assets.
     have = scene_materials([o for o in objs if not recover or o["id"] not in recover])
-    absent = absent_materials(rig, by_id)
+    # Only import a missing material if this pass can actually assign it.
+    # A local assignment can displace the last user of a master material.
+    a_ovr = set(ovr["assign"])
+    targets = {row["id"]: restore_assign.get(row["id"], None if row["id"] in a_ovr else row["material"])
+               for row in rig["objects"] if row["id"] in by_id and (objects is None or row["id"] in objects)}
+    needed = set(targets.values())
+    recovered_names = {o["material"] for o in objs if recover and o["id"] in recover}
     cached = None
     rebuilt = written = 0
     for name, want in (rig.get("materials") or {}).items():
         if materials is not None and name not in materials:
             continue
         cur = have.get(name)
-        if name in absent and cur is None:
-            continue
         mine = list(ovr["mats"].get(name, []))
+        if cur is None and name not in needed and not (LOCAL_GRAPH in mine and name in recovered_names):
+            continue
         if LOCAL_GRAPH in mine:
             if cur is None or (recover and any(o["id"] in recover and o.get("material")==name for o in rig["objects"])):
                 if cached is None:
@@ -1227,7 +1234,8 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
                         _assign(row["_node"],cached[name],row["name"],name)
             continue
         if cur is not None:
-            ch, rebuild = R.mat_changes(want, read_material(cur))
+            snapshot = read_material(cur)
+            ch, rebuild = R.mat_changes(want, snapshot)
         else:
             ch, rebuild = [], True
         if rebuild or name in force:
@@ -1236,7 +1244,7 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
             new = lib.get(name)
             if new is None:
                 log.append("  ! %s: not in the published .mat" % name); continue
-            keep = {k: v for k, v in (read_material(cur)["params"] if cur is not None else {}).items() if k in mine}
+            keep = {k: v for k, v in (snapshot["params"] if cur is not None else {}).items() if k in mine}
             if cur is not None:
                 for o in objs:
                     if o["material"] == name:
@@ -1252,16 +1260,10 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
             written += write_values(cur, vals, log)
         if restore_vals.get(name):
             write_values(cur, restore_vals[name], log)
-    a_ovr = set(ovr["assign"])
     for ro in rig.get("objects", []):
-        if objects is not None and ro["id"] not in objects:
-            continue
+        target = targets.get(ro["id"])
         so = by_id.get(ro["id"])
-        if so is None:
-            continue
-        target = restore_assign.get(ro["id"]) if ro["id"] in restore_assign else (
-            None if ro["id"] in a_ovr else ro["material"])
-        if target is None or (so["material"] == target and not (recover and ro["id"] in recover)):
+        if so is None or target is None or (so["material"] == target and not (recover and ro["id"] in recover)):
             continue
         m = have.get(target) if target else None
         if target and m is None:
@@ -1294,7 +1296,9 @@ def save_shot(path, rig, asset, shot="", mode=R.SHOT):
     needed = get_overrides(asset)["mats"]
     mats = {k: m for k, m in scene_materials(objs).items() if k in needed}
     _cache_materials(path,{k:m for k,m in mats.items() if LOCAL_GRAPH in needed[k]})
-    vals, assign = override_values(asset, objs, mats)
+    # Graph overrides are stored in the verified .mat. Only scalar paths need a readback.
+    scalar = {k:m for k,m in mats.items() if any(key != LOCAL_GRAPH for key in needed[k])}
+    vals, assign = override_values(asset, objs, scalar)
     data = R.make_shot_setup(rig, get_overrides(asset), vals, assign, shot=shot, mode=mode)
     if mode==R.SHOT:
         links = rig.get(LINKS)

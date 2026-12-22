@@ -329,9 +329,55 @@ def interface(root):
     assert len(L.scene_light_nodes()) == 2
     print("PASS full version, copy to shots and new rig with other lighting parked")
     p.activate(p.rigs.findData("B"))
+    total = len(nodes)
+    assert p.versions.currentData() == 3
+    p.versions.activated.emit(p.versions.findData(1))
+    assert (
+        len(nodes) == total
+        and p.versions.currentData() == 1
+        and L.scene_light_nodes()[0].multiplier == 10.0
+    )
+    L.scene_light_nodes()[0].multiplier = 555.0
+    question = W.QMessageBox.question
+    try:
+        W.QMessageBox.question = lambda *a: W.QMessageBox.Cancel
+        p.btn_restore.click()
+    finally:
+        W.QMessageBox.question = question
+    assert p.versions.currentData() == 1 and L.scene_light_nodes()[0].multiplier == 10.0
+    print("PASS Restore rig stays on v001 with v003 available, without prompting")
+    p.versions.activated.emit(p.versions.findData(3))
+    assert len(nodes) == total and p.versions.currentData() == 3
+    print("PASS version picker replaces the active instance without accumulating lights")
+    rt.getHandleByAnim = lambda n: n.handle + 5000
+    rt.NodeEventCallback = lambda **kw: NS(enabled=True, **kw)
+    p.show()
+    app.processEvents()
+    p.refresh()
+    cb = p._callback
+    assert cb and cb.mouseUp and cb.delay > 0
+    live = L.scene_light_nodes()
+    live[0].multiplier = 123.0
+    read_light = L.read_light
+    seen = []
+    try:
+        L.read_light = lambda n: seen.append(n.handle) or read_light(n)
+        cb.controllerOtherEvent(None, [999999])
+        assert not p._dirty
+        for _ in range(3):
+            cb.modelOtherEvent(None, [rt.getHandleByAnim(live[0])])
+        p.flush_edits()
+        assert seen == [live[0].handle], seen
+        assert p.list.topLevelItem(0).text(3) == "Override"
+    finally:
+        L.read_light = read_light
+    p.hide()
+    assert not cb.enabled
+    del rt.getHandleByAnim, rt.NodeEventCallback
+    print("PASS event batching, one edited node only and callback disabled on hide")
     assert p.btn_restore.isEnabled() and p.btn_clear.isEnabled()
     live = L.scene_light_nodes()
-    initial = live[0].multiplier
+    initial = 2500.0
     live[0].multiplier = 123.0
     p.refresh_lights()
     assert any(
@@ -342,9 +388,9 @@ def interface(root):
         W.QMessageBox.question = lambda *args: W.QMessageBox.Cancel
         p.btn_clear.click()
         assert len(L.scene_light_nodes()) == 2
-        W.QMessageBox.question = lambda *args: W.QMessageBox.Yes
         p.btn_restore.click()
         assert live[0].multiplier == initial
+        W.QMessageBox.question = lambda *args: W.QMessageBox.Yes
         p.btn_clear.click()
     finally:
         W.QMessageBox.question = question
@@ -456,7 +502,7 @@ def restore_and_clear(root):
     local.name = "Keep me"
     publish(root, "Saved2500", [333.0])
     m = read()
-    m.restore_active(m.restore_plan())
+    m.restore_active(m.restore_plan(m.latest("Saved2500")))
     assert len(L.scene_light_nodes()) == 3 and n.multiplier == 333.0
     before = Path(L.R.latest(root, "Saved2500")[1]).read_bytes()
     m = read()
@@ -474,9 +520,58 @@ def restore_and_clear(root):
     )
 
 
+def hierarchy(root):
+    nodes.clear()
+    props.clear()
+
+    def read():
+        return mix.SceneMix(L, root)
+
+    for name in ("Tree1", "Tree2"):
+        publish(root, name, [1.0, 2.0])
+        path = Path(L.R.latest(root, name)[1])
+        data = json.loads(path.read_text())
+        data["lights"][1]["parent"] = "Lamp0"
+        data["lights"].reverse()
+        path.write_text(json.dumps(data))
+    deleted = []
+    manager = NS(current=NS(name="0"))
+    manager.getLayerFromName = lambda key: NS(
+        getNumNodes=lambda: sum(n.layer.name == key for n in nodes), getNumChildren=lambda: 0
+    )
+    manager.deleteLayerByName = lambda key: deleted.append(key) or True
+    rt.LayerManager = manager
+    rt.objects = nodes
+    try:
+        for first, second in (("Tree1", "Tree2"), ("Tree2", "Tree1")):
+            nodes.clear()
+            props.clear()
+            read().activate(first)
+            parked = L.scene_light_nodes()
+            read().activate(second)
+            parent, child = L.scene_light_nodes()
+            assert child.parent is parent and child.parent is not parked[0]
+            parent.children = [child, parked[1]]
+            parked[1].parent = parent
+            before = L._matrix(parked[1].transform)
+            assert not read().clear_active()
+            assert deleted[-1] == "LGT_" + second
+            assert nodes == parked and parked[1].parent is None and L._matrix(parked[1].transform) == before
+            read().activate(first)
+            local = Light()
+            local.layer.name = "LGT_" + first
+            assert not read().clear_active()
+            assert nodes == [local] and deleted[-1] == "LGT_" + second
+        assert len(deleted) == 2
+    finally:
+        del rt.LayerManager
+    print("PASS both clear orders, internal parents, protected external child and nonempty layer")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         check(root)
         interface(root)
         linked_switch(root)
         restore_and_clear(root)
+        hierarchy(root)

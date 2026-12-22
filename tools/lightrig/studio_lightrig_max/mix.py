@@ -183,7 +183,7 @@ class SceneMix:
         light = self.library(row["rig"], version or row["version"]).get(row["rec"]["source"])
         if not light:
             raise ValueError("Light removed upstream. Keep it or make it local.")
-        return light
+        return self.bound_source(row["rec"], light)
 
     def expected(self, row, source):
         target = self.S.placed(source)
@@ -253,7 +253,7 @@ class SceneMix:
         s = self.S
         src = self.library(group["name"], rec["version"])[rec["source"]]
         rec["layer"] = rig_layer(group["name"])
-        target = self.expected({"rec": rec}, src)
+        target = self.expected({"rec": rec}, self.bound_source(rec, src))
         target["id"] = uid
         log = []
         n = s.create_light(target, PREFIX + gid, log)
@@ -416,14 +416,15 @@ class SceneMix:
                 data["active"] = name
             return self.insert(data, name, version, ids, muted)
 
-    def insert(self, data, name, version, ids, muted):
+    def insert(self, data, name, version, ids, muted, gid=None, old=None):
         lights = self.library(name, version)
-        gid = self.S.new_id()
+        gid = gid or self.S.new_id()
         group = dict(name=name, items={}, muted=muted)
         data["groups"][gid] = group
-        for lid in ids:
+        for lid in self.ordered(lights, ids):
             src = lights[lid]
-            uid = self.S.new_id()
+            prior = (old or {}).get(lid)
+            uid = (prior["uid"] if prior["gid"] else lid) if prior else self.S.new_id()
             rec = dict(
                 source=lid,
                 version=version,
@@ -431,6 +432,8 @@ class SceneMix:
                 layer=rig_layer(name),
             )
             group["items"][uid] = rec
+        self.bind_parents(group, lights)
+        for uid, rec in group["items"].items():
             self.spawn(gid, group, uid, rec)
         return gid
 
@@ -463,32 +466,90 @@ class SceneMix:
     def managed(self):
         return [r for r in self.rows.values() if r["gid"] or r["status"] == "Classic"]
 
-    def delete_light(self, row):
-        if not row["here"]:
-            return
+    def delete_rows(self, rows):
+        """Check the entire set before editing. Never cascade into a different setup."""
         s = self.S
-        n = self.check_identity(row)
-        if list(n.children):
-            raise ValueError("Unlink children before removing " + row["name"])
-        target = s._get(n, "target")
-        if not s._undef(target):
-            if list(target.children) or any(
-                s._get(other, "target") == target for other in s.all_light_nodes() if other != n
+        lights = {handle(s, r["here"]["_node"]): self.check_identity(r) for r in rows if r["here"]}
+        if not lights:
+            return
+        doomed = dict(lights)
+        shared = set()
+        for n in s.all_light_nodes():
+            target = s._get(n, "target")
+            if handle(s, n) not in lights and not s._undef(target):
+                shared.add(handle(s, target))
+        for r in rows:
+            if not r["here"]:
+                continue
+            target = s._get(r["here"]["_node"], "target")
+            if s._undef(target):
+                continue
+            h = handle(s, target)
+            if h in shared:
+                raise ValueError("Shared target on " + r["name"] + ". Give it a separate target first.")
+            if (
+                r.get("rec", {}).get("target_handle") == h
+                or str(getattr(target, "name", "")).casefold() == (r["name"] + ".Target").casefold()
             ):
-                raise ValueError("Shared or parent target on " + row["name"] + ". Detach it first.")
-        owned = not s._undef(target) and (
-            row.get("rec", {}).get("target_handle") == handle(s, target)
-            or str(getattr(target, "name", "")).casefold() == (row["name"] + ".Target").casefold()
-        )
-        s.rt.delete(n)
-        if owned and s.rt.isValidNode(target):
-            s.rt.delete(target)
+                doomed[h] = target
+        order = []
+        visited = set()
+
+        def visit(h):
+            if h in visited:
+                return
+            visited.add(h)
+            node = doomed[h]
+            for child in list(node.children):
+                ch = handle(s, child)
+                if ch in doomed:
+                    visit(ch)
+                    continue
+                # Keep unrelated geometry and parked lights under the nearest surviving ancestor.
+                ancestor = node.parent
+                while not s._undef(ancestor) and handle(s, ancestor) in doomed:
+                    ancestor = ancestor.parent
+                world = s._matrix(child.transform)
+                child.parent = ancestor
+                if not s._near(world, s._matrix(child.transform)):
+                    raise ValueError("Could not preserve world transform of " + str(child.name))
+            order.append(h)
+
+        for h in doomed:
+            visit(h)
+        # Max may delete a light's target automatically.
+        for h in order:
+            n = doomed[h]
+            if s.rt.isValidNode(n):
+                s.rt.delete(n)
+
+    def cleanup_layers(self, names):
+        mgr = getattr(self.S.rt, "LayerManager", None)
+        warnings = []
+        if mgr is None:
+            return warnings
+        for name in names:
+            try:
+                layer = mgr.getLayerFromName(name)
+                if self.S._undef(layer) or layer.getNumNodes() or layer.getNumChildren():
+                    continue
+                active = str(mgr.current.name).casefold() == name.casefold()
+                if active:
+                    mgr.getLayer(0).current = True
+                if not mgr.deleteLayerByName(name):
+                    if active:
+                        layer.current = True
+                    warnings.append("Could not remove empty layer " + name)
+            except Exception as exc:
+                warnings.append(f"{name}: {exc}")
+        return warnings
 
     def clear_active(self):
         """Discard only the visible setup's managed lights. Parked setups are independent."""
         with transaction(self.S, self.data, "Clear rig from scene") as data:
-            for row in self.managed():
-                self.delete_light(row)
+            rows = self.managed()
+            layers = {rig_layer(r["rig"]) for r in rows}
+            self.delete_rows(rows)
             data["groups"] = {}
             data.pop("active", None)
             if "" in data.get("parked", {}):
@@ -497,16 +558,94 @@ class SceneMix:
                     key += "_"
                 data["active"] = key
 
-    def restore_plan(self):
+        return self.cleanup_layers(layers)
+
+    def primary(self):
         name = self.active_name()
-        version = self.latest(name)
+        rows = [r for r in self.managed() if r["rig"] == name]
+        gid = next((r["gid"] for r in rows if r["gid"]), None)
+        if any(not r["gid"] for r in rows):
+            gid = None
+        return gid, [r for r in rows if r["gid"] == gid]
+
+    def replace_version(self, version):
+        """Reload only the active instance. No second version or parked copy is created."""
+        s = self.S
+        name = self.active_name()
         lights = self.library(name, version)
         self.validate_import(name, version, list(lights))
-        rows = [r for r in self.managed() if r["rig"] == name]
-        # Reconcile one primary instance. Additional imports stay independent.
-        primary = next((r["gid"] for r in rows if r["gid"]), None)
-        if any(not r["gid"] for r in rows):
-            primary = None
+        gid, rows = self.primary()
+        old = {r["rec"]["source"]: r for r in rows}
+        if len(old) != len(rows):
+            raise ValueError("Resolve duplicate source IDs first.")
+        animate = getattr(s.pymxs, "animate", None)
+        with (
+            animate(False) if animate else nullcontext(),
+            transaction(s, self.data, "Switch rig version") as data,
+        ):
+            self.delete_rows(rows)
+            self.occupied = {str(n.name).casefold() for n in s.all_light_nodes()}
+            data["active"] = name
+            self.insert(data, name, version, list(lights), False, gid, old)
+
+    def ordered(self, lights, ids):
+        names = {lights[lid]["name"].casefold(): lid for lid in ids}
+        ordered = []
+        seen = set()
+        visiting = set()
+
+        def visit(lid):
+            if lid in seen:
+                return
+            if lid in visiting:
+                raise ValueError("Circular published light hierarchy.")
+            visiting.add(lid)
+            parent = names.get((lights[lid].get("parent") or "").casefold())
+            if parent:
+                visit(parent)
+            ordered.append(lid)
+            visiting.remove(lid)
+            seen.add(lid)
+
+        for lid in ids:
+            visit(lid)
+        return ordered
+
+    def bind_parents(self, group, lights):
+        # Published names can also exist in a hidden rig. Use this instance's aliases.
+        aliases = {
+            lights[r["source"]]["name"].casefold(): r["alias"]
+            for r in group["items"].values()
+            if r["source"] in lights
+        }
+        for rec in group["items"].values():
+            source = lights.get(rec["source"], {})
+            names = [source.get("parent")] + [a["name"] for a in source.get("parent_chain") or []]
+            rec["parents"] = {n: aliases[n.casefold()] for n in names if n and n.casefold() in aliases}
+
+    def bound_source(self, rec, source):
+        parents = rec.get("parents")
+        if not parents:
+            return source
+        source = dict(source)
+        if source.get("parent") in parents:
+            source["parent"] = parents[source["parent"]]
+        if source.get("parent_chain"):
+            source["parent_chain"] = [
+                dict(a, name=parents.get(a["name"], a["name"])) for a in source["parent_chain"]
+            ]
+        return source
+
+    def restore_plan(self, version=None):
+        name = self.active_name()
+        primary, rows = self.primary()
+        if version is None:
+            pinned = {int(r["version"]) for r in rows}
+            if len(pinned) > 1:
+                raise ValueError("Choose a version before restoring a mixed instance.")
+            version = next(iter(pinned)) if pinned else self.latest(name)
+        lights = self.library(name, version)
+        self.validate_import(name, version, list(lights))
         existing = {}
         for r in rows:
             if r["gid"] != primary:
@@ -520,8 +659,6 @@ class SceneMix:
     def restore_active(self, plan):
         name, version, gid, existing, lights = plan
         s = self.S
-        if R.latest(self.root, name)[0] != version:
-            raise ValueError("A newer publication is available. Review again.")
         gid = gid or s.new_id()
         animate = getattr(s.pymxs, "animate", None)
         with (
@@ -530,7 +667,8 @@ class SceneMix:
         ):
             data["active"] = name
             group = data["groups"][gid] = dict(name=name, items={}, muted=False)
-            for lid, source in lights.items():
+            for lid in self.ordered(lights, list(lights)):
+                source = lights[lid]
                 row = existing.get(lid)
                 if row:
                     rec = copy.deepcopy(row["rec"])
@@ -543,6 +681,8 @@ class SceneMix:
                 rec.update(version=version, layer=rig_layer(name))
                 rec.pop("power", None)
                 group["items"][uid] = rec
+                self.bind_parents(group, lights)
+                source = self.bound_source(rec, source)
                 if not row or not row["here"]:
                     if any(d["id"] == uid for d in self.live.values()):
                         raise ValueError("Existing light has the missing ID for " + rec["alias"])
@@ -561,8 +701,7 @@ class SceneMix:
                 if failed:
                     raise ValueError(row["name"] + ": could not restore " + ", ".join(failed))
                 self.tag(node, gid, uid, version)
-            for lid in existing.keys() - lights.keys():
-                self.delete_light(existing[lid])
+            self.delete_rows([existing[lid] for lid in existing.keys() - lights.keys()])
 
     def mute(self, gid):
         with transaction(self.S, self.data, "Toggle rig") as data:
@@ -672,6 +811,8 @@ class SceneMix:
         s = self.S
         with transaction(s, self.data, action) as data:
             groups = data["groups"]
+            if action == "remove":
+                self.delete_rows(rows)
             if link:
                 name, version, lid = link
                 src = self.library(name, version)[lid]
@@ -686,25 +827,9 @@ class SceneMix:
                     if action != "remove":
                         raise ValueError("Restore missing light first.")
                     continue
-                n = self.assert_live(row)
                 if action == "remove":
-                    if list(n.children):
-                        raise ValueError("Unlink children before removing " + row["name"])
-                    target = s._get(n, "target")
-                    owned = (
-                        not s._undef(target)
-                        and rec.get("target_handle") == handle(s, target)
-                        and not list(target.children)
-                        and not any(
-                            s._get(other, "target") == target
-                            for other in s.scene_light_nodes()
-                            if other != n
-                        )
-                    )
-                    s.rt.delete(n)
-                    if owned and s.rt.isValidNode(target):
-                        s.rt.delete(target)
                     continue
+                n = self.assert_live(row)
                 if "power" in rec:
                     self.switch(n, power_key(row["here"]), rec["power"])
                 if link:

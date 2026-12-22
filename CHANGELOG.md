@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.4.0
+- The version picker replaces the primary instance without stacking copies. Fresh loads use latest. Restore rig resets the selected version directly, preserving the other setups.
+- Clear removes managed children first, preserves unrelated children and removes empty rig layers. Resolve light parents within their own instance when names overlap.
+- While Lights is visible, coalesce Max node events and refresh only edited lights and targets. Refresh remains available for manual checks.
+
 ## v4.3.0
 - Light Rig routes lights and targets to LGT_<rig> and compares older linked lights against their pinned version. Right-click Restore all resets selected lights.
 - Restore rig resets the primary instance to the latest publication, including additions and removals. Clear rig from scene removes active rig lights and temporary imports while keeping local lights, parked setups and published files. Both actions ask first.

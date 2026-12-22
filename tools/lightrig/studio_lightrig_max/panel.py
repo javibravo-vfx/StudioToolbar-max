@@ -1,6 +1,7 @@
 """Scene-wide Lights panel. One workspace for scene lights and publication."""
 
 import json
+import weakref
 
 try:
     from PySide6 import QtCore, QtGui, QtWidgets as W
@@ -212,6 +213,13 @@ def build(Base, Classic, S, presentation):
             self.setStyleSheet(self.styleSheet() + Classic.EXTRA + presentation.STYLE)
             self.S, self.R = S, S.R
             self._busy = False
+            self._callback = None
+            self._dirty = set()
+            self._watched = {}
+            self._timer = QtCore.QTimer(self)
+            self._timer.setSingleShot(True)
+            self._timer.setInterval(70)
+            self._timer.timeout.connect(self.flush_edits)
             self.model = None
             self.cfg = {}
             try:
@@ -264,6 +272,12 @@ def build(Base, Classic, S, presentation):
             top = W.QHBoxLayout()
             top.addWidget(self.label("Rig", "field_lbl"))
             top.addWidget(self.rigs, 1)
+            self.versions = RigChoice()
+            self.versions.setToolTip(
+                "Replace the active rig with this version. Local edits on that instance will be reset."
+            )
+            self.versions.activated.connect(self.switch_version)
+            top.addWidget(self.versions)
             top.addWidget(self.flat_button("Publish version…", lambda: self.publish()))
             top.addWidget(self.flat_button("Save as new rig…", self.save_new))
             body.addLayout(top)
@@ -278,7 +292,7 @@ def build(Base, Classic, S, presentation):
             self.fold = W.QPushButton("Instances")
             self.fold.setCheckable(True)
             self.fold.setObjectName("seg")
-            self.btn_restore = self.flat_button("Restore rig…", lambda: self.rig_action())
+            self.btn_restore = self.flat_button("Restore rig", lambda: self.rig_action())
             self.btn_clear = self.flat_button("Clear rig from scene…", lambda: self.rig_action(True))
             line(
                 body,
@@ -335,7 +349,150 @@ def build(Base, Classic, S, presentation):
             presentation.fit(self, 920, self.cfg.get("mix_size"))
             self.refresh()
 
+        def showEvent(self, event):
+            super().showEvent(event)
+            if hasattr(self, "tabs"):
+                self.watch()
+
+        def hideEvent(self, event):
+            self.stop_watch()
+            super().hideEvent(event)
+
+        def stop_watch(self):
+            cb = getattr(self, "_callback", None)
+            if cb is not None:
+                try:
+                    cb.enabled = False
+                except Exception:
+                    pass
+            self._callback = None
+            if hasattr(self, "_timer"):
+                self._timer.stop()
+                self._dirty.clear()
+
+        def watch(self):
+            if self._callback is not None or not self.isVisible() or self.tabs.currentIndex() != 0:
+                return
+            if not hasattr(S.rt, "NodeEventCallback"):
+                return
+            ref = weakref.ref(self)
+
+            def changed(event, handles):
+                panel = ref()
+                if panel is None or panel._callback is None or panel._busy:
+                    return
+                try:
+                    for h in handles:
+                        panel._dirty.update(panel._watched.get(int(h), ()))
+                    if panel._dirty:
+                        panel._timer.start()
+                except Exception as exc:
+                    print("[Light Rig] Edit notification:", exc)
+
+            try:
+                self._callback = S.rt.NodeEventCallback(
+                    mouseUp=True,
+                    delay=180,
+                    controllerOtherEvent=changed,
+                    controllerStructured=changed,
+                    modelOtherEvent=changed,
+                    geometryChanged=changed,
+                    linkChanged=changed,
+                    layerChanged=changed,
+                    propertiesOtherEvent=changed,
+                )
+            except Exception as exc:
+                print("[Light Rig] Automatic override detection unavailable. Use Refresh.", exc)
+
+        def index_edits(self):
+            self._dirty.clear()
+            self._watched = {}
+            if not hasattr(S.rt, "getHandleByAnim"):
+                return
+            for row in self.model.managed():
+                if not row["here"] or not row.get("source"):
+                    continue
+                node = row["here"]["_node"]
+                for obj in (node, S._get(node, "target")):
+                    if not S._undef(obj):
+                        self._watched.setdefault(int(S.rt.getHandleByAnim(obj)), set()).add(row["uid"])
+
+        def flush_edits(self):
+            if self._busy or not self.model or not self.isVisible() or self.tabs.currentIndex() != 0:
+                return
+            if self._scene_path() != self._ctx_path:
+                return
+            if W.QApplication.activePopupWidget() or W.QApplication.mouseButtons() != Qt.NoButton:
+                self._timer.start()
+                return
+            ids, self._dirty = self._dirty, set()
+            changed = False
+            for uid in ids:
+                try:
+                    row = self.model.rows[uid]
+                    node = self.model.check_identity(row)
+                    here = S.read_light(node)
+                    here["_node"] = node
+                    row.update(here=here, name=here["name"])
+                    self.model.live[mix.handle(S, node)] = here
+                    source = row["source"]
+                    expected = self.model.expected(row, source)
+                    keys = S.placement_keys(source, self.model.logical(row), expected)
+                    row.update(keys=keys)
+                    row.pop("error", None)
+                    if row["gid"]:
+                        row["status"] = "Override" if keys else "OK"
+                    item = self._items[uid]
+                    item.setText(0, row["name"])
+                    self.paint_status(item, row)
+                    changed = True
+                except Exception as exc:
+                    self.sum_lbl.setText(f"Use Refresh to check changed links. {exc}")
+            if changed:
+                self.filter()
+
+        def version_choices(self):
+            box = self.versions
+            box.clear()
+            m = self.model
+            name = m.active_name()
+            if name and self.cb_rig.findText(name) >= 0:
+                versions = self.R.list_versions(self.root, name)
+                for v, _ in reversed(versions):
+                    box.addItem(f"v{v:03d}" + (" · latest" if v == versions[-1][0] else ""), v)
+                pinned = {int(r["version"] or 0) for r in m.primary()[1] if str(r["version"]).isdigit()}
+                if pinned:
+                    idx = box.findData(next(iter(pinned))) if len(pinned) == 1 else -1
+                    if idx < 0:
+                        box.insertItem(0, "Mixed" if len(pinned) > 1 else "Unavailable", None)
+                        idx = 0
+                    box.setCurrentIndex(idx)
+            if not box.count():
+                box.addItem("—", None)
+            box.setEnabled(box.count() > 1)
+
+        def switch_version(self, index):
+            if index < 0 or not self.valid():
+                return
+            version = self.versions.itemData(index)
+            if not version or {r["version"] for r in self.model.primary()[1]} == {version}:
+                return
+            name = self.model.active_name()
+
+            def go():
+                fresh = mix.SceneMix(S, self.root)
+                if fresh.data != self.model.data or fresh.active_name() != name:
+                    raise ValueError("Lighting changed. Refresh before switching versions.")
+                fresh.replace_version(version)
+                return True
+
+            ok = self._run("Switch version", go)
+            msg = self.sum_lbl.text()
+            self.refresh()
+            self.sum_lbl.setText(f"Loaded {name} v{version:03d}. Save the scene to keep it." if ok else msg)
+
         def closeEvent(self, event):
+            self.stop_watch()
             if not self.isMaximized():
                 try:
                     with open(self.CFG, encoding="utf-8") as f:
@@ -355,7 +512,11 @@ def build(Base, Classic, S, presentation):
             ):
                 if self._scene_path() != self._ctx_path:
                     self.refresh()
-                elif self.tabs.currentIndex() == 0 and not W.QApplication.activePopupWidget():
+                elif (
+                    self._callback is None
+                    and self.tabs.currentIndex() == 0
+                    and not W.QApplication.activePopupWidget()
+                ):
                     self.refresh_lights()
 
         def _build_pages(self):
@@ -384,6 +545,11 @@ def build(Base, Classic, S, presentation):
                 Classic.RenderControls._refresh_render(self)
 
         def _page_changed(self, index):
+            if index == 0:
+                self.refresh_lights()
+                self.watch()
+            else:
+                self.stop_watch()
             if self.valid():
                 self._show_quality()
                 if index == 1:
@@ -534,6 +700,7 @@ def build(Base, Classic, S, presentation):
                     name,
                 )
             self.rigs.setCurrentIndex(0)
+            self.version_choices()
             self.cb_rig.setCurrentIndex(self.cb_rig.findText(active) if active else -1)
             self.rigs.setEnabled(bool(names or m.data.get("parked")))
             self.cb_seq.clear()
@@ -761,8 +928,14 @@ def build(Base, Classic, S, presentation):
 
         def draw(self):
             m = self.model
+            version = self.versions.currentData()
             self.btn_restore.setEnabled(
-                bool(m.active_name() and self.cb_rig.findText(m.active_name()) >= 0)
+                bool(version and m.active_name() and self.cb_rig.findText(m.active_name()) >= 0)
+            )
+            self.btn_restore.setToolTip(
+                f"Reset the active instance to published v{version:03d}."
+                if version
+                else "Choose one published version to restore."
             )
             self.btn_clear.setEnabled(bool(m.managed()))
             prev = self.scope.currentData()
@@ -792,6 +965,7 @@ def build(Base, Classic, S, presentation):
                 item.setData(0, Qt.UserRole, gid)
                 self.instances.addTopLevelItem(item)
             self.fold.setText("Instances (%d)" % len(m.groups))
+            self._items = {}
             known = set()
             for uid, r in m.rows.items():
                 label = r["rig"]
@@ -802,30 +976,15 @@ def build(Base, Classic, S, presentation):
                     known.add(label)
                 version = r["version"]
                 version = ("v%03d" % int(version)) if str(version).isdigit() else "—"
-                status = r["status"]
-                if status == "Classic":
-                    status = "Unavailable" if r.get("error") else "Override" if r["keys"] else "OK"
                 if r["update"]:
                     version += " ↑"
-                if r["gid"] and m.groups[r["gid"]]["muted"]:
-                    status += " · Off"
-                details = r.get("error") or ", ".join(r["keys"])
-                item = W.QTreeWidgetItem([r["name"], label, version, status, details])
+                item = W.QTreeWidgetItem([r["name"], label, version, "", ""])
+                self._items[uid] = item
                 item.setData(0, Qt.UserRole, uid)
-                item.setToolTip(4, details)
                 item.setToolTip(1, label)
-                col = {
-                    "OK": "#82c693",
-                    "Override": "#59d3d4",
-                    "Missing": "#f28378",
-                    "Unavailable": "#edb765",
-                }.get(r["status"], "#b4b4b4")
-                if r["status"] == "Classic":
-                    col = {"OK": "#82c693", "Override": "#59d3d4", "Unavailable": "#edb765"}.get(
-                        status.rstrip(" ↑"), col
-                    )
-                item.setForeground(3, QtGui.QColor(col))
+                self.paint_status(item, r)
                 self.list.addTopLevelItem(item)
+            self.index_edits()
             self.scope.setCurrentIndex(max(0, self.scope.findData(prev)))
             self.scope.blockSignals(False)
             self.filter()
@@ -835,6 +994,29 @@ def build(Base, Classic, S, presentation):
                     "Check %d lights with missing instance metadata. They are shown as Local."
                     % len(m.orphaned)
                 )
+
+        def paint_status(self, item, r):
+            m = self.model
+            status = r["status"]
+            if status == "Classic":
+                status = "Unavailable" if r.get("error") else "Override" if r["keys"] else "OK"
+            if r["gid"] and m.groups[r["gid"]]["muted"]:
+                status += " · Off"
+            details = r.get("error") or ", ".join(r["keys"])
+            item.setText(3, status)
+            item.setText(4, details)
+            item.setToolTip(4, details)
+            col = {
+                "OK": "#82c693",
+                "Override": "#59d3d4",
+                "Missing": "#f28378",
+                "Unavailable": "#edb765",
+            }.get(r["status"], "#b4b4b4")
+            if r["status"] == "Classic":
+                col = {"OK": "#82c693", "Override": "#59d3d4", "Unavailable": "#edb765"}.get(
+                    status.rstrip(" ↑"), col
+                )
+            item.setForeground(3, QtGui.QColor(col))
 
         def filter(self, *_):
             if not self.model:
@@ -971,6 +1153,10 @@ def build(Base, Classic, S, presentation):
             (menu.exec if hasattr(menu, "exec") else menu.exec_)(self.list.viewport().mapToGlobal(pos))
 
         def rig_action(self, clear=False):
+            if not self.valid():
+                return
+            version = self.versions.currentData()
+            name = self.model.active_name()
             self.refresh()
             if not self.valid():
                 return
@@ -988,17 +1174,10 @@ def build(Base, Classic, S, presentation):
                         "Local lights, other hidden setups and published versions stay intact."
                     )
                 else:
-                    title = "Restore rig"
-                    plan = m.restore_plan()
-                    name, version, _, old, new = plan
-                    count = sum(bool(r["here"]) for r in old.values())
-                    removed = sum(bool(r["here"]) for k, r in old.items() if k not in new)
-                    added = len(new) - count + removed
-                    text = (
-                        f"Restore {name} from v{version:03d}?\n\n"
-                        f"Reset {count - removed} lights, add {added}, remove {removed}. "
-                        "This replaces overrides on the main instance. Extra imports, local lights and render settings stay intact."
-                    )
+                    if not version or version != self.versions.currentData() or name != m.active_name():
+                        raise ValueError("The selected rig or version changed. Check the selector.")
+                    m.restore_active(m.restore_plan(version))
+                    return True
                 if (
                     W.QMessageBox.question(
                         self, title, text, W.QMessageBox.Yes | W.QMessageBox.Cancel, W.QMessageBox.Cancel
@@ -1007,20 +1186,20 @@ def build(Base, Classic, S, presentation):
                     or not self.valid()
                 ):
                     return False
-                if clear:
-                    m.clear_active()
-                else:
-                    m.restore_active(plan)
-                return True
+                warnings = m.clear_active()
+                return warnings or True
 
             result = self._run("Clear rig" if clear else "Restore rig", go)
             if result:
                 self.scope.setCurrentIndex(0)
                 self.refresh()
                 self.sum_lbl.setText(
-                    "Cleared the active lighting setup."
+                    (
+                        "Cleared the active lighting setup. "
+                        + (" ".join(result) if isinstance(result, list) else "")
+                    )
                     if clear
-                    else "Restored the latest published lights."
+                    else f"Restored {name} v{version:03d}."
                 )
 
         def refresh_lights(self):

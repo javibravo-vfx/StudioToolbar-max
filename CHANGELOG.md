@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.7.8
+- Lookdev Rig preloads detected shading rebuilds before scene undo and retains source libraries during assignment. Sync counts same-name replacements and logs graph differences, duplicate bindings on rebuild and shot cache verification.
+
 ## v4.7.7
 - Lookdev Rig reduces duplicate material reads during Sync, skips unused master materials and pauses selection polling when hidden. The Listener logs library loads and the end of the panel refresh for troubleshooting.
 

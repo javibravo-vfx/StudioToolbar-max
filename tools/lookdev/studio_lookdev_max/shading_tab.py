@@ -1176,9 +1176,11 @@ class ShadingTab(QtWidgets.QWidget):
         elif not S.asset_nodes(a):
             self._warn("Clear the row selection and use Sync to relink the imported asset first.")
             return
+        preload = False
         # Read edits made in Slate since the last refresh against the actual scene version.
         if not revert and self.pinned:
             def remember():
+                nonlocal preload
                 path = dict(self._versions()).get(self.pinned)
                 if not path:
                     raise ValueError("The scene version is unavailable. Restore it before syncing.")
@@ -1192,6 +1194,11 @@ class ShadingTab(QtWidgets.QWidget):
                     if row["status"]==R.REBUILD:
                         local["mats"][row["name"]]=[S.LOCAL_GRAPH]
                 S.set_overrides(a,local)
+                if not objs:
+                    preload = any(name in flat and (not mats or name in mats)
+                                  and S.LOCAL_GRAPH not in local["mats"].get(name, [])
+                                  and R.mat_changes(want, flat[name])[1]
+                                  for name, want in self.rig["materials"].items())
                 return True
             if not self._run("Read local edits",remember):
                 return
@@ -1199,7 +1206,7 @@ class ShadingTab(QtWidgets.QWidget):
         if shot:
             shot["_local_library"] = S._cache_path(self._shot_path())
         out = self._run("Sync", lambda: S.sync(self.rig, self.rig_path, materials=mats or (None if not objs else []),
-                                               objects=objs or (None if not mats else []), revert=revert, shot=shot, recover=recover))
+                                               objects=objs or (None if not mats else []), revert=revert, shot=shot, recover=recover, preload=preload))
         if out:
             if any(line.strip().startswith("!") for line in out[2]):
                 self._report(out[2])

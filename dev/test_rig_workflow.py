@@ -120,6 +120,28 @@ def materials(folder):
         assert S.sync(first,p1)[0]==1
         assert rt.objects[0].material.name=="paint"
         loader.assert_called_once()
+    # One assigned object, same name, a different class in the publication.
+    original_read = S.read_material
+    rt.objects[0].material.legacy = True
+    def read(m):
+        data = original_read(m)
+        if getattr(m,"legacy",False):
+            data["class"]="Old"
+        return data
+    events=[]
+    real_load = rt.loadTempMaterialLibrary
+    def load(p):
+        events.append("library")
+        return real_load(p)
+    def undo(*args):
+        events.append("undo")
+        return contextlib.nullcontext()
+    with patch.object(S,"read_material",read), patch.object(S.pymxs,"undo",undo), patch.object(rt,"loadTempMaterialLibrary",load):
+        rebuilt,written,log = S.sync(first,p1,preload=True)
+        assert events==["library","undo"] and (rebuilt,written)==(1,1)
+        assert "class Old -> VRayMtl" in log[-1]
+        assert S.sync(first,p1)[:2]==(0,0)
+        assert events.count("library")==1
     rt.objects[0].material=paint
     rt.objects[1].material.roughness=.7
     S.switch_source(first,p1,path,names,False)

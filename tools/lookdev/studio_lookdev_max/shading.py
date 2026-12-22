@@ -529,6 +529,13 @@ def override_values(asset, objects=None, mats=None):
 
 
 # ── publish / sync ───────────────────────────────────────────────────────────
+class _MaterialIndex(dict):
+    """Keep source libraries alive for the lifetime of their material references."""
+    def __init__(self, items=(), owners=()):
+        super().__init__(items)
+        self.owners = tuple(owners)
+
+
 def load_matlib(path):
     """{name: material} of a published .mat."""
     out = {}
@@ -539,7 +546,8 @@ def load_matlib(path):
         return out
     if _undef(lib):
         return out
-    for m in list(lib):
+    out = _MaterialIndex(owners=(lib,))
+    for m in lib:
         if not _undef(m):
             out[str(m.name)] = m
     return out
@@ -950,6 +958,7 @@ def _cache_materials(path, materials):
         if rt.saveTempMaterialLibrary(lib,tmp) is False or not set(old).issubset(load_matlib(tmp)):
             raise IOError("Cannot verify local materials in " + folder)
         os.replace(tmp,dest)
+        print("[Lookdev Rig] Verified shot material cache:", sorted(old))
     finally:
         if os.path.isfile(tmp):
             os.remove(tmp)
@@ -1033,7 +1042,9 @@ def material_library(rig,json_path,names=None):
             raise IOError("Missing "+name+" in "+path)
     if default not in by_path and names is None:
         by_path[default] = load_matlib(default)
-    return dict(by_path.get(default,{}),**result)
+    index = _MaterialIndex(by_path.get(default,{}), by_path.values())
+    index.update(result)
+    return index
 
 
 def switch_source(rig, json_path, path, names, local, target=None, shot_name=None):
@@ -1128,7 +1139,35 @@ def update_version(new, latest_p, path, changes, skip, shot_name, pending=None):
         raise
 
 
-def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None, recover=None, force=(), strict=False):
+def _trace_bindings(name, rows):
+    """Report only material instances actually assigned within this asset."""
+    groups = {}
+    for row in rows:
+        if row["material"] != name:
+            continue
+        try:
+            handle = int(rt.getHandleByAnim(row["_node"].material))
+        except Exception:
+            return
+        groups.setdefault(handle, []).append(row["name"])
+    if len(groups) > 1:
+        print("[Lookdev Rig] Multiple assigned instances of %s: %s" %
+              (name, " | ".join("%s: %s" % (h, ", ".join(parts)) for h,parts in groups.items())))
+
+
+def _rebuild_reason(want, live):
+    if want.get("class") != live.get("class"):
+        return "class %s -> %s" % (live.get("class"), want.get("class"))
+    def refs(data):
+        return {k:v["ref"] for k,v in data.get("params",{}).items() if isinstance(v,dict) and "ref" in v}
+    old, new = refs(live), refs(want)
+    changes = ["%s: %s -> %s" % (key, old.get(key,"-"), new.get(key,"-"))
+               for key in sorted(set(old) | set(new)) if old.get(key) != new.get(key)]
+    return ", ".join(changes[:4]) or "material structure"
+
+
+def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None, recover=None, force=(), strict=False,
+         preload=False):
     # Keep relinking and material assignments in a single Max Undo operation.
     asset = rig["name"]
     log = []
@@ -1137,7 +1176,8 @@ def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None, 
         ids = {row["id"] for row in rig["objects"]}
         if not any(get_tag(o, UP_ID) in ids for o in asset_nodes(asset)):
             raise ValueError("No matching Lookdev IDs. Clear row selection and use Sync to check the object names.")
-    if recover or rig.get("_libraries"):
+    # Deserialize known replacements before opening the scene undo record.
+    if preload or recover or rig.get("_libraries"):
         lib = material_library(rig,json_path)
     if recover:
         required = {o["material"] for o in rig["objects"] if o["id"] in recover and o.get("material")}
@@ -1232,6 +1272,7 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
                 for row in objs:
                     if row["material"]==name:
                         _assign(row["_node"],cached[name],row["name"],name)
+                        written += 1
             continue
         if cur is not None:
             snapshot = read_material(cur)
@@ -1239,21 +1280,28 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
         else:
             ch, rebuild = [], True
         if rebuild or name in force:
+            reason = "missing" if cur is None else (_rebuild_reason(want, snapshot) if rebuild else "explicit update")
+            print("[Lookdev Rig] Preparing %s (%s)" % (name, reason))
             if lib is None:
                 lib = material_library(rig,json_path)
             new = lib.get(name)
             if new is None:
                 log.append("  ! %s: not in the published .mat" % name); continue
             keep = {k: v for k, v in (snapshot["params"] if cur is not None else {}).items() if k in mine}
+            replaced = 0
             if cur is not None:
+                _trace_bindings(name, objs)
                 for o in objs:
                     if o["material"] == name:
                         _assign(o["_node"], new, o["name"], name)
+                        replaced += 1
+                        written += 1
             have[name] = new
             if keep:
                 write_values(new, keep, log)
             rebuilt += 1
-            log.append("  %s: %s from the .mat" % (name, "rebuilt" if cur is not None else "brought"))
+            log.append("  %s: %s from the .mat (%s, %d existing bindings replaced)" %
+                       (name, "rebuilt" if cur is not None else "brought", reason, replaced))
             cur = new
         vals = {k: v for k, v in R.plan_values(want, mine).items() if k in ch or rebuild}
         if vals and not rebuild:

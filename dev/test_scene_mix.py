@@ -321,14 +321,14 @@ def interface(root):
     assert L.RR.final_res(p.project)[:2]==[1920,1080]
     from studio_lightrig_max import render_profiles as profiles
     prior_props = dict(props)
-    with patch.object(rt,"renderers",NS(current=NS(cam_mbOn=True)),create=True), \
-            patch.object(rt,"getPropNames",lambda obj:["cam_mbOn"]):
+    with patch.object(rt,"renderers",NS(current=NS(cam_mbOn=True,moblur_on=True)),create=True), \
+            patch.object(rt,"getPropNames",lambda obj:["cam_mbOn","moblur_on"]):
         p.motion_state()
         assert p.mb_button.isChecked()
         p.mb_button.click()
-        assert not rt.renderers.current.cam_mbOn
+        assert not rt.renderers.current.moblur_on and rt.renderers.current.cam_mbOn
         p.mb_button.click()
-        assert rt.renderers.current.cam_mbOn
+        assert rt.renderers.current.moblur_on and p.mb_button.isChecked()
         QtCore.QTimer.singleShot(0,lambda:W.QApplication.activeModalWidget().accept())
         p.publish_buttons["final"].click()
         assert p.render_source.currentData()=="current", p.sum_lbl.text()

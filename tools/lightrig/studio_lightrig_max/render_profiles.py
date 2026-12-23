@@ -137,6 +137,8 @@ def publish(ctx, name, mode, frame, note, expected):
 
 def mb_key(name):
     return re.sub("[^a-z0-9]", "", name.lower()) in (
+        "mobluron",
+        "mbluron",
         "motionbluron",
         "motionblurenabled",
         "motionblurenable",
@@ -152,7 +154,11 @@ def mb_key(name):
 def motion(s):
     try:
         renderer = s.rt.renderers.current
-        for key in s._prop_names(renderer):
+        # Prefer V-Ray's render switch over any generic motion blur properties.
+        # Some plug-in versions expose it via getProperty only.
+        names = s._prop_names(renderer)
+        vray = next((k for k in names if k.lower() == "moblur_on"), "moblur_on")
+        for key in [vray] + names:
             if mb_key(key):
                 value = s._get(renderer, key)
                 if isinstance(value, (bool, int)) and value in (0, 1):
@@ -335,6 +341,8 @@ def toggle(s, on):
             snap.setdefault(s.RR.RP + key, old)
             s._set_file_prop(s.UP_FINAL_SNAP, json.dumps(snap))
     s._quality_write("Motion Blur", lambda: set_motion(s, on))
+    if motion(s)[1] != on:
+        raise RuntimeError("Render Setup did not retain Motion Blur. Check the active renderer.")
     data["mb"][mode] = on
     save(s, data)
     return True

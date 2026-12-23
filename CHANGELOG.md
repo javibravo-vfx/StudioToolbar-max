@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.8.1
+- Light Rig recognizes V-Ray's moblur_on, gives it priority over generic switches, and verifies the value after refreshing Render Setup.
+
 ## v4.8.0
 - Light Rig adds independent Preview and Final render profile versions, shot sources, optional updates and a Motion Blur switch with per-quality overrides.
 

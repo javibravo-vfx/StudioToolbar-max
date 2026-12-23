@@ -1288,7 +1288,11 @@ def read_render():
     """The scene's render (see studio_lighting/render.py)."""
     r = rt.renderers.current
     props = {}
-    for p in _prop_names(r):
+    names = _prop_names(r)
+    if not any(k.lower() == "moblur_on" for k in names):
+        if isinstance(_get(r, "moblur_on"), (bool, int)):
+            names.append("moblur_on")
+    for p in names:
         if not profile_property(p):
             continue
         j = to_json(_get(r, p), p)

@@ -500,13 +500,21 @@ def build(Base, Classic, S, presentation):
             self.rigs.customContextMenuRequested.connect(self.rig_menu)
             top = W.QHBoxLayout()
             top.addWidget(self.label("Rig", "field_lbl"))
-            top.addWidget(self.rigs, 1)
+            self.rigs.setMinimumWidth(135)
+            self.rigs.setSizePolicy(W.QSizePolicy.Ignored, W.QSizePolicy.Fixed)
+            top.addWidget(self.rigs, 2)
+            top.addWidget(self.label("Version", "field_lbl"))
             self.versions = RigChoice()
+            self.versions.setSizeAdjustPolicy(W.QComboBox.AdjustToContents)
+            self.versions.ensurePolished()
+            self.versions.setMinimumWidth(
+                max(200, self.versions.fontMetrics().horizontalAdvance("v0000  (latest, pinned)") + 48)
+            )
             self.versions.setToolTip(
                 "Replace the active rig with this version. Local edits on that instance will be reset."
             )
             self.versions.activated.connect(self.switch_version)
-            top.addWidget(self.versions)
+            top.addWidget(self.versions, 1)
             self.available = self.label("", "hint")
             self.available.setStyleSheet("color:#efb75a;font-weight:bold")
             self.available.setToolTip("Check updates to review the newer rig before applying changes.")
@@ -706,9 +714,13 @@ def build(Base, Classic, S, presentation):
             name = m.active_name()
             if name and self.cb_rig.findText(name) >= 0:
                 versions = self.R.list_versions(self.root, name)
+                pinned = {int(r["version"]) for r in m.primary()[1] if str(r["version"]).isdigit()}
                 for v, _ in reversed(versions):
-                    box.addItem(f"v{v:03d}" + (" · latest" if v == versions[-1][0] else ""), v)
-                pinned = {int(r["version"] or 0) for r in m.primary()[1] if str(r["version"]).isdigit()}
+                    tags = ["latest"] if v == versions[-1][0] else []
+                    if pinned == {v}:
+                        tags.append("pinned")
+                    suffix = f"  ({', '.join(tags)})" if tags else ""
+                    box.addItem(f"v{v:03d}" + suffix, v)
                 if pinned:
                     idx = box.findData(next(iter(pinned))) if len(pinned) == 1 else -1
                     if idx < 0:

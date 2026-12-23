@@ -430,10 +430,14 @@ def interface(root):
     p.activate(p.rigs.findData("B"))
     total = len(nodes)
     assert p.versions.currentData() == 3
+    assert p.versions.currentText() == "v003  (latest, pinned)"
+    assert p.versions.minimumWidth() >= max(200, p.versions.fontMetrics().horizontalAdvance(p.versions.currentText()) + 40)
     p.versions.activated.emit(p.versions.findData(1))
     assert (
         len(nodes) == total
         and p.versions.currentData() == 1
+        and p.versions.currentText() == "v001  (pinned)"
+        and p.versions.itemText(0) == "v003  (latest)"
         and L.scene_light_nodes()[0].multiplier == 10.0
     )
     L.scene_light_nodes()[0].multiplier = 555.0

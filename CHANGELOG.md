@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.8.2
+- Light Rig gives the version selector the same room as Lookdev and marks latest and pinned versions separately.
+
 ## v4.8.1
 - Light Rig recognizes V-Ray's moblur_on, gives it priority over generic switches, and verifies the value after refreshing Render Setup.
 

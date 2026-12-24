@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.9.1
+- Send To: the Physical camera's Zoom and Lens Breathing are now part of the framing sent to Nuke, After Effects, Houdini and 3ds Max. With Lens Breathing at 0 and Zoom at 1 nothing changes.
+
 ## v4.9.0
 - New **Render Passes** (TOOLS ▾ › Lighting): several renders of the same scene from a dropdown, without duplicating objects. Each layer is Visible, Matte, Shadow or Off in each pass, with light multipliers, render elements and an output folder per pass. Back in Base, the scene is as it was.
 - Render passes renders the ticked passes one after the other, or a quick preview of the current frame at a reduced size, and leaves the scene in Base. Rules can be saved as presets for the other shots of the project.

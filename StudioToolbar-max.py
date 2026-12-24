@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.9.0"
+VERSION = "4.9.1"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -3351,6 +3351,29 @@ class StudioToolbar(QtWidgets.QWidget):
         except Exception:
             return d
 
+    def _physical_focal_mm(self, cam):
+        """Focal length that frames a Max Physical camera: Focal Length x Zoom, with Lens Breathing (focusing
+        moves the lens away from the film: 1/f = 1/focus + 1/film distance). Breathing 0: the plain focal."""
+        g = lambda p, d=None: self._g(cam, p, d)
+        f = float(cam.focal_length_mm)
+        amount = float(g("lens_breathing_amount", 0.0) or 0.0)
+        if amount:
+            dist = None
+            if int(g("specify_focus", 0) or 0) == 1:                # Custom focus distance
+                dist = g("focus_distance")
+            elif g("targeted", False) and g("target") is not None:  # .target_distance is only a stored value here
+                try:
+                    a, b = cam.transform.row4, cam.target.transform.row4
+                    dist = math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2)
+                except Exception:
+                    dist = None
+            if dist is None:
+                dist = g("target_distance")
+            d = float(dist or 0.0) * self._meters_per_unit() * 1000.0
+            if d > f * 1.001:
+                f += amount * (f * d / (d - f) - f)
+        return f * float(g("zoom_factor", 1.0) or 1.0)
+
     def _cam_lens(self, cam):
         """(horizontal FOV in degrees, film width in mm) at the current pymxs time."""
         g = lambda p, d=None: self._g(cam, p, d)
@@ -3359,7 +3382,7 @@ class StudioToolbar(QtWidgets.QWidget):
             film = float(cam.film_width_mm)
             if g("specify_fov", False):
                 return float(cam.fov), film
-            return math.degrees(2 * math.atan(film / (2.0 * float(cam.focal_length_mm)))), film
+            return math.degrees(2 * math.atan(film / (2.0 * self._physical_focal_mm(cam)))), film
         if g("film_width") is not None and g("focal_length") is not None:   # V-Ray Physical
             film = float(cam.film_width)
             if g("specify_fov", False):

@@ -353,4 +353,19 @@ check("Max: 1 camera + 4 Point helpers, Paste Cam reads it", mx.count("Freecamer
       and stm.StudioToolbar._camera_source(mx) == "Studio Toolbar")
 open("/tmp/multi.jsx", "w").write(js)
 
+# Physical camera framing: Autodesk's default FOV (36 mm film, 40 mm, target at 196.85 in, breathing 1) is 48.112
+class Phys: pass
+def phys(**k):
+    c = Phys()
+    c.__dict__.update(dict(film_width_mm=36.0, focal_length_mm=40.0, specify_fov=False, zoom_factor=1.0, lens_breathing_amount=1.0,
+                           specify_focus=0, targeted=False, target_distance=500.0, focus_distance=127.0), **k)
+    return mgr._cam_lens(c)[0]
+plain = lambda f: math.degrees(2 * math.atan(18.0 / f))
+check("Physical: Lens Breathing gives Autodesk's 48.112", abs(phys() - 48.112) < 5e-4, "%.4f" % phys())
+check("Physical: breathing 0 = the plain focal", abs(phys(lens_breathing_amount=0.0) - plain(40)) < 1e-9)
+check("Physical: Zoom 2 = twice the focal", abs(phys(lens_breathing_amount=0.0, zoom_factor=2.0) - plain(80)) < 1e-9)
+check("Physical: custom focus distance", phys(specify_focus=1) < phys())
+P = lambda x: types.SimpleNamespace(row4=types.SimpleNamespace(x=x, y=0.0, z=0.0))
+check("Physical: targeted, distance to the target", abs(phys(targeted=True, transform=P(0.0), target=types.SimpleNamespace(transform=P(127.0))) - phys(specify_focus=1)) < 1e-9)
+
 print("\n%d failures" % len(fails), fails)

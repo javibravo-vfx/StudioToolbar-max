@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.9.2
+- Overscan: Physical and V-Ray cameras with Specify FOV on now open up too (before, only the resolution grew and the frame lost its size).
+- Overscan: a Physical camera's lens shift keeps its offset, so the original frame stays in place.
+
 ## v4.9.1
 - Send To: the Physical camera's Zoom and Lens Breathing are now part of the framing sent to Nuke, After Effects, Houdini and 3ds Max. With Lens Breathing at 0 and Zoom at 1 nothing changes.
 - Bake Camera: a baked Physical camera is created with Lens Breathing at 0, so it keeps the framing of the source.

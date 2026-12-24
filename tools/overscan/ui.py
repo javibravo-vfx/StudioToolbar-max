@@ -187,10 +187,22 @@ class OverscanDialog(StmToolDialog):
 
 def overscan_camera(cam, factor):
     """Makes the camera see `factor` times wider without moving the original frame:
-    Physical / V-Ray → wider film back (focal unchanged); Free / Target → wider FOV."""
-    if hasattr(cam, "film_width_mm") and getattr(cam, "film_width_mm", None) is not None:
+    Physical / V-Ray → wider film back (focal unchanged), and with Specify FOV on, where the film doesn't change
+    the view, also a wider FOV; Free / Target → wider FOV."""
+    wider = lambda fov: math.degrees(2 * math.atan(math.tan(math.radians(float(fov)) / 2.0) * factor))
+    physical = getattr(cam, "film_width_mm", None) is not None
+    vray = not physical and getattr(cam, "film_width", None) is not None and getattr(cam, "focal_length", None) is not None
+    if not (physical or vray):
+        cam.fov = wider(cam.fov)
+        return
+    fov = wider(cam.fov) if getattr(cam, "specify_fov", False) else None      # read before the film changes
+    if physical:
         cam.film_width_mm = float(cam.film_width_mm) * factor
-    elif getattr(cam, "film_width", None) is not None and getattr(cam, "focal_length", None) is not None:
-        cam.film_width = float(cam.film_width) * factor
+        for p in ("horizontal_shift", "vertical_shift"):                      # % of the film: same offset in mm
+            v = float(getattr(cam, p, 0.0) or 0.0)
+            if v:
+                setattr(cam, p, v / factor)
     else:
-        cam.fov = math.degrees(2 * math.atan(math.tan(math.radians(float(cam.fov)) / 2.0) * factor))
+        cam.film_width = float(cam.film_width) * factor
+    if fov is not None:
+        cam.fov = fov

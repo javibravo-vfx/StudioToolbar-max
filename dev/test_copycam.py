@@ -370,18 +370,18 @@ check("Physical: targeted, distance to the target", abs(phys(targeted=True, tran
 
 # lens shift: Max moves the picture right / up (+); Nuke and Houdini move the window, so the sign flips
 c = Phys(); c.film_width_mm, c.horizontal_shift, c.vertical_shift = 36.0, 10.0, 5.0
-check("shift: % of the film width / height", mgr._cam_shift(c)[0] == 0.1 and abs(mgr._cam_shift(c)[1] - 0.05 / mgr._image_aspect()[0]) < 1e-12)
+check("shift: % of the film width", mgr._cam_shift(c) == (0.1, 0.05))
 v = Phys(); v.film_width, v.focal_length, v.horizontal_offset, v.vertical_offset, v.horizontal_shift = 36.0, 40.0, 0.25, 0.1, 0.9
 asp = mgr._image_aspect()[0]
 check("shift: V-Ray Shift = *_offset, both in frame widths, + = right / up; Tilt ignored", mgr._cam_shift(v) == (0.25, 0.1), str(mgr._cam_shift(v)))
 nv = stm.cam_to_nuke([dict(rand_sample(1, random.Random(5)), shift=(0.25, 0.1))], "V", FILM, 16 / 9, MPU)
-check("shift, Nuke: y in heights (0.1 of the width = 0.1778 of the height)", " win_translate {-0.5 -0.355556}" in nv, [l for l in nv.splitlines() if "win_" in l])
-s_ = dict(rand_sample(1, random.Random(5)), shift=(0.1, 0.05 * H / W))
+check("shift, Nuke: 2 = the frame width on both axes", " win_translate {-0.5 -0.2}" in nv, [l for l in nv.splitlines() if "win_" in l])
+s_ = dict(rand_sample(1, random.Random(5)), shift=mgr._cam_shift(c))
 t_ = stm.cam_to_nuke([s_], "CAM_shift", FILM, W / H, MPU)
 check("shift, Nuke: win_translate to the other side", " win_translate {-0.2 -0.1}" in t_, t_)
 k_ = HOUD(stm.cam_to_houdini([s_], "CAM_shift", FILM, W, H, MPU))[0]
 check("shift, Houdini: winx / winy", k_["extra"] == ["focal", "winx", "winy"] and abs(k_["keys"][0][3] + 0.1) < 1e-6
-      and abs(k_["keys"][0][4] + 0.05) < 1e-6, str(k_["keys"][0][2:]))
+      and abs(k_["keys"][0][4] + 0.05 * W / H) < 1e-6, str(k_["keys"][0][2:]))
 check("no shift: no win_translate", "win_translate" not in stm.cam_to_nuke([rand_sample(1, random.Random(5))], "C", FILM, W / H, MPU))
 
 print("\n%d failures" % len(fails), fails)

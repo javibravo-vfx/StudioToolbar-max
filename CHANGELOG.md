@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.9.7
+- Send To Nuke: the V-Ray camera's vertical shift went too far up; fixed.
+
 ## v4.9.6
 - Send To: the V-Ray camera's vertical shift goes to the right side and by the right amount.
 

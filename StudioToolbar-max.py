@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.9.2"
+VERSION = "4.9.3"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -3297,7 +3297,8 @@ class StudioToolbar(QtWidgets.QWidget):
     def _local_size(o):
         """(width, height) of the object's local bounding box (pivot space, no scale)."""
         try:
-            bb = rt.nodeLocalBoundingBox(o)
+            # not nodeLocalBoundingBox: it gives the corners in world axes, wrong as soon as the object is rotated
+            bb = rt.nodeGetBoundingBox(o, o.transform)
             mn, mx = bb[0], bb[1]
             return abs(mx.x - mn.x), abs(mx.y - mn.y)
         except Exception:

@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.9.3
+- Send To: rotated planes and objects arrive as a card / solid of their real size — before, only those lying flat did; the others came in thin or as a null.
+
 ## v4.9.2
 - Overscan: Physical and V-Ray cameras with Specify FOV on now open up too (before, only the resolution grew and the frame lost its size).
 - Overscan: a Physical camera's lens shift keeps its offset, so the original frame stays in place.

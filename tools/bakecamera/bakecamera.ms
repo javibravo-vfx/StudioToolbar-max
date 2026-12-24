@@ -1,6 +1,6 @@
 /*
 Script Name:    bakecamera.ms
-Version:        v2.2.0
+Version:        v2.2.1
 Description:
     Bake Camera: copies any camera (an Alembic camera from Nuke, a camera with constraints,
     linked, on a path, a target camera...) into a native, editable camera with one key per frame:
@@ -78,6 +78,8 @@ fn STM_BakeCam_create tid filmW =
             cam = Physical_Camera targeted:false
             try (cam.specify_fov = false) catch ()
             try (cam.film_width_mm = filmW) catch (format "Bake Camera: could not set film_width_mm\n")
+            -- Max turns Lens Breathing on by default: the focus distance would narrow the FOV that was read
+            try (cam.lens_breathing_amount = 0.0) catch ()
         )
         #vray: (
             cam = VRayPhysicalCamera targeted:false

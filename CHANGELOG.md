@@ -2,6 +2,7 @@
 
 ## v4.9.1
 - Send To: the Physical camera's Zoom and Lens Breathing are now part of the framing sent to Nuke, After Effects, Houdini and 3ds Max. With Lens Breathing at 0 and Zoom at 1 nothing changes.
+- Bake Camera: a baked Physical camera is created with Lens Breathing at 0, so it keeps the framing of the source.
 
 ## v4.9.0
 - New **Render Passes** (TOOLS ▾ › Lighting): several renders of the same scene from a dropdown, without duplicating objects. Each layer is Visible, Matte, Shadow or Off in each pass, with light multipliers, render elements and an output folder per pass. Back in Base, the scene is as it was.

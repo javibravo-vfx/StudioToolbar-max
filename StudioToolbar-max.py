@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.9.4"
+VERSION = "4.9.5"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -3391,10 +3391,15 @@ class StudioToolbar(QtWidgets.QWidget):
         return f * float(g("zoom_factor", 1.0) or 1.0)
 
     def _cam_shift(self, cam):
-        """Lens shift of a Max Physical camera in film widths (its spinners are % of the film width)."""
-        if self._g(cam, "film_width_mm") is None:
-            return 0.0, 0.0
-        return tuple(float(self._g(cam, p, 0.0) or 0.0) / 100.0 for p in ("horizontal_shift", "vertical_shift"))
+        """Lens shift of the picture in film widths, + = right / up. Physical: spinners in % of the film width.
+        V-Ray: its Shift spinners are the *_offset properties (*_shift is Tilt), in frame widths / heights,
+        and + moves the picture right / down."""
+        g = lambda p: float(self._g(cam, p, 0.0) or 0.0)
+        if self._g(cam, "film_width_mm") is not None:
+            return g("horizontal_shift") / 100.0, g("vertical_shift") / 100.0
+        if self._g(cam, "film_width") is not None and self._g(cam, "focal_length") is not None:
+            return g("horizontal_offset"), -g("vertical_offset") / self._image_aspect()[0]
+        return 0.0, 0.0
 
     def _cam_lens(self, cam):
         """(horizontal FOV in degrees, film width in mm) at the current pymxs time."""

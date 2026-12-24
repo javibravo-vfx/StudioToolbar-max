@@ -371,6 +371,9 @@ check("Physical: targeted, distance to the target", abs(phys(targeted=True, tran
 # lens shift: Max moves the picture right / up (+); Nuke and Houdini move the window, so the sign flips
 c = Phys(); c.film_width_mm, c.horizontal_shift, c.vertical_shift = 36.0, 10.0, 5.0
 check("shift: % of the film width", mgr._cam_shift(c) == (0.1, 0.05))
+v = Phys(); v.film_width, v.focal_length, v.horizontal_offset, v.vertical_offset, v.horizontal_shift = 36.0, 40.0, 0.25, 0.1, 0.9
+asp = mgr._image_aspect()[0]
+check("shift: V-Ray Shift = *_offset, frame width / height; Tilt ignored", mgr._cam_shift(v)[0] == 0.25 and abs(mgr._cam_shift(v)[1] + 0.1 / asp) < 1e-9, str(mgr._cam_shift(v)))
 s_ = dict(rand_sample(1, random.Random(5)), shift=mgr._cam_shift(c))
 t_ = stm.cam_to_nuke([s_], "CAM_shift", FILM, W / H, MPU)
 check("shift, Nuke: win_translate to the other side", " win_translate {-0.2 -0.1}" in t_, t_)

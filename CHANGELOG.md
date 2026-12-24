@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.9.5
+- Send To: the V-Ray Physical Camera's lens shift (Tilt & Shift › Shift) also goes to Nuke and Houdini.
+
 ## v4.9.4
 - Send To: the Physical camera's lens shift now goes to Nuke (win_translate) and Houdini (screen window). After Effects cameras have no lens shift: the status line says it wasn't transferred.
 

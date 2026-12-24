@@ -131,6 +131,34 @@ check("freeze / zero", [c[0] for c in calls[-2:]] == ["freeze", "zero"])
 state["counts"] = [0, 0, 0]; w._refresh()
 check("rig buttons off with nothing selected", not w.btn_helper.isEnabled() and not w.btn_freeze.isEnabled())
 state["counts"] = [0, 0, 6]
+names = {11: "CAM_track_v001", 22: "CAM_track_v002"}
+sel = {"cam": 0}; ground = {"name": ""}
+rt.STM_MT_selCamera = lambda: sel["cam"]
+rt.STM_MT_nameOf = lambda h: names.get(h, "")
+rt.STM_MT_groundName = lambda: ground["name"]
+rt.STM_MT_setGround = lambda: ground.update(name="terrain_geo") or 1
+rt.animationRange = types.SimpleNamespace(start=types.SimpleNamespace(frame=1001.0), end=types.SimpleNamespace(frame=1100.0))
+rt.sliderTime = types.SimpleNamespace(frame=1040.0)
+for fn, tag in (("realign", "realign"), ("drop", "drop"), ("cullFind", "cfind"), ("cullSelect", "csel"), ("cullHide", "chide"), ("cullShow", "cshow")):
+    setattr(rt, "STM_MT_" + fn, lambda *a, t=tag: (calls.append((t,) + a), t + " done")[1])
+w.tab_grp.button(6).setChecked(True)
+check("track: needs both cameras", not w.btn_main.isEnabled() and w.btn_main.text() == "Realign")
+w._use_camera("old"); check("track: nothing selected is a warning", "Select a camera" in w.info.text())
+sel["cam"] = 11; w._use_camera("old"); sel["cam"] = 22; w._use_camera("new")
+check("track: names + current frame", w.lbl_old.text() == "CAM_track_v001" and w.lbl_new.text() == "CAM_track_v002"
+      and w.sp_tframe.value() == 1040 and w.btn_main.isEnabled())
+grab("7_track"); w._main()
+check("track: realign call", calls[-1] == ("realign", 11, 22, 1040, False, 1001, 1100), str(calls[-1]))
+del names[11]; w._refresh(); check("track: a deleted camera turns the button off", not w.btn_main.isEnabled())
+w.tab_grp.button(7).setChecked(True)
+check("drop: needs a ground", not w.btn_main.isEnabled())
+w._set_ground(); w.sp_drop["follow"].setValue(60); w.sp_drop["spin"].setValue(180); w.sp_drop["vary"].setValue(20)
+grab("8_drop"); w._main()
+check("drop call", calls[-1] == ("drop", True, True, 60.0, 180.0, 20.0, 0.0), str(calls[-1]))
+w.tab_grp.button(8).setChecked(True); w._use_camera("cull"); grab("9_cull"); w._main()
+check("cull: uses the Bake range", calls[-1] == ("cfind", 22, False, 10, 50, 5, 15.0), str(calls[-1]))
+w._cull_select(); w._cull_hide(); w._cull_show()
+check("cull: select / hide / show", [c[0] for c in calls[-3:]] == ["csel", "chide", "cshow"])
 w.tab_grp.button(2).setChecked(True)
 w.close()
 w2 = mgr._open_magictools()

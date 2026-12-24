@@ -92,7 +92,10 @@ tools/                   ← the toolbar's tools, one folder each
   lookdev/         lookdev.py (launcher) + studio_lookdev_max/ (builder, dialog, render-engine adapters)
   lightrig/        studio_lightrig_max/ (publish / sync / shot setup) + ui.py
   studiolibrary/   studiolibrary.py
-  magictools/      magictools.ms + ui.py   ← Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig
+  magictools/      magictools.ms + ui.py   ← Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig, Track, Drop, Cull
+  cameramonitor/   ui.py                   ← on-set monitor data and speedometer over the camera view
+  cacherig/        cacherig.ms + ui.py     ← versions of the scene's caches
+  preflight/       preflight.ms + ui.py    ← checks before a render
   superattach/     superattach.ms + ui.py
 startup/                 ← copy into a Max scripts\startup folder (see Installation)
   StudioToolbar-max_Start.ms
@@ -104,10 +107,11 @@ dev/                     ← offline test harness (not needed on the studio driv
 
 | Section | Tools |
 |---|---|
-| Camera | Overscan · Bake Camera · Remove Background |
+| Camera | Overscan · Bake Camera · Camera Monitor · Remove Background |
 | Lighting | Lookdev Rig · Light Rig |
 | Rigging | Magic Tools · Super Attach |
 | Animation | Studio Library |
+| Scene | Cache Rig · Preflight |
 | Viewport | Show Textures |
 | Add-ons | every folder in `addons\` with an `addon.json` (only what is installed) |
 | Scripts | `scripts\` (and, until Studio Installer moves them, your scripts left in `max\tools` from before 3.0) |

@@ -1,0 +1,258 @@
+# -*- coding: utf-8 -*-
+"""
+Cache Rig — window of the Studio Toolbar for 3ds Max (TOOLS ▾ › Cache Rig).
+
+The caches of the scene (Alembic, VDB, V-Ray proxy…) with the version each one uses and the ones published after it;
+changes version by changing the path only. Its engine is cacherig.ms.
+
+Loaded by StudioToolbar-max.py when it starts: this file runs in the toolbar's namespace, so it uses the
+toolbar's widgets, colours and glyphs without importing them. Not meant to be run on its own.
+"""
+
+# ── versions on disk (no Max here, tested on its own) ────────────────────────
+CR_VER = re.compile(r"(?<![A-Za-z0-9])([vV])(\d{1,4})(?![A-Za-z0-9])")
+CR_FRAME = re.compile(r"#+|<frame\d*>|\$F\d*|%0?\d*d", re.I)       # name.####.vdb and the like
+
+
+def cr_split(path):
+    """('T:/a/b', ['v001', 'file_v001.abc']): the components from the first folder that carries the version.
+    None when the path has no version. The version is the file's; without one there, its nearest folder's."""
+    parts = re.split(r"[\\/]", path)
+    num = None
+    for c in reversed(parts):
+        found = CR_VER.findall(c.replace("_", " "))
+        if found:
+            num = int(found[-1][1]); break
+    if num is None: return None
+    has = [i for i, c in enumerate(parts) if any(int(n) == num for _, n in CR_VER.findall(c.replace("_", " ")))]
+    # folders above that only share the number (a project v001 far up) don't count: up to 3 above the file
+    first = min(i for i in has if i >= len(parts) - 4) if any(i >= len(parts) - 4 for i in has) else has[-1]
+    return parts[:first], parts[first:], num
+
+
+def _cr_swap(component, old, new):
+    """That component with the version changed, keeping its letter and digits (v001 → v012)."""
+    def one(m):
+        return m.group(1) + str(new).zfill(len(m.group(2))) if int(m.group(2)) == old else m.group(0)
+    return re.sub(r"(?<![A-Za-z0-9])([vV])(\d{1,4})(?![A-Za-z0-9])", one, component.replace("_", "\0")).replace("\0", "_")
+
+
+def _cr_listdir(folder, seen):
+    if folder not in seen:
+        try:
+            seen[folder] = os.listdir(folder)
+        except OSError:
+            seen[folder] = None
+    return seen[folder]
+
+
+def cr_exists(path, seen=None):
+    """The file is there; for a sequence (####), some frame of it."""
+    seen = {} if seen is None else seen
+    folder, name = os.path.split(path)
+    names = _cr_listdir(folder, seen)
+    if not names: return False
+    if not CR_FRAME.search(name):
+        return name.lower() in {n.lower() for n in names}
+    rx = re.compile(r"-?\d+".join(re.escape(t) for t in CR_FRAME.split(name)) + r"\Z", re.I)
+    return any(rx.match(n) for n in names)
+
+
+def cr_versions(path, seen=None):
+    """{number: path} of every version of that cache on disk, the current one included if it is there.
+    Only versions that really have the same file: a version folder still being written, or without it, is left out."""
+    seen = {} if seen is None else seen
+    sp = cr_split(path)
+    if sp is None: return {}
+    base, rest, num = sp
+    sep = "\\" if "\\" in path else "/"
+    folder = sep.join(base) or "."
+    if re.fullmatch(r"[A-Za-z]:", folder): folder += sep
+    frame = CR_FRAME.search(rest[0]) if len(rest) == 1 else None
+    out = {}
+    for n in _cr_listdir(folder, seen) or []:
+        tokens = [int(v) for _, v in CR_VER.findall(n.replace("_", " "))]
+        for v in set(tokens):
+            want = _cr_swap(rest[0], num, v)
+            if frame:
+                rx = r"-?\d+".join(re.escape(t) for t in CR_FRAME.split(want)) + r"\Z"
+                if not re.match(rx, n, re.I): continue
+            elif want.lower() != n.lower():
+                continue
+            full = sep.join(base + [want] + [_cr_swap(c, num, v) for c in rest[1:]])
+            if v not in out and cr_exists(full, seen): out[v] = full
+    return out
+
+
+def cr_rows(scan, seen=None):
+    """One row per file: [{path, name, version, versions, exists, refs, handles, nodes, kinds}], what needs attention first."""
+    seen, rows = {} if seen is None else seen, {}
+    for ref, handle, node, kind, path in scan:
+        r = rows.setdefault(path.replace("/", "\\").lower(), {"path": path, "refs": [], "handles": [], "nodes": [], "kinds": []})
+        r["refs"].append(ref)
+        for k, v in (("handles", handle), ("nodes", node), ("kinds", kind)):
+            if v not in r[k]: r[k].append(v)
+    for r in rows.values():
+        sp = cr_split(r["path"])
+        r["name"] = re.split(r"[\\/]", r["path"])[-1]
+        r["version"] = sp[2] if sp else None
+        r["versions"] = cr_versions(r["path"], seen)
+        r["exists"] = cr_exists(r["path"], seen)
+        r["latest"] = max(r["versions"], default=None)
+        r["state"] = ("missing" if not r["exists"] else
+                      "update" if r["latest"] is not None and r["version"] is not None and r["latest"] > r["version"] else "ok")
+    return sorted(rows.values(), key=lambda r: ({"missing": 0, "update": 1, "ok": 2}[r["state"]], r["name"].lower()))
+
+
+def cr_scan():
+    """The caches of the open scene, read by cacherig.ms: [(reference, handle, node, class, path)]."""
+    rt.fileIn(PATH_CACHERIG)
+    return [(int(i[0]), int(i[1]), str(i[2]), str(i[3]), str(i[4])) for i in (rt.STM_CR_scan() or [])]
+
+
+# ── window ───────────────────────────────────────────────────────────────────
+class CacheRigDialog(StmToolDialog):
+    STATE = {"missing": ("File missing", "#e06060"), "update": ("New version", "#d4b44a"), "ok": ("Up to date", "#70aa70")}
+    EXTRA = """
+        QTreeWidget { background: #1f1f1f; color: #d8d8d8; border: 1px solid #3d3d3d; border-radius: 4px; font-size: 9pt; outline: none; }
+        QTreeWidget::item { padding: 5px 4px; border-bottom: 1px solid #2a2a2a; }
+        QTreeWidget::item:selected { background: #2f4a54; color: #ffffff; }
+        QHeaderView::section { background: #2a2a2a; color: #9a9a9a; border: none; border-bottom: 1px solid #3d3d3d; padding: 5px 6px; font-size: 8pt; }
+        QTreeWidget QComboBox { padding: 1px 6px; }
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(G_CACHE, "Cache Rig",
+                         "The caches this scene reads and the versions published after them. Changing version only changes "
+                         "the file: materials, layers, IDs and modifiers stay.", parent)
+        self.rows, self.combos = [], []
+        top = QtWidgets.QHBoxLayout()
+        self.sum_lbl = self.label("", "value_big"); top.addWidget(self.sum_lbl, 1)
+        for t, slot, tip in (("Refresh", self.refresh, "Reads the scene and the folders again"),
+                             ("Set all to latest", self._all_latest, "Chooses the newest version in every row; Apply changes them")):
+            b = QtWidgets.QPushButton(t); b.setAutoDefault(False); b.setToolTip(tip); b.clicked.connect(lambda c=False, s=slot: s()); top.addWidget(b)
+        self.body.addLayout(top)
+        self.view = QtWidgets.QTreeWidget(); self.view.setStyleSheet(self.EXTRA); self.view.setRootIsDecorated(False)
+        self.view.setHeaderLabels(["Cache", "Version", "State", "Objects", "Type"])
+        self.view.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        self.view.setMinimumHeight(260)
+        h = self.view.header(); h.setStretchLastSection(False)
+        h.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
+        for i, wd in ((1, 128), (2, 110), (3, 150), (4, 130)): self.view.setColumnWidth(i, wd)
+        self.view.itemSelectionChanged.connect(self._selection)
+        self.body.addWidget(self.view, 1)
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
+        self.btn_sel = QtWidgets.QPushButton("Select objects"); self.btn_dir = QtWidgets.QPushButton("Open folder")
+        self.btn_link = QtWidgets.QPushButton("Choose file…")
+        self.btn_link.setToolTip("Points the selected row to another file (a cache that moved)")
+        for b, slot in ((self.btn_sel, self._select), (self.btn_dir, self._folder), (self.btn_link, self._relink)):
+            b.setAutoDefault(False); b.clicked.connect(lambda c=False, s=slot: s()); row.addWidget(b)
+        row.addStretch(); self.body.addLayout(row)
+        hint = self.label("If the new version brings objects that weren't in the old one, import those by hand: here only the "
+                          "objects already in the scene are updated.", "hint"); hint.setWordWrap(True)
+        self.body.addWidget(hint)
+        self.info = self.label("", "result"); self.info.setWordWrap(True); self.foot.addWidget(self.info, 1)
+        self.foot.addWidget(self.flat_button("Close", self.close))
+        self.btn_apply = self.main_button("Apply", self._apply); self.foot.addWidget(self.btn_apply)
+        self.resize(820, 520)
+        self.refresh()
+
+    def refresh(self, keep_info=False):
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            self.rows = cr_rows(cr_scan())
+            if not keep_info: self.info.setText("")
+        except Exception as e:
+            self.rows = []; self.info.setText(f"Error: {e}")
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        self._fill()
+
+    def _fill(self):
+        self.view.clear(); self.combos = []
+        for r in self.rows:
+            text, color = self.STATE[r["state"]]
+            nodes = r["nodes"][0] + (f"  + {len(r['nodes']) - 1}" if len(r["nodes"]) > 1 else "")
+            it = QtWidgets.QTreeWidgetItem([r["name"], "", text, nodes, r["kinds"][0]])
+            it.setToolTip(0, r["path"]); it.setToolTip(3, "\n".join(r["nodes"][:40]))
+            it.setForeground(2, QtGui.QBrush(QtGui.QColor(color)))
+            self.view.addTopLevelItem(it)
+            cb = QtWidgets.QComboBox()
+            nums = sorted(set(r["versions"]) | ({r["version"]} if r["version"] is not None else set()), reverse=True)
+            for n in nums: cb.addItem(f"v{n:03d}" + ("  latest" if n == r["latest"] and len(nums) > 1 else ""), n)
+            if nums: cb.setCurrentIndex(nums.index(r["version"]))
+            else: cb.addItem("–", None)
+            cb.setEnabled(len(nums) > 1)
+            cb.currentIndexChanged.connect(self._pending)
+            self.view.setItemWidget(it, 1, cb); self.combos.append(cb)
+        n = {k: sum(r["state"] == k for r in self.rows) for k in self.STATE}
+        self.sum_lbl.setText("No caches in this scene" if not self.rows else
+                             f"{len(self.rows)} cache{'s' if len(self.rows) != 1 else ''}" +
+                             (f"  ·  {n['update']} with a new version" if n["update"] else "") +
+                             (f"  ·  {n['missing']} missing" if n["missing"] else "") +
+                             ("  ·  all up to date" if not n["update"] and not n["missing"] else ""))
+        self._pending(); self._selection()
+
+    def _changes(self):
+        return [(r, cb.currentData()) for r, cb in zip(self.rows, self.combos)
+                if cb.currentData() is not None and cb.currentData() != r["version"] and cb.currentData() in r["versions"]]
+
+    def _pending(self, *a):
+        n = len(self._changes())
+        self.btn_apply.setEnabled(n > 0)
+        self.btn_apply.setText(f"Apply {n} change{'s' if n != 1 else ''}" if n else "Apply")
+
+    def _selection(self):
+        rows = self._selected()
+        self.btn_sel.setEnabled(bool(rows)); self.btn_dir.setEnabled(len(rows) == 1); self.btn_link.setEnabled(len(rows) == 1)
+
+    def _selected(self):
+        return [self.rows[i.row()] for i in self.view.selectionModel().selectedRows()] if self.rows else []
+
+    def _all_latest(self):
+        for r, cb in zip(self.rows, self.combos):
+            if r["latest"] is not None: cb.setCurrentIndex(max(0, cb.findData(r["latest"])))
+
+    def _set_path(self, jobs):
+        """[(row, new path)] → how many references didn't take it. One undo step."""
+        bad = 0
+        with pymxs.undo(True, "Cache Rig · version"):
+            for r, path in jobs:
+                bad += len(rt.STM_CR_set(rt.Array(*r["refs"]), path) or [])
+        rt.redrawViews()
+        return bad
+
+    def _apply(self):
+        ch = self._changes()
+        if not ch: return
+        try:
+            bad = self._set_path([(r, r["versions"][v]) for r, v in ch])
+            msg = f"{len(ch)} cache{'s' if len(ch) != 1 else ''} changed" + (f"  ·  {bad} objects didn't take it" if bad else "")
+        except Exception as e:
+            bad, msg = 1, f"Error: {e}"
+        self.info.setText(msg)
+        if hasattr(self.parent(), "_set_status"):
+            self.parent()._set_status("Caches changed" if not bad else "Cache Rig", "#70aa70" if not bad else "#d4a017", msg)
+        self.refresh(keep_info=True)
+
+    def _select(self):
+        rt.STM_CR_select(rt.Array(*[h for r in self._selected() for h in r["handles"]]))
+
+    def _folder(self):
+        d = os.path.dirname(self._selected()[0]["path"])
+        while d and not os.path.isdir(d) and os.path.dirname(d) != d: d = os.path.dirname(d)
+        self.parent()._open_in_explorer(d)
+
+    def _relink(self):
+        r = self._selected()[0]
+        ext = os.path.splitext(r["name"])[1]
+        f, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Choose the cache", os.path.dirname(r["path"]), f"Cache (*{ext});;All files (*)")
+        if not f: return
+        f = os.path.normpath(f)
+        m = CR_FRAME.search(r["name"])
+        if m:                                                # a sequence: back to its frame token
+            d, n = os.path.split(f)
+            f = os.path.join(d, re.sub(r"-?\d+(?=\.[^.]+\Z)", lambda _: m.group(0), n))
+        bad = self._set_path([(r, f)])
+        self.info.setText("File changed" if not bad else f"{bad} objects didn't take it")
+        self.refresh(keep_info=True)

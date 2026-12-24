@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.9.0
+- **Camera Monitor** (Camera): the data of an on-set monitor over the camera view, for previz. Lens, iris, focus, shutter, EI and WB from the camera itself, pan / tilt / roll with a level, height from world zero or a chosen ground, timecode, frame lines, thirds and safe areas. **Speedometer** for a moving object: km/h (or mph), drift angle and top speed. Click-through, nothing is added to the scene. Save review writes the range as JPGs with the monitor on them.
+- **Cache Rig** (Scene): the Alembic, VDB and V-Ray proxy caches of the scene, the version each one uses and the newer ones on disk. Changing version only changes the file path, in one undo.
+- **Preflight** (Scene): checks frames against the plate, size, camera, output, missing files, caches, motion blur and disk space before a render.
+- **Magic Tools**, three new tabs. Track: moves the null of a new matchmove so its camera lands on the old one at a frame. Drop: sits objects on the ground, with slope, spin and size variation. Cull: finds, selects or hides what a camera never sees in the range.
+
 ## v4.8.2
 - Light Rig gives the version selector the same room as Lookdev and marks latest and pinned versions separately.
 

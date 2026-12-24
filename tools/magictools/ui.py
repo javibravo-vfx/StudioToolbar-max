@@ -11,16 +11,20 @@ class MagicToolsDialog(StmToolDialog):
     """Front end of tools/magictools/magictools.ms: Dummy ⇄ Point, Fit Box, Pivot (its STM_MT_* functions do the work)."""
     CFG = os.path.join(PIPE_DIR, "magictools.json")
     PAGES = (("Dummy ⇄ Point", "Convert"), ("Fit Box", "Pick object…"), ("Pivot", None),
-             ("Match", None), ("Bake", "Bake"), ("Rig", None))
+             ("Match", None), ("Bake", "Bake"), ("Rig", None),
+             ("Track", "Realign"), ("Drop", "Drop to surface"), ("Cull", "Find"))
     DESCS = ("Turns Dummies into Points (or back) in place — same box on screen, and the rig doesn't notice.",
              "Makes a Point or Dummy box wrap an object (a wheel, a door…) — without touching its transform, or with its pivot moved to the center.",
              "Puts the pivot of the selection on its bounding box, the world origin or another object's pivot.",
              "Copies another object's transform (Maya Match Transform) or size (Houdini Match Size) onto the selection.",
              "Turns any motion — links, constraints, wires — into plain keys, in world or in its parent.",
-             "A Point / Dummy on the selected vertices, edges, faces or objects, and Freeze for controls that rest at 0,0,0.")
+             "A Point / Dummy on the selected vertices, edges, faces or objects, and Freeze for controls that rest at 0,0,0.",
+             "A new matchmove arrived: moves its null so the new camera lands on the old one, with the scene where it was.",
+             "Sits rocks, plants or props on the ground — following the slope, with some variation if you want it.",
+             "Finds what a camera never sees in the whole range, to select it or hide it and work lighter.")
     AXIS = ("min", "center", "max")
     EXTRA = f"""
-        QPushButton#tab {{ padding: 5px 14px; border-radius: 0; background: #262626; border: 1px solid #3d3d3d;
+        QPushButton#tab {{ padding: 5px 10px; border-radius: 0; background: #262626; border: 1px solid #3d3d3d;
                            color: #9a9a9a; font-size: 9pt; }}
         QPushButton#tab:hover {{ color: #e0e0e0; }}
         QPushButton#tab:checked {{ background: #313131; border-bottom: 2px solid {IC_ACCENT}; color: #ffffff; }}
@@ -36,7 +40,7 @@ class MagicToolsDialog(StmToolDialog):
     def __init__(self, parent=None):
         super().__init__(G_MAGIC, "Magic Tools",
                          "Rigging helpers — Dummies to Points without breaking anything, helper boxes that wrap "
-                         "objects, pivots, match transform / size, bake to world, freeze.", parent)
+                         "objects, pivots, match, bake, freeze, realign a track, drop to surface, camera cull.", parent)
         self.setStyleSheet(self.styleSheet() + self.EXTRA)
         path = PATH_MAGICTOOLS
         rt.execute("global STM_MT_NoDialog = true")
@@ -270,6 +274,85 @@ class MagicToolsDialog(StmToolDialog):
                                "in their rest pose and go back to it in one click."))
         v.addStretch()
 
+        # ── 7 · Track ────────────────────────────────────────────────────────
+        def camera_row(card, title, tip, slot):
+            row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
+            t = self.label(title, "field_lbl"); t.setMinimumWidth(80); row.addWidget(t)
+            l = self.label("—", "value_big"); row.addWidget(l, 1)
+            b = QtWidgets.QPushButton("Use selected"); b.setAutoDefault(False); b.setToolTip(tip); b.clicked.connect(slot)
+            row.addWidget(b); card.addLayout(row)
+            return l
+        self._cam_old = self._cam_new = self._cam_cull = 0           # node handles
+        v = self._page()
+        c = self._card(v, "Cameras")
+        self.lbl_old = camera_row(c, "Old track", "Select the camera that is already lined up", lambda: self._use_camera("old"))
+        self.lbl_new = camera_row(c, "New track", "Select the camera of the new track", lambda: self._use_camera("new"))
+        c = self._card(v, "Match")
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
+        self.sp_tframe = QtWidgets.QSpinBox(); self.sp_tframe.setRange(-100000, 100000); self.sp_tframe.setMinimumWidth(80)
+        row.addWidget(self.label("At frame", "field_lbl")); row.addWidget(self.sp_tframe)
+        row.addWidget(self.flat_button("Current frame", lambda: self.sp_tframe.setValue(self._now())))
+        row.addStretch(); c.addLayout(row)
+        self.chk_tscale = QtWidgets.QCheckBox("Match the scale too (from how far each camera travels in the scene range)")
+        self.chk_tscale.setToolTip("For tracks solved again with another scale. Needs a camera that really travels")
+        c.addWidget(self.chk_tscale)
+        c.addWidget(self._hint("Moves the null the new camera hangs from (its top parent; one is created at 0,0,0 if it has none). "
+                               "The new camera keeps its keys and nothing else in the scene moves. Bake Alembic cameras first."))
+        v.addStretch()
+
+        # ── 8 · Drop ─────────────────────────────────────────────────────────
+        v = self._page()
+        c = self._card(v, "Ground")
+        row = QtWidgets.QHBoxLayout()
+        self.lbl_ground = self.label("—", "value_big"); row.addWidget(self.lbl_ground, 1)
+        b = QtWidgets.QPushButton("Set ground"); b.setAutoDefault(False)
+        b.setToolTip("The selected meshes are the ground (one or several)"); b.clicked.connect(self._set_ground)
+        row.addWidget(b); c.addLayout(row)
+        self.seg_dfrom = self._segment(c, ["Highest surface", "Surface under each object"], int(cfg.get("d_from", 1)))
+        c = self._card(v, "Objects")
+        self.lbl_drop = self.label("", "value_big"); c.addWidget(self.lbl_drop)
+        self.seg_drest = self._segment(c, ["Lowest point", "Pivot"], int(cfg.get("d_rest", 1)))
+        grid = QtWidgets.QGridLayout(); grid.setHorizontalSpacing(10); grid.setVerticalSpacing(6)
+        self.sp_drop = {}
+        for i, (key, text, hi, suffix, val, tip) in enumerate((
+                ("follow", "Follow slope", 100, " %", 0, "0 stays upright, 100 stands square to the surface"),
+                ("spin", "Random spin", 180, " °", 0, "Turns each object up to ± this angle"),
+                ("vary", "Random size", 90, " %", 0, "Scales each object up to ± this much. Every run varies it again"),
+                ("sink", "Sink", 100000, "", 0, "Scene units into the ground; negative floats"))):
+            sp = QtWidgets.QDoubleSpinBox(); sp.setDecimals(1); sp.setRange(-hi if key == "sink" else 0, hi)
+            sp.setSuffix(suffix); sp.setValue(float(cfg.get("d_" + key, val))); sp.setMinimumWidth(90); sp.setToolTip(tip)
+            grid.addWidget(self.label(text, "field_lbl"), i // 2, (i % 2) * 2); grid.addWidget(sp, i // 2, (i % 2) * 2 + 1)
+            self.sp_drop[key] = sp
+        grid.setColumnStretch(4, 1); c.addLayout(grid)
+        c.addWidget(self._hint("Straight down in world Z; linked children go along. With thousands of polygons in the ground "
+                               "it takes a while: a low version works the same."))
+        v.addStretch()
+
+        # ── 9 · Cull ─────────────────────────────────────────────────────────
+        v = self._page()
+        c = self._card(v, "Camera")
+        self.lbl_cull = camera_row(c, "Camera", "Select the shot camera", lambda: self._use_camera("cull"))
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
+        self.sp_cmargin = QtWidgets.QDoubleSpinBox(); self.sp_cmargin.setRange(0, 500); self.sp_cmargin.setDecimals(0)
+        self.sp_cmargin.setSuffix(" %"); self.sp_cmargin.setValue(float(cfg.get("c_margin", 15))); self.sp_cmargin.setMinimumWidth(80)
+        self.sp_cmargin.setToolTip("Extra room around the frame: overscan, motion blur, near shadows")
+        self.sp_cstep = QtWidgets.QSpinBox(); self.sp_cstep.setRange(1, 1000); self.sp_cstep.setSuffix(" fr")
+        self.sp_cstep.setValue(int(cfg.get("c_step", 5))); self.sp_cstep.setMinimumWidth(80)
+        row.addWidget(self.label("Margin", "field_lbl")); row.addWidget(self.sp_cmargin); row.addSpacing(10)
+        row.addWidget(self.label("Check every", "field_lbl")); row.addWidget(self.sp_cstep); row.addStretch()
+        c.addLayout(row)
+        c.addWidget(self._hint("Uses the range of the Bake tab. Checks each object's box, so nothing in frame is left out."))
+        c = self._card(v, "Outside the frame")
+        row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
+        for t, slot in (("Select", self._cull_select), ("Hide", self._cull_hide), ("Show hidden", self._cull_show)):
+            b = QtWidgets.QPushButton(t); b.setAutoDefault(False); b.clicked.connect(slot); row.addWidget(b)
+        row.addStretch(); c.addLayout(row)
+        c.addWidget(self._hint("What is out of frame can still cast shadows, show in reflections or bounce light: check a frame "
+                               "before you render with it hidden. Caches that move inside their mesh (dust, simulations) are "
+                               "judged by their shape at the current frame. Show hidden brings back everything hidden here, "
+                               "also after reopening the scene."))
+        v.addStretch()
+
         # footer
         self.info = self.label("", "result"); self.info.setWordWrap(True)
         self.foot.addWidget(self.info, 1)
@@ -384,6 +467,18 @@ class MagicToolsDialog(StmToolDialog):
             elif page == 4:
                 self.bake_lbl.setText(txt)
                 self.btn_main.setEnabled(n > 0)
+            elif page == 6:
+                for l, h in ((self.lbl_old, self._cam_old), (self.lbl_new, self._cam_new)):
+                    l.setText(self._name_of(h) or "—")
+                self.btn_main.setEnabled(bool(self._name_of(self._cam_old) and self._name_of(self._cam_new)))
+            elif page == 7:
+                ground = self._text(rt.STM_MT_groundName)
+                self.lbl_ground.setText(ground or "Select the ground and press Set ground")
+                self.lbl_drop.setText(txt)
+                self.btn_main.setEnabled(bool(ground) and n > 0)
+            elif page == 8:
+                self.lbl_cull.setText(self._name_of(self._cam_cull) or "—")
+                self.btn_main.setEnabled(bool(self._name_of(self._cam_cull)))
             else:
                 self.btn_helper.setEnabled(n > 0)
                 self.btn_freeze.setEnabled(n > 0); self.btn_zero.setEnabled(n > 0)
@@ -400,7 +495,9 @@ class MagicToolsDialog(StmToolDialog):
                    "start": self.sp_start.value(), "end": self.sp_end.value(), "step": self.sp_step.value(),
                    "unlink": self.chk_unlink.isChecked(), "h_kind": self.seg_h_kind.checkedId(),
                    "h_orient": self.seg_h_orient.checkedId(), "h_size": self.sp_hsize.value(),
-                   "h_link": self.seg_hlink.checkedId()}
+                   "h_link": self.seg_hlink.checkedId(), "d_from": self.seg_dfrom.checkedId(),
+                   "d_rest": self.seg_drest.checkedId(), "c_margin": self.sp_cmargin.value(), "c_step": self.sp_cstep.value()}
+            cfg.update({"d_" + k: sp.value() for k, sp in self.sp_drop.items()})
             cfg.update({"mt_" + k: cb.isChecked() for k, cb in self.chk_mt.items()})
             cfg.update({"look_" + k: cb.isChecked() for k, cb in self.chk_look.items()})
             with open(self.CFG, "w", encoding="utf-8") as f:
@@ -444,6 +541,12 @@ class MagicToolsDialog(StmToolDialog):
             self._fit_pick()
         elif page == 4:
             self._bake()
+        elif page == 6:
+            self._realign()
+        elif page == 7:
+            self._drop()
+        elif page == 8:
+            self._cull_find()
 
     def _convert(self):
         lk = self.chk_look
@@ -501,3 +604,65 @@ class MagicToolsDialog(StmToolDialog):
 
     def _to_zero(self):
         return self._call("Frozen pose", rt.STM_MT_toZero)
+
+    # ── Track · Drop · Cull ──
+    @staticmethod
+    def _text(fn, *args):
+        try:
+            return str(fn(*args) or "")
+        except Exception:
+            return ""
+
+    def _name_of(self, handle):
+        return self._text(rt.STM_MT_nameOf, handle) if handle else ""
+
+    @staticmethod
+    def _now():
+        try:
+            return int(round(float(rt.sliderTime.frame)))
+        except Exception:
+            return 0
+
+    @staticmethod
+    def _scene_range():
+        return int(round(float(rt.animationRange.start.frame))), int(round(float(rt.animationRange.end.frame)))
+
+    def _use_camera(self, which):
+        try:
+            h = int(rt.STM_MT_selCamera())
+        except Exception:
+            h = 0
+        if not h:
+            self._done("Select a camera first", "Camera"); return
+        setattr(self, "_cam_" + which, h)
+        if which == "new":
+            self.sp_tframe.setValue(self._now())
+        self.info.setText("")
+        self._refresh()
+
+    def _realign(self):
+        return self._call("Realign track", rt.STM_MT_realign, self._cam_old, self._cam_new, self.sp_tframe.value(),
+                          self.chk_tscale.isChecked(), *self._scene_range())
+
+    def _set_ground(self):
+        rt.STM_MT_setGround()
+        self._refresh()
+
+    def _drop(self):
+        d = {k: sp.value() for k, sp in self.sp_drop.items()}
+        return self._call("Drop to surface", rt.STM_MT_drop, self.seg_dfrom.checkedId() == 1, self.seg_drest.checkedId() == 1,
+                          d["follow"], d["spin"], d["vary"], d["sink"])
+
+    def _cull_find(self):
+        scene, a, b, _ = self._range()
+        return self._call("Camera cull", rt.STM_MT_cullFind, self._cam_cull, scene, a, b, self.sp_cstep.value(),
+                          self.sp_cmargin.value(), undo=False)
+
+    def _cull_select(self):
+        return self._call("Camera cull", rt.STM_MT_cullSelect)
+
+    def _cull_hide(self):
+        return self._call("Camera cull", rt.STM_MT_cullHide)
+
+    def _cull_show(self):
+        return self._call("Camera cull", rt.STM_MT_cullShow)

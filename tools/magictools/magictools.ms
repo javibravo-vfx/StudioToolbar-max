@@ -1,6 +1,6 @@
 ﻿-- ============================================================
 --  STM Magic Tools
---  Version : 05
+--  Version : 06
 --  Author  : javibravovfx
 --  License : MIT
 -- ------------------------------------------------------------
@@ -33,6 +33,10 @@
 --      at the center of selected vertices / edges / faces or objects,
 --      oriented to the world, the object or the normal.
 --    - Freeze Transform / back to frozen pose (Maya Freeze).
+--    - Realign track: moves the null of a new matchmove so its camera
+--      lands on the old one at a frame (scale optional).
+--    - Drop to surface: sits objects on the ground, slope / spin / size.
+--    - Camera cull: finds, selects or hides what a camera never sees.
 --
 --  The Studio Toolbar opens its own window over these functions
 --  (TOOLS > Magic Tools). Run on its own it opens a small dialog.
@@ -733,6 +737,290 @@ fn STM_MT_toZero =
 	)
 	completeRedraw()
 	if n == 0 then "Nothing frozen in the selection (Freeze first)" else (STM_MT_plural n "object") + " back to the frozen pose"
+)
+
+-- ------------------------------------------------------------
+--  7 · Realign track
+-- ------------------------------------------------------------
+fn STM_MT_rigid tm = matrix3 (normalize tm.row1) (normalize tm.row2) (normalize tm.row3) tm.row4
+fn STM_MT_isCamera o = isValidNode o and superClassOf o == camera
+fn STM_MT_topNode o = ( while o.parent != undefined do o = o.parent; o )
+
+-- handle of the first camera of the selection (0: none); the window keeps handles, not names
+fn STM_MT_selCamera =
+(
+	local cams = for o in selection where STM_MT_isCamera o collect o
+	if cams.count == 0 then 0 else cams[1].inode.handle
+)
+fn STM_MT_nodeOf h = ( local n = maxOps.getNodeByHandle h; if isValidNode n then n else undefined )
+fn STM_MT_nameOf h = ( local n = STM_MT_nodeOf h; if n == undefined then "" else n.name )
+
+-- length of the path the camera travels, in 10 steps (so the jitter of a track doesn't add up)
+fn STM_MT_travel cam frA frB =
+(
+	local len = 0.0, prev = undefined
+	for i = 0 to 10 do
+	(
+		local t = frA + (frB - frA) * i / 10.0
+		local p = at time t cam.transform.row4
+		if prev != undefined do len += distance p prev
+		prev = p
+	)
+	len
+)
+
+fn STM_MT_angleBetween tmA tmB =
+(
+	local ca = (dot tmA.row1 tmB.row1 + dot tmA.row2 tmB.row2 + dot tmA.row3 tmB.row3 - 1.0) / 2.0
+	acos (amin 1.0 (amax -1.0 ca))
+)
+
+-- moves the null of the new track so its camera lands on the old one at the frame fr
+fn STM_MT_realign hOld hNew fr scaleIt frA frB =
+(
+	local camA = STM_MT_nodeOf hOld, camB = STM_MT_nodeOf hNew
+	if camA == undefined or camB == undefined do return "Select and set both cameras first"
+	if camA == camB do return "Select two different cameras"
+	local tgt = try ( camB.target ) catch ( undefined )
+	if isValidNode tgt do return "Couldn't realign: the new camera has a target (Bake Camera first)"
+	local root = STM_MT_topNode camB
+	if root == STM_MT_topNode camA do return "Couldn't realign: both cameras hang from the same null"
+	if root != camB and STM_MT_isAnim root do return "Couldn't realign: " + root.name + " has keys, it has to be still"
+	local sc = 1.0
+	if scaleIt do
+	(
+		local lenA = STM_MT_travel camA frA frB, lenB = STM_MT_travel camB frA frB
+		if lenA < 1e-4 or lenB < 1e-4 do return "Couldn't match the scale: a camera doesn't travel in this range"
+		sc = lenA / lenB
+	)
+	with animate off
+	(
+		if root == camB do
+		(
+			root = Point size:20 box:true cross:true
+			root.name = uniqueName (camB.name + "_align_")
+			root.transform = matrix3 1
+			camB.parent = root
+		)
+		local tmA = STM_MT_rigid (at time fr camA.transform)
+		local tmB = STM_MT_rigid (at time fr camB.transform)
+		root.transform = root.transform * (inverse tmB) * (scaleMatrix [sc, sc, sc]) * tmA
+	)
+	-- how far apart they are at the ends of the range
+	local worst = 0.0, worstAng = 0.0
+	for t in #(frA, fr, frB) do
+	(
+		local a = STM_MT_rigid (at time t camA.transform), b = STM_MT_rigid (at time t camB.transform)
+		worst = amax worst (distance a.row4 b.row4)
+		worstAng = amax worstAng (STM_MT_angleBetween a b)
+	)
+	completeRedraw()
+	root.name + " moved  ·  cameras match at " + (fr as string) + "  ·  largest difference in the range " + \
+	(units.formatValue worst) + ", " + (formattedPrint worstAng format:".2f") + "°" + \
+	(if scaleIt then "  ·  scale ×" + (formattedPrint sc format:".4g") else "")
+)
+
+-- ------------------------------------------------------------
+--  8 · Drop to surface
+-- ------------------------------------------------------------
+global STM_MT_ground = #()
+fn STM_MT_validGround = for g in STM_MT_ground where isValidNode g collect g
+fn STM_MT_setGround =
+(
+	STM_MT_ground = for o in selection where superClassOf o == GeometryClass collect o
+	STM_MT_ground.count
+)
+fn STM_MT_groundName =
+(
+	local g = STM_MT_validGround()
+	case g.count of ( 0: ""; 1: g[1].name; default: g[1].name + " + " + ((g.count - 1) as string) )
+)
+
+-- highest hit under the point p: a ray (pos, dir = normal) or undefined
+fn STM_MT_groundHit p grounds =
+(
+	local best = undefined
+	for g in grounds do
+	(
+		local r = intersectRay g (ray p [0, 0, -1])
+		if r != undefined and (best == undefined or r.pos.z > best.pos.z) do best = r
+	)
+	best
+)
+
+-- turns a (unit) into b (unit) through the shortest way
+fn STM_MT_turn a b =
+(
+	local axis = cross a b
+	if (length axis) < 1e-6 do return (matrix3 1)
+	local ang = acos (amin 1.0 (amax -1.0 (dot a b)))
+	local r = (angleaxis ang (normalize axis)) as matrix3
+	r.row4 = [0, 0, 0]
+	local r2 = inverse r
+	if (distance (a * r) b) <= (distance (a * r2) b) then r else r2
+)
+
+-- fromTop: the highest surface · else the one under each object · restLow: lowest point (else the pivot)
+-- follow 0-100 the slope · spin ± degrees · vary ± % of size · sink: units into the ground
+fn STM_MT_drop fromTop restLow follow spin vary sink =
+(
+	local grounds = STM_MT_validGround()
+	if grounds.count == 0 do return "Select the ground and press Set ground"
+	local objs = for o in (STM_MT_topLevel (selection as array)) where (findItem grounds o) == 0 collect o
+	if objs.count == 0 do return "Select the objects to drop"
+	local topZ = -1e30
+	for g in grounds do topZ = amax topZ g.max.z
+	local done = 0, missed = 0
+	with animate off
+	(
+		for o in objs do
+		(
+			local p = o.transform.row4
+			local bb = STM_MT_boundsIn (STM_MT_collect o #() true) (matrix3 1)
+			local high = if bb == undefined then p.z else amax p.z bb[2].z
+			local hit = STM_MT_groundHit [p.x, p.y, (if fromTop then topZ else high) + 1.0] grounds
+			if hit == undefined then missed += 1
+			else
+			(
+				local tm = o.transform
+				tm.row4 = [0, 0, 0]
+				local axis = [0, 0, 1]
+				if follow > 0 do
+				(
+					local nrm = normalize hit.dir
+					if nrm.z < 0 do nrm = -nrm
+					local k = follow / 100.0
+					axis = normalize ([0, 0, 1] * (1.0 - k) + nrm * k)
+					tm = tm * (STM_MT_turn (normalize tm.row3) axis)
+				)
+				if spin > 0 do tm = tm * ((angleaxis (random (-1.0 * spin) (1.0 * spin)) axis) as matrix3)
+				if vary > 0 do
+				(
+					local k = 1.0 + (random (-1.0 * vary) (1.0 * vary)) / 100.0
+					tm = (scaleMatrix [k, k, k]) * tm
+				)
+				tm.row4 = p
+				if follow > 0 or spin > 0 or vary > 0 do o.transform = tm
+				local low = p.z
+				if restLow do
+				(
+					local b2 = STM_MT_boundsIn (STM_MT_collect o #() true) (matrix3 1)
+					if b2 != undefined do low = b2[1].z
+				)
+				in coordsys world move o [0, 0, hit.pos.z - low - sink]
+				done += 1
+			)
+		)
+	)
+	completeRedraw()
+	local msg = (STM_MT_plural done "object") + " on the ground"
+	if missed > 0 do msg += "  ·  " + (missed as string) + " with no ground below, not moved"
+	msg
+)
+
+-- ------------------------------------------------------------
+--  9 · Camera cull
+-- ------------------------------------------------------------
+global STM_MT_outside = #()
+
+-- tangent of half the horizontal FOV at the current time
+fn STM_MT_halfTan cam aspect =
+(
+	local spec = try ( cam.specify_fov ) catch ( false )
+	local zf = try ( cam.zoom_factor ) catch ( 1.0 )
+	if zf == undefined or zf <= 0 do zf = 1.0
+	if (isProperty cam #film_width_mm) and spec != true do return (cam.film_width_mm / (2.0 * cam.focal_length_mm * zf))
+	if (isProperty cam #film_width) and (isProperty cam #focal_length) and spec != true do return (cam.film_width / (2.0 * cam.focal_length * zf))
+	local t = tan (cam.fov / 2.0)
+	local ft = try ( cam.fovType ) catch ( 1 )
+	case ft of ( 2: t * aspect; 3: t * aspect / (sqrt (1.0 + aspect * aspect)); default: t )
+)
+
+fn STM_MT_box8 bb =
+(
+	local a = bb[1], b = bb[2]
+	#(a, [b.x, a.y, a.z], [a.x, b.y, a.z], [b.x, b.y, a.z], [a.x, a.y, b.z], [b.x, a.y, b.z], [a.x, b.y, b.z], b)
+)
+
+-- true when the 8 points (camera space) are all on the outer side of one plane of the frustum
+fn STM_MT_isOutside pts tx ty =
+(
+	local l = true, r = true, u = true, d = true, back = true
+	for p in pts do
+	(
+		local w = -p.z
+		if w > 0 do back = false
+		if p.x > -w * tx do l = false
+		if p.x < w * tx do r = false
+		if p.y < w * ty do u = false
+		if p.y > -w * ty do d = false
+	)
+	l or r or u or d or back
+)
+
+-- geometry the camera never sees in the range, into STM_MT_outside; returns the message
+fn STM_MT_cullFind hCam useScene startF endF stepF margin =
+(
+	STM_MT_outside = #()
+	local cam = STM_MT_nodeOf hCam
+	if cam == undefined do return "Select a camera and set it first"
+	if useScene do ( startF = animationRange.start.frame as integer; endF = animationRange.end.frame as integer )
+	local fr = STM_MT_frames startF endF stepF
+	local aspect = renderWidth * renderPixelAspect / (renderHeight as float)
+	local k = 1.0 + margin / 100.0
+	local left = for o in geometry where not o.isHiddenInVpt and classOf o != TargetObject collect o
+	local total = left.count
+	-- each object's own box (its shape at the current frame); its transform moves it in time
+	local boxes = for o in left collect (STM_MT_box8 (nodeGetBoundingBox o o.transform))
+	for t in fr while left.count > 0 do
+	(
+		local inv = inverse (STM_MT_rigid (at time t cam.transform))
+		local tx = (at time t (STM_MT_halfTan cam aspect))
+		local ty = tx / aspect * k
+		tx *= k
+		for i = left.count to 1 by -1 do
+		(
+			local tm = (at time t left[i].transform) * inv
+			local pts = for c in boxes[i] collect (c * tm)
+			if not (STM_MT_isOutside pts tx ty) do ( deleteItem left i; deleteItem boxes i )
+		)
+	)
+	STM_MT_outside = left
+	(left.count as string) + " of " + (total as string) + " visible objects never in " + cam.name + "'s frame  ·  " + \
+	(fr.count as string) + " frames checked"
+)
+
+fn STM_MT_cullSelect =
+(
+	local objs = for o in STM_MT_outside where isValidNode o collect o
+	if objs.count == 0 do return "Nothing outside the frame"
+	select objs
+	(STM_MT_plural objs.count "object") + " selected"
+)
+
+-- the hidden ones go to a selection set, saved with the scene, to bring them back
+fn STM_MT_cullHide =
+(
+	local objs = for o in STM_MT_outside where isValidNode o and not o.isHidden collect o
+	if objs.count == 0 do return "Nothing outside the frame"
+	local old = selectionSets["CAMERA_CULL"]
+	local all = if old == undefined then #() else (for o in old collect o)
+	for o in objs do appendIfUnique all o
+	selectionSets["CAMERA_CULL"] = all
+	hide objs
+	completeRedraw()
+	(STM_MT_plural objs.count "object") + " hidden  ·  kept in the selection set CAMERA_CULL"
+)
+
+fn STM_MT_cullShow =
+(
+	local old = selectionSets["CAMERA_CULL"]
+	if old == undefined do return "Nothing hidden by Camera cull"
+	local objs = for o in old collect o
+	unhide objs
+	deleteItem selectionSets "CAMERA_CULL"
+	completeRedraw()
+	(STM_MT_plural objs.count "object") + " visible again"
 )
 
 -- ------------------------------------------------------------

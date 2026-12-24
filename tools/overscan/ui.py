@@ -198,11 +198,16 @@ def overscan_camera(cam, factor):
     fov = wider(cam.fov) if getattr(cam, "specify_fov", False) else None      # read before the film changes
     if physical:
         cam.film_width_mm = float(cam.film_width_mm) * factor
-        for p in ("horizontal_shift", "vertical_shift"):                      # % of the film: same offset in mm
-            v = float(getattr(cam, p, 0.0) or 0.0)
-            if v:
-                setattr(cam, p, v / factor)
     else:
         cam.film_width = float(cam.film_width) * factor
+    # The lens shift is a fraction of the film: divided by the factor it stays the same offset in mm.
+    # V-Ray: the Shift spinners answer to *_offset; *_shift is the same parameter or the Tilt, so never both.
+    for axis in ("horizontal", "vertical"):
+        p = axis + "_shift"
+        if not physical and getattr(cam, axis + "_offset", None) is not None:
+            p = axis + "_offset"
+        v = float(getattr(cam, p, 0.0) or 0.0)
+        if v:
+            setattr(cam, p, v / factor)
     if fov is not None:
         cam.fov = fov

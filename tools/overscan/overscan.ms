@@ -87,7 +87,17 @@ rollout _roOverScan "Overscan — Studio Toolbar" (
                         if isProperty targetCam #horizontal_shift and targetCam.horizontal_shift != 0 do targetCam.horizontal_shift /= factor
                         if isProperty targetCam #vertical_shift and targetCam.vertical_shift != 0 do targetCam.vertical_shift /= factor
                     )
-                    else if isProperty targetCam #film_width do targetCam.film_width *= factor
+                    else if isProperty targetCam #film_width do
+                    (
+                        targetCam.film_width *= factor
+                        -- V-Ray: Shift answers to *_offset (*_shift is the same parameter or the Tilt, never both)
+                        for names in #(#(#horizontal_offset, #horizontal_shift), #(#vertical_offset, #vertical_shift)) do
+                        (
+                            local v = undefined, p = names[1]
+                            try (v = getProperty targetCam p) catch (p = names[2]; try (v = getProperty targetCam p) catch ())
+                            if v != undefined and v != 0 do setProperty targetCam p (v / factor)
+                        )
+                    )
                     if newFov != undefined do targetCam.fov = newFov
                     
                     renderWidth = xres; renderHeight = yres

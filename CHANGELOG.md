@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.9.8
+- Overscan: the V-Ray camera's lens shift is compensated too, so the plate stays in place.
+
 ## v4.9.7
 - Send To Nuke: the V-Ray camera's vertical shift went too far up; fixed.
 

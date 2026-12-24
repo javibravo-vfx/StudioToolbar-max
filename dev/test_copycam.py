@@ -384,4 +384,24 @@ check("shift, Houdini: winx / winy", k_["extra"] == ["focal", "winx", "winy"] an
       and abs(k_["keys"][0][4] + 0.05 * W / H) < 1e-6, str(k_["keys"][0][2:]))
 check("no shift: no win_translate", "win_translate" not in stm.cam_to_nuke([rand_sample(1, random.Random(5))], "C", FILM, W / H, MPU))
 
+# the toolbar's Overscan: the shift keeps its offset in mm
+_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "overscan", "ui.py"), encoding="utf-8").read()
+_ns = {"math": math}
+exec(compile(ast.Module([n for n in ast.parse(_src).body if getattr(n, "name", "") == "overscan_camera"], []), "ui", "exec"), _ns)
+
+class _VR:                                             # V-Ray 7: *_offset and *_shift are the same parameter
+    film_width, focal_length, specify_fov, fov, h, v_ = 23.76, 23.1, False, 54.4, 0.25, 0.1
+    horizontal_offset = property(lambda o: o.h, lambda o, x: setattr(o, "h", x))
+    horizontal_shift = horizontal_offset
+    vertical_offset = property(lambda o: o.v_, lambda o, x: setattr(o, "v_", x))
+    vertical_shift = vertical_offset
+o_ = _VR(); _ns["overscan_camera"](o_, 1.5)
+check("Overscan, V-Ray: shift divided once", abs(o_.h - 0.25 / 1.5) < 1e-9 and abs(o_.v_ - 0.1 / 1.5) < 1e-9 and abs(o_.film_width - 35.64) < 1e-9, (o_.h, o_.v_))
+o_ = types.SimpleNamespace(film_width=23.76, focal_length=23.1, horizontal_offset=0.25, vertical_offset=0.1, horizontal_shift=0.3, vertical_shift=0.2)
+_ns["overscan_camera"](o_, 1.5)
+check("Overscan, V-Ray with a separate Tilt: only the shift", abs(o_.horizontal_offset - 0.25 / 1.5) < 1e-9 and (o_.horizontal_shift, o_.vertical_shift) == (0.3, 0.2))
+o_ = types.SimpleNamespace(film_width_mm=36.0, horizontal_shift=25.0, vertical_shift=5.0)
+_ns["overscan_camera"](o_, 1.5)
+check("Overscan, Physical: shift divided", abs(o_.horizontal_shift - 25 / 1.5) < 1e-9 and abs(o_.vertical_shift - 5 / 1.5) < 1e-9)
+
 print("\n%d failures" % len(fails), fails)

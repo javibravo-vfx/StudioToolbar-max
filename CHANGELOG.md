@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.9.6
+- Send To: the V-Ray camera's vertical shift goes to the right side and by the right amount.
+
 ## v4.9.5
 - Send To: the V-Ray Physical Camera's lens shift (Tilt & Shift › Shift) also goes to Nuke and Houdini.
 

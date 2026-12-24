@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.9.5"
+VERSION = "4.9.6"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -757,8 +757,8 @@ def _nuke_node(item, aspect, m_per_unit, xpos=0, label=""):
         film = item["film"]
         lines += [f" focal {_nk_knob([_focal_from_hfov(s['hfov'], film) for s in smp], f0)}",
                   f" haperture {_num(film)}", f" vaperture {_num(film / aspect if aspect else film)}"]
-        if _has_shift(item):                          # win_translate: 2 = the whole aperture width, on both axes
-            lines.append(f" win_translate {_nk_vec([[2 * c for c in _shift(s)] for s in smp], f0)}")
+        if _has_shift(item):                          # win_translate: 2 = the whole width (x) / the whole height (y), measured in Nuke
+            lines.append(f" win_translate {_nk_vec([[2 * _shift(s)[0], 2 * _shift(s)[1] * (aspect or 1.0)] for s in smp], f0)}")
     elif kind == "light":
         lines += [f" color {_nk_vec([list(s['color']) for s in smp], f0)}",
                   f" intensity {_nk_knob([s['intensity'] for s in smp], f0)}"]
@@ -3391,14 +3391,14 @@ class StudioToolbar(QtWidgets.QWidget):
         return f * float(g("zoom_factor", 1.0) or 1.0)
 
     def _cam_shift(self, cam):
-        """Lens shift of the picture in film widths, + = right / up. Physical: spinners in % of the film width.
-        V-Ray: its Shift spinners are the *_offset properties (*_shift is Tilt), in frame widths / heights,
-        and + moves the picture right / down."""
+        """Lens shift of the picture in film widths, + = right / up. Physical: % of the film width / height.
+        V-Ray: its Shift spinners are the *_offset properties (*_shift is Tilt), both in frame widths
+        (measured in the viewport; V-Ray's documentation says otherwise for the vertical one)."""
         g = lambda p: float(self._g(cam, p, 0.0) or 0.0)
         if self._g(cam, "film_width_mm") is not None:
-            return g("horizontal_shift") / 100.0, g("vertical_shift") / 100.0
+            return g("horizontal_shift") / 100.0, g("vertical_shift") / 100.0 / self._image_aspect()[0]
         if self._g(cam, "film_width") is not None and self._g(cam, "focal_length") is not None:
-            return g("horizontal_offset"), -g("vertical_offset") / self._image_aspect()[0]
+            return g("horizontal_offset"), g("vertical_offset")
         return 0.0, 0.0
 
     def _cam_lens(self, cam):

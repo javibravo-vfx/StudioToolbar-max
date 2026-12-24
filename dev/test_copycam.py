@@ -368,4 +368,15 @@ check("Physical: custom focus distance", phys(specify_focus=1) < phys())
 P = lambda x: types.SimpleNamespace(row4=types.SimpleNamespace(x=x, y=0.0, z=0.0))
 check("Physical: targeted, distance to the target", abs(phys(targeted=True, transform=P(0.0), target=types.SimpleNamespace(transform=P(127.0))) - phys(specify_focus=1)) < 1e-9)
 
+# lens shift: Max moves the picture right / up (+); Nuke and Houdini move the window, so the sign flips
+c = Phys(); c.film_width_mm, c.horizontal_shift, c.vertical_shift = 36.0, 10.0, 5.0
+check("shift: % of the film width", mgr._cam_shift(c) == (0.1, 0.05))
+s_ = dict(rand_sample(1, random.Random(5)), shift=mgr._cam_shift(c))
+t_ = stm.cam_to_nuke([s_], "CAM_shift", FILM, W / H, MPU)
+check("shift, Nuke: win_translate to the other side", " win_translate {-0.2 -0.1}" in t_, t_)
+k_ = HOUD(stm.cam_to_houdini([s_], "CAM_shift", FILM, W, H, MPU))[0]
+check("shift, Houdini: winx / winy", k_["extra"] == ["focal", "winx", "winy"] and abs(k_["keys"][0][3] + 0.1) < 1e-6
+      and abs(k_["keys"][0][4] + 0.05 * W / H) < 1e-6, str(k_["keys"][0][2:]))
+check("no shift: no win_translate", "win_translate" not in stm.cam_to_nuke([rand_sample(1, random.Random(5))], "C", FILM, W / H, MPU))
+
 print("\n%d failures" % len(fails), fails)

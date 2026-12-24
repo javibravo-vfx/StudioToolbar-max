@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.9.4
+- Send To: the Physical camera's lens shift now goes to Nuke (win_translate) and Houdini (screen window). After Effects cameras have no lens shift: the status line says it wasn't transferred.
+
 ## v4.9.3
 - Send To: rotated planes and objects arrive as a card / solid of their real size — before, only those lying flat did; the others came in thin or as a null.
 

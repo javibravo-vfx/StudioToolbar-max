@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.9.3"
+VERSION = "4.9.4"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -642,6 +642,7 @@ def _svg_pastecam(base, accent):
 # A sample is one frame:
 #   {"frame": int, "x"/"y"/"z": unit world axes, "pos": pivot in system units,
 #    "scale": (sx, sy, sz), "hfov": deg (camera),
+#    "shift": lens shift of the picture in film widths, + = right / up (Physical camera, optional),
 #    "color": (r, g, b) 0-1, "intensity": multiplier, "falloff"/"hotspot": deg (light)}
 # The transform is the object's pivot. Cameras and spot / direct lights look down
 # their local -Z with +Y up, as in Nuke, AE and Houdini, so all kinds share the math.
@@ -733,6 +734,15 @@ def _nk_knob(vals, frame0):
 def _nk_vec(rows, frame0):
     return "{" + " ".join(_nk_knob([r[i] for r in rows], frame0) for i in range(len(rows[0]))) + "}"
 
+def _shift(s):
+    """Offset of the camera window, in film widths. Max's lens shift moves the picture; Nuke's win_translate and
+    Houdini's winx / winy move the window, so the sign flips."""
+    x, y = s.get("shift") or (0.0, 0.0)
+    return -x or 0.0, -y or 0.0
+
+def _has_shift(item):
+    return item["kind"] == "camera" and any(abs(c) > 1e-7 for s in item["samples"] for c in _shift(s))
+
 def _nuke_node(item, aspect, m_per_unit, xpos=0, label=""):
     smp = item["samples"]
     f0 = smp[0]["frame"]
@@ -747,6 +757,8 @@ def _nuke_node(item, aspect, m_per_unit, xpos=0, label=""):
         film = item["film"]
         lines += [f" focal {_nk_knob([_focal_from_hfov(s['hfov'], film) for s in smp], f0)}",
                   f" haperture {_num(film)}", f" vaperture {_num(film / aspect if aspect else film)}"]
+        if _has_shift(item):                          # win_translate: 2 = the whole aperture width, on both axes
+            lines.append(f" win_translate {_nk_vec([[2 * c for c in _shift(s)] for s in smp], f0)}")
     elif kind == "light":
         lines += [f" color {_nk_vec([list(s['color']) for s in smp], f0)}",
                   f" intensity {_nk_knob([s['intensity'] for s in smp], f0)}"]
@@ -1184,7 +1196,7 @@ def export_houdini(items, width, height, m_per_unit, par=1.0):
         d = {"kind": kind, "name": _safe_name(it["name"]), "set": {}, "extra": []}
         if kind == "camera":
             d["set"] = {"resx": int(width), "resy": int(height), "aspect": par, "aperture": round(it["film"], 6)}
-            d["extra"] = ["focal"]
+            d["extra"] = ["focal"] + (["winx", "winy"] if _has_shift(it) else [])
         elif kind == "light":
             lt = it.get("ltype", "point")
             d["set"] = {"light_type": {"directional": "distant"}.get(lt, "point"), "coneenable": 1 if lt == "spot" else 0}
@@ -1200,6 +1212,9 @@ def export_houdini(items, width, height, m_per_unit, par=1.0):
             rows = [[round(c, 7) for c in r] for r in rows]
             if kind == "camera":
                 ex = [round(_focal_from_hfov(s["hfov"], it["film"]), 6)]
+                if _has_shift(it):                    # 1 = the whole frame width / height
+                    sx, sy = _shift(s)
+                    ex += [round(sx, 7), round(sy * width * par / float(height), 7)]
             elif kind == "light":
                 ex = [round(c, 5) for c in s["color"]] + [round(s["intensity"], 5)]
                 if it.get("ltype") == "spot":
@@ -3375,6 +3390,12 @@ class StudioToolbar(QtWidgets.QWidget):
                 f += amount * (f * d / (d - f) - f)
         return f * float(g("zoom_factor", 1.0) or 1.0)
 
+    def _cam_shift(self, cam):
+        """Lens shift of a Max Physical camera in film widths (its spinners are % of the film width)."""
+        if self._g(cam, "film_width_mm") is None:
+            return 0.0, 0.0
+        return tuple(float(self._g(cam, p, 0.0) or 0.0) / 100.0 for p in ("horizontal_shift", "vertical_shift"))
+
     def _cam_lens(self, cam):
         """(horizontal FOV in degrees, film width in mm) at the current pymxs time."""
         g = lambda p, d=None: self._g(cam, p, d)
@@ -3444,6 +3465,7 @@ class StudioToolbar(QtWidgets.QWidget):
                      "pos": (tm.row4.x, tm.row4.y, tm.row4.z), "scale": tuple(_v_len(r) for r in rows)}
                 if kind == "camera":
                     s["hfov"], item["film"] = self._cam_lens(o)
+                    s["shift"] = self._cam_shift(o)
                 elif kind == "light":
                     s["color"], s["intensity"], s["falloff"], s["hotspot"] = self._light_values(o)
             item["samples"].append(s)
@@ -3549,6 +3571,8 @@ class StudioToolbar(QtWidgets.QWidget):
         detail = f"{self._copy_summary(sel)} ({rng}, {len(frames)} fr)"
         if skipped:
             detail += f" — skipped Alembic camera {', '.join(str(o.name) for o in skipped)} (bake it first)"
+        if target in ("ae", "max") and any(_has_shift(it) for it in items):
+            detail += " — lens shift is not transferred"
         if target == "ae":
             if self._send_to_after_effects(text):
                 self._set_status(f"{short} → AE", "#d4a017" if skipped else "#70aa70", f"{detail} sent to After Effects")

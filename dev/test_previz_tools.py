@@ -15,7 +15,7 @@ def check(name, cond, info=""):
 near = lambda a, b, e=1e-3: abs(a - b) < e
 def grab(w, name):
     if PREFIX:
-        app.processEvents(); w.adjustSize() if name != "cacherig" else None; app.processEvents(); w.grab().save(f"{PREFIX}{name}.png")
+        app.processEvents(); w.adjustSize() if name not in ("cacherig", "monitor_window") else None; app.processEvents(); w.grab().save(f"{PREFIX}{name}.png")
 def touch(p, data=b"x"):
     os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "wb").write(data)
 
@@ -86,20 +86,22 @@ check("speedometer object by name", w.lbl_obj.text() == "CTRL_body")
 w._peak(); check("top speed", near(w.o["peak"], math.hypot(68, 20) * .01 * 24 * 3.6, .01), str(w.o["peak"]))
 geo, c = stm.cm_viewport()
 check("viewport place from the mouse", geo == (100, 100, 800, 600) and c is cam, str(geo))
-w._toggle(); ov = stm.CameraMonitorDialog.OVERLAY
-check("overlay on, safe frames on, over the viewport", ov.timer.isActive() and rt.displaySafeFrames is True and ov.isVisible()
+w.seg_mode.button(2).setChecked(True); w._toggle(); live = lambda: stm.CameraMonitorDialog.OVERLAY; ov = live()
+check("over the viewport: on, safe frames on, in its place", isinstance(ov, stm.CamOverlay) and ov.timer.isActive() and rt.displaySafeFrames is True and ov.isVisible()
       and (ov.x(), ov.y(), ov.width(), ov.height()) == (100, 100, 800, 600) and not ov.error, ov.error)
 d = ov.data
 check("data: pan / tilt / roll", (round(d["pan"], 1), round(d["tilt"], 1), round(d["roll"], 1)) == (312.4, -4.2, 2.6))
-check("data: lens cells", dict(d["lens"]) == {"LENS": "35.0 mm", "IRIS": "f/2.8", "FOCUS": "8.20 m"}, str(d["lens"]))
-check("data: sensor cells", dict(d["sensor"]) == {"SHUTTER": "180°", "EI": "800", "WB": "4300K"}, str(d["sensor"]))
-check("data: height, speed", d["height"] == "1.45 m" and near(d["kmh"], 61.24, .05), f"{d['height']} {d['kmh']}")
+want = {"lens": ("35", "mm"), "iris": "f2.8", "focus": ("8.20", "m"), "film": "28.0", "shutter": "180.0", "ei": "800", "wb": "4300K", "nd": "Clear",
+        "letter": "A", "size": "1.9K", "ratio": "16:9", "fps": "24.00", "height": "1.45 m", "left": "0.1 s left"}
+check("data: camera", {k: d.get(k) for k in want} == want, str({k: d.get(k) for k in want}))
+check("data: speed", near(d["kmh"], 61.24, .05), str(d["kmh"]))
+w._set("t_nd", "0.6"); w._set("t_ei", "1280"); ov.tick()
+check("typed data goes over the camera's", ov.data["nd"] == "0.6" and ov.data["ei"] == "1280"); w._set("t_nd", ""); w._set("t_ei", "")
 w._set("imperial", True); ov.tick(); check("imperial", ov.data["height"] == "4.8 ft" and ov.data["speed_unit"] == "mph"); w._set("imperial", False)
 car.name = "other"; ov.tick(); check("another object with that handle isn't used", ov.data["kmh"] is None); car.name = "CTRL_body"
 rt.viewport.getCamera = lambda: None; w._set("object", 0); ov.tick(); check("no camera, no object: hidden", not ov.isVisible())
 w._use("object"); w._peak(); ov.tick(); check("no camera: the speedometer alone", ov.isVisible() and ov.data["camera"] is None)
 rt.viewport.getCamera = lambda: cam; w._refresh()
-grab(w, "window")
 
 def backdrop(W, H):
     from PySide6.QtGui import QImage, QPainter, QLinearGradient, QColor, QPolygonF
@@ -118,13 +120,35 @@ def backdrop(W, H):
     p.setBrush(QColor("#1d1e20")); p.drawEllipse(QPointF(W*.405, H*.6), W*.018, W*.018); p.drawEllipse(QPointF(W*.54, H*.6), W*.018, W*.018)
     p.end(); return im
 def still(W, H, name, **o):
-    im = backdrop(W, H); opt = dict(w.o, **o); d = ov.reader.read(cam, opt); d["rec"] = o.get("rec", False)
-    before = im.copy(); p = QtGui.QPainter(im); stm.CamHud(opt).paint(p, (0, 0, W, H), d); p.end()
+    opt = dict(w.o, **o); d = ov.reader.read(cam, opt); d["rec"] = o.get("rec", False)
+    im = stm.CameraMonitorDialog.compose(stm.CamHud(opt), backdrop(W, H), d)
     if PREFIX: im.save(f"{PREFIX}{name}.png")
-    return im != before
-check("draws on a 16:9 frame", still(1920, 1080, "hud_239", ratio=2.39, matte=60, rec=True, clip="ERSO_5027_2500_WAN_animation_v012"))
-check("draws on a small viewport", still(960, 540, "hud_small", thirds=True))
-check("draws on a vertical frame", still(608, 1080, "hud_vertical"))
+    return im
+im = still(1920, 1080, "hud", ratio=2.0, clip="ERSO_5027_2500_WAN_animation_v012")
+cw, ch, cx, cy = stm.cm_canvas(1920, 1080)
+check("composed: the image keeps its size, the data goes around it", (im.width(), im.height()) == (cw, ch) and cx > 90 and cy > 80 and cw % 2 == 0 and ch % 2 == 0
+      and im.pixelColor(cx + 900, cy + 300) == backdrop(1920, 1080).pixelColor(900, 300), f"{cw} {ch} {cx} {cy}")
+rt.renderWidth, rt.renderHeight = 2048, 858; still(2048, 858, "hud_scope", rec=True, dial=False)
+rt.renderWidth, rt.renderHeight = 1080, 1920; still(608, 1080, "hud_vertical")
+rt.renderWidth, rt.renderHeight = 1920, 1080
+for a in (16 / 9, 2.39, 9 / 16):
+    x, y, iw, ih = stm.cm_place(1000, 700, a); _, sd, tp, ft = stm.cm_bands(iw, ih)
+    check(f"window: image and bands fit ({a:.2f})", near(iw / ih, a, .01) and x - sd > -1 and y - tp > -1 and x + iw + sd < 1001 and y + ih + ft < 701)
+if PREFIX:
+    for size, name in (((1000, 562), "over_full"), ((1120, 700), "over_room")):
+        base = QtGui.QImage(*size, QtGui.QImage.Format_RGB32); base.fill(QtGui.QColor("#4b4b4b"))
+        r = stm.cm_image_rect(*size); p = QtGui.QPainter(base); p.drawImage(QtCore.QRectF(*r), backdrop(1920, 1080))
+        stm.CamHud(w.o).paint(p, (0, 0) + size, r, ov.reader.read(cam, w.o)); p.end(); base.save(f"{PREFIX}{name}.png")
+
+grabbed = []
+stm.CamWindow.grab_screen = staticmethod(lambda geo: (grabbed.append(geo), QtGui.QPixmap.fromImage(backdrop(800, 450)))[1])
+w.seg_mode.button(1).setChecked(True); ov = live(); app.processEvents()
+check("its own window: replaces the layer, copies the frame of the viewport", isinstance(ov, stm.CamWindow) and ov.isVisible() and ov.timer.isActive()
+      and tuple(grabbed[0]) == (100, 175, 800, 450) and rt.displaySafeFrames is True, str(grabbed[:1]))
+grab(ov, "monitor_window"); grab(w, "window")
+rt.viewport.getCamera = lambda: None; ov.tick(); check("window: asks for a camera", "camera" in ov.note); rt.viewport.getCamera = lambda: cam
+ov.close(); w._refresh(); check("window closed on its own: off, safe frames back", w.btn_on.text() == "Turn on" and rt.displaySafeFrames is False)
+w._toggle(); ov = live()
 
 shots = []
 def fake_capture(path):
@@ -133,9 +157,9 @@ stm.capture_viewport_to_file = fake_capture
 out = os.path.join(tempfile.mkdtemp(), "rev_v001")
 n = w.save_review(cam, out, "rev_v001"); files = sorted(os.listdir(out))
 im = QtGui.QImage(os.path.join(out, files[0]))
-check("review: a jpg per frame, cropped to the frame", n == 5 and files[0] == "rev_v001.1038.jpg" and (im.width(), im.height()) == (800, 450), f"{n} {files} {im.size()}")
-check("review: time slider and monitor back", clock["t"] == 1040.0 and ov.timer.isActive())
-w._toggle(); check("off: safe frames as they were", not ov.timer.isActive() and rt.displaySafeFrames is False and not ov.isVisible())
+check("review: a jpg per frame, cropped to the frame", n == 5 and files[0] == "rev_v001.1038.jpg" and (im.width(), im.height()) == stm.cm_canvas(800, 450)[:2], f"{n} {files} {im.size()}")
+check("review: time slider and monitor back", clock["t"] == 1040.0 and live().timer.isActive())
+w._toggle(); check("off: safe frames as they were", live() is None and rt.displaySafeFrames is False)
 w.close()
 import json
 check("saved options carry nothing of the scene", not {"object", "object_name", "peak", "_safe"} & set(json.load(open(stm.CameraMonitorDialog.CFG))))

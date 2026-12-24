@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.8.2"
+VERSION = "4.9.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -66,9 +66,10 @@ PATH_LOOKDEV     = _tool("lookdev", "lookdev.py")
 PATH_MAGICTOOLS  = _tool("magictools", "magictools.ms")
 PATH_SUPERATTACH = _tool("superattach", "superattach.ms")
 PATH_LIGHTRIG    = os.path.join(TOOLS_DIR, "lightrig")
+PATH_PASSES      = os.path.join(TOOLS_DIR, "renderpasses")
 # Folders of the toolbar's own tools (not listed under Scripts)
 BUILTIN_TOOLS    = ("pbrbuilder", "overscan", "imageplane", "showtextures", "bakecamera", "studiolibrary", "lookdev",
-                    "magictools", "superattach", "lightrig")
+                    "magictools", "superattach", "lightrig", "renderpasses")
 
 # rootNode AppData slot where Set Paths stores the paths inside the .max
 STM_APPDATA_PATHS = 731101
@@ -1600,6 +1601,10 @@ G_LIGHTRIG = _g('<path d="M6.5,1.5 A3.6,3.6 0 0 1 8.7,8 V9.4 H4.3 V8 A3.6,3.6 0 
                 '<path d="M10.2,10.2 A3,3 0 1 0 13.6,7.4" fill="none" stroke="{a}" stroke-width="1.4" stroke-linecap="round"/>'
                 '<polyline points="12.4,6.2 13.8,7.3 12.6,8.7" fill="none" stroke="{a}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>')
 
+G_PASSES = _g('<path d="M8,1.6 L14.4,4.9 L8,8.2 L1.6,4.9 Z" fill="{a}" stroke="{a}" stroke-width="1" stroke-linejoin="round"/>'
+              '<polyline points="1.6,8 8,11.3 14.4,8" fill="none" stroke="{b}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
+              '<polyline points="1.6,11.1 8,14.4 14.4,11.1" fill="none" stroke="{b}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>')
+
 KIND_GLYPH = {"camera": G_CAMERA, "light": G_LIGHT, "card": G_CARD, "null": G_NULL}
 
 def menu_icon(glyph, base=IC_BASE, accent=IC_ACCENT, size=16):
@@ -2695,6 +2700,9 @@ class StudioToolbar(QtWidgets.QWidget):
             ("Lighting", "Light Rig", G_LIGHTRIG,
              "Publishes the sequence's lighting from its master shot (…_0000) and syncs it into every shot, keeping each shot's overrides",
              self._open_lightrig),
+            ("Lighting", "Render Passes", G_PASSES,
+             "Several renders of the same scene from a dropdown: which layers are visible, matte or off, light multipliers, "
+             "render elements and output folder of each pass", self._open_render_passes),
             ("Rigging", "Magic Tools", G_MAGIC, "Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig helpers", self._open_magictools),
             ("Rigging", "Super Attach", G_ATTACH, "Attaches many objects at once, in parts, keeping normals", self._open_superattach),
             ("Animation", "Studio Library", _svg_library, "Pose and animation library (shared between the toolbars)",
@@ -2859,6 +2867,9 @@ class StudioToolbar(QtWidgets.QWidget):
     def _open_lightrig(self):
         return self._open_tool_window("_lightrig_win", "SceneLightsDialog")
 
+    def _open_render_passes(self):
+        return self._open_tool_window("_passes_win", "RenderPassesDialog")
+
     def _open_overscan(self):
         return self._open_tool_window("_overscan_win", "OverscanDialog")
 
@@ -2958,6 +2969,8 @@ class StudioToolbar(QtWidgets.QWidget):
             "lookdev": ("Lookdev Rig", _svg_lookdev, lambda: self._run_smart_script(PATH_LOOKDEV),
                         "Lookdev Rig\nShading of an asset · HDRI and light library · turntable"),
             "light_rig": ("Light Rig", G_LIGHTRIG, self._open_lightrig, "Light Rig\nThe sequence's lighting, synced into every shot"),
+            "render_passes": ("Render Passes", G_PASSES, self._open_render_passes,
+                              "Render Passes\nSeveral renders of the same scene: visible / matte / off, lights and output per pass"),
             "magic_tools": ("Magic Tools", G_MAGIC, self._open_magictools, "Magic Tools\nDummy ⇄ Point, Fit Box, Pivot, Match, Bake…"),
             "super_attach": ("Super Attach", G_ATTACH, self._open_superattach, "Super Attach\nAttaches many objects at once"),
             "studio_library": ("Studio Library", _svg_library, lambda: self._run_smart_script(PATH_LIBRARY),
@@ -4249,7 +4262,8 @@ class StudioToolbar(QtWidgets.QWidget):
 
             # If that version already has renders, ask instead of silently overwriting
             target = os.path.join(publish_base, folder_name)
-            if os.path.isdir(target) and any(os.scandir(target)):
+            # (files at any depth: Render Passes makes a folder per pass, empty until it renders)
+            if os.path.isdir(target) and any(files for _r, _d, files in os.walk(target)):
                 box = QtWidgets.QMessageBox(self)
                 box.setWindowTitle("Set Render")
                 box.setText(f"{folder_name} already has renders.")
@@ -4272,6 +4286,7 @@ class StudioToolbar(QtWidgets.QWidget):
             rt.rendSaveFile       = True
             rt.rendOutputFilename = os.path.join(pub_dir, exr_name)
             extra = self._set_renderer_outputs(pub_dir, folder_name, cfg.get('render_sep', '_'))
+            retarget_render_passes()             # a render pass is on: it keeps its own folder, in the new one
             self._set_status("Render set" + (f" +{extra}" if extra else ""), "#70aa70",
                              os.path.join(pub_dir, exr_name))
         except Exception as e:
@@ -4827,7 +4842,7 @@ class StmToolDialog(QtWidgets.QDialog):
 # Each tool's window lives next to its script. A ui.py runs in this file's namespace: it uses the
 # toolbar's widgets, colours and glyphs (StmToolDialog above, IC_ACCENT, menu_icon…) and its classes are
 # reached as before (OverscanDialog, LightRigDialog…). Order matters: Magic Tools reuses Super Attach's.
-TOOL_UIS = ("overscan", "bakecamera", "superattach", "magictools", "lightrig")
+TOOL_UIS = ("overscan", "bakecamera", "superattach", "magictools", "lightrig", "renderpasses")
 
 def _load_tool_uis():
     for name in TOOL_UIS:

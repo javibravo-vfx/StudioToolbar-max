@@ -218,6 +218,25 @@ def _matrix(tm):
     return [float(c) for r in rows for c in (r.x, r.y, r.z)]
 
 
+# ── Render Passes (tools/renderpasses): while a pass is on, what it changed reads as in Base ──
+def active_pass():
+    """(name, {element: enabled in Base}) of the render pass that is on; ("", {}) in Base."""
+    try:
+        d = json.loads(_file_prop("stm_render_passes_v1", "") or "{}")
+        return str(d.get("active") or ""), {k: v[0] for k, v in (d.get("el") or {}).items()}
+    except (ValueError, TypeError, AttributeError, IndexError):
+        return "", {}
+
+
+def _pass_base(node):
+    """{property: Base value} of a light the active render pass changed."""
+    raw = get_tag(node, "stm_pass")
+    try:
+        return {k: v[0] for k, v in json.loads(raw)["l"].items()} if raw else {}
+    except (ValueError, TypeError, KeyError, IndexError):
+        return {}
+
+
 def read_light(node):
     params = {}
     for p in _prop_names(node):
@@ -234,6 +253,7 @@ def read_light(node):
                 value = _get(node,key)
                 if isinstance(value,(float,int)):
                     params[key] = value
+    params.update((k, v) for k, v in _pass_base(node).items() if k in params)
     tgt = _get(node, "target")
     parent = node.parent
     try:
@@ -1299,7 +1319,10 @@ def read_render():
         if j is not None and not (isinstance(j, dict) and ("map" in j or "nodes" in j)):
             props[p] = j
     passes = []
+    base, count = active_pass()[1], {}
     for el in _elements():
+        name = _element_name(el)
+        count[name] = count.get(name, 0) + 1
         pp = {}
         for p in _prop_names(el):
             if p.lower() in ("elementname", "enabled", "filtersOn".lower(), "bitmap"):
@@ -1312,7 +1335,7 @@ def read_render():
             if isinstance(j, dict) and "map" in j:
                 continue
             pp[p] = j
-        enabled = _get(el, "enabled")
+        enabled = base.get(name if count[name] == 1 else "%s#%d" % (name, count[name]), _get(el, "enabled"))
         passes.append({"name": _element_name(el), "class": str(rt.classOf(el)),
                        "enabled": True if _undef(enabled) else bool(enabled), "props": pp})
     return {"resolution": [int(rt.renderWidth), int(rt.renderHeight), float(rt.renderPixelAspect)],

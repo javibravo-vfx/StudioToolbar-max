@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.9.0
+- New **Render Passes** (TOOLS ▾ › Lighting): several renders of the same scene from a dropdown, without duplicating objects. Each layer is Visible, Matte, Shadow or Off in each pass, with light multipliers, render elements and an output folder per pass. Back in Base, the scene is as it was.
+- Render passes renders the ticked passes one after the other, or a quick preview of the current frame at a reduced size, and leaves the scene in Base. Rules can be saved as presets for the other shots of the project.
+- Set Render keeps the active pass in its own folder, and no longer counts empty folders as existing renders.
+- Light Rig reads the Base values while a render pass is on and asks to go back to Base before publishing or syncing.
+
 ## v4.8.2
 - Light Rig gives the version selector the same room as Lookdev and marks latest and pinned versions separately.
 

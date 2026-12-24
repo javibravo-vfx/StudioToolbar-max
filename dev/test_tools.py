@@ -230,7 +230,7 @@ sa_open = []
 mgr._open_superattach = lambda: sa_open.append(1)
 m4 = stm.styled_menu(mgr); mgr._add_builtin_tools(m4)
 names = [a.text() for a in m4.actions() if a.text()]
-for t in ("Overscan", "Bake Camera", "Remove Background", "PBR Material Builder", "Lookdev Rig", "Light Rig", "Magic Tools", "Super Attach",
+for t in ("Overscan", "Bake Camera", "Remove Background", "PBR Material Builder", "Lookdev Rig", "Light Rig", "Render Passes", "Magic Tools", "Super Attach",
           "Studio Library", "Show Textures (toggle)"):
     check(f"TOOLS ▾ lists {t}", t in names, str(names))
 for a in m4.actions():

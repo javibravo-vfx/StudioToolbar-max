@@ -26,6 +26,7 @@ Nothing else to install. Set your root, project prefix and folder layout in **�
 - **Camera tools** — resolution and film gate presets, Overscan, Bake Camera, Image Plane.
 - **Paste From / Send To** — cameras from 3D Camera Pin, BackplateLab or a Nuke Camera node, and cameras, lights and cards to Nuke, After Effects, Houdini or another Max — no files.
 - **Lookdev Rig** — chrome / grey balls, colour chart and HDRI dome turntable around the selection.
+- **Render Passes** — several renders of the same scene from a dropdown: visible / matte / shadow / off per layer, light multipliers, elements and output folder per pass.
 - **Set Render** — publish output with render elements (V-Ray, Arnold), versioned with the scene.
 - **Snapshots** — the viewport, saved and versioned in the task's review folder.
 - **One Pipeline Setup** — folder filters, departments, tasks and outputs for any studio layout, shared by every Studio Toolbar.

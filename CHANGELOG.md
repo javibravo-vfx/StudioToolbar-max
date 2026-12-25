@@ -1,10 +1,42 @@
 # Changelog — Studio Toolbar for 3ds Max
 
-## v4.9.0
+## v4.10.0
 - **Camera Monitor** (Camera): your camera as seen on a set monitor, for previz. The image in a white frame and the data around it, laid out like a digital cinema camera's output: fps, shutter, ND, EI and white balance above; size, film, roll, tilt, pan, lens, focus and stop on the left; height and distance on the right; timecode, standby / rec, scene and camera below; a roll scale, frame lines, thirds and safe areas. In its own window (second screen, full screen) or as a click-through layer on the viewport. **Speedometer** for a moving object: km/h (or mph), drift angle and top speed. The camera and the scene aren't touched. Save review writes the range as JPGs with the monitor around the image.
 - **Cache Rig** (Scene): the Alembic, VDB and V-Ray proxy caches of the scene, the version each one uses and the newer ones on disk. Changing version only changes the file path, in one undo.
 - **Preflight** (Scene): checks frames against the plate, size, camera, output, missing files, caches, motion blur and disk space before a render.
 - **Magic Tools**, three new tabs. Track: moves the null of a new matchmove so its camera lands on the old one at a frame. Drop: sits objects on the ground, with slope, spin and size variation. Cull: finds, selects or hides what a camera never sees in the range.
+
+## v4.9.8
+- Overscan: the V-Ray camera's lens shift is compensated too, so the plate stays in place.
+
+## v4.9.7
+- Send To Nuke: the V-Ray camera's vertical shift went too far up; fixed.
+
+## v4.9.6
+- Send To: the V-Ray camera's vertical shift goes to the right side and by the right amount.
+
+## v4.9.5
+- Send To: the V-Ray Physical Camera's lens shift (Tilt & Shift › Shift) also goes to Nuke and Houdini.
+
+## v4.9.4
+- Send To: the Physical camera's lens shift now goes to Nuke (win_translate) and Houdini (screen window). After Effects cameras have no lens shift: the status line says it wasn't transferred.
+
+## v4.9.3
+- Send To: rotated planes and objects arrive as a card / solid of their real size — before, only those lying flat did; the others came in thin or as a null.
+
+## v4.9.2
+- Overscan: Physical and V-Ray cameras with Specify FOV on now open up too (before, only the resolution grew and the frame lost its size).
+- Overscan: a Physical camera's lens shift keeps its offset, so the original frame stays in place.
+
+## v4.9.1
+- Send To: the Physical camera's Zoom and Lens Breathing are now part of the framing sent to Nuke, After Effects, Houdini and 3ds Max. With Lens Breathing at 0 and Zoom at 1 nothing changes.
+- Bake Camera: a baked Physical camera is created with Lens Breathing at 0, so it keeps the framing of the source.
+
+## v4.9.0
+- New **Render Passes** (TOOLS ▾ › Lighting): several renders of the same scene from a dropdown, without duplicating objects. Each layer is Visible, Matte, Shadow or Off in each pass, with light multipliers, render elements and an output folder per pass. Back in Base, the scene is as it was.
+- Render passes renders the ticked passes one after the other, or a quick preview of the current frame at a reduced size, and leaves the scene in Base. Rules can be saved as presets for the other shots of the project.
+- Set Render keeps the active pass in its own folder, and no longer counts empty folders as existing renders.
+- Light Rig reads the Base values while a render pass is on and asks to go back to Base before publishing or syncing.
 
 ## v4.8.2
 - Light Rig gives the version selector the same room as Lookdev and marks latest and pinned versions separately.

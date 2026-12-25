@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.9.0"
+VERSION = "4.10.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -68,9 +68,10 @@ PATH_SUPERATTACH = _tool("superattach", "superattach.ms")
 PATH_CACHERIG    = _tool("cacherig", "cacherig.ms")
 PATH_PREFLIGHT   = _tool("preflight", "preflight.ms")
 PATH_LIGHTRIG    = os.path.join(TOOLS_DIR, "lightrig")
+PATH_PASSES      = os.path.join(TOOLS_DIR, "renderpasses")
 # Folders of the toolbar's own tools (not listed under Scripts)
 BUILTIN_TOOLS    = ("pbrbuilder", "overscan", "imageplane", "showtextures", "bakecamera", "studiolibrary", "lookdev",
-                    "magictools", "superattach", "lightrig", "cameramonitor", "cacherig", "preflight")
+                    "magictools", "superattach", "lightrig", "renderpasses", "cameramonitor", "cacherig", "preflight")
 
 # rootNode AppData slot where Set Paths stores the paths inside the .max
 STM_APPDATA_PATHS = 731101
@@ -643,6 +644,7 @@ def _svg_pastecam(base, accent):
 # A sample is one frame:
 #   {"frame": int, "x"/"y"/"z": unit world axes, "pos": pivot in system units,
 #    "scale": (sx, sy, sz), "hfov": deg (camera),
+#    "shift": lens shift of the picture in film widths, + = right / up (Physical camera, optional),
 #    "color": (r, g, b) 0-1, "intensity": multiplier, "falloff"/"hotspot": deg (light)}
 # The transform is the object's pivot. Cameras and spot / direct lights look down
 # their local -Z with +Y up, as in Nuke, AE and Houdini, so all kinds share the math.
@@ -734,6 +736,15 @@ def _nk_knob(vals, frame0):
 def _nk_vec(rows, frame0):
     return "{" + " ".join(_nk_knob([r[i] for r in rows], frame0) for i in range(len(rows[0]))) + "}"
 
+def _shift(s):
+    """Offset of the camera window, in film widths. Max's lens shift moves the picture; Nuke's win_translate and
+    Houdini's winx / winy move the window, so the sign flips."""
+    x, y = s.get("shift") or (0.0, 0.0)
+    return -x or 0.0, -y or 0.0
+
+def _has_shift(item):
+    return item["kind"] == "camera" and any(abs(c) > 1e-7 for s in item["samples"] for c in _shift(s))
+
 def _nuke_node(item, aspect, m_per_unit, xpos=0, label=""):
     smp = item["samples"]
     f0 = smp[0]["frame"]
@@ -748,6 +759,8 @@ def _nuke_node(item, aspect, m_per_unit, xpos=0, label=""):
         film = item["film"]
         lines += [f" focal {_nk_knob([_focal_from_hfov(s['hfov'], film) for s in smp], f0)}",
                   f" haperture {_num(film)}", f" vaperture {_num(film / aspect if aspect else film)}"]
+        if _has_shift(item):                          # win_translate: 2 = the whole aperture width, on both axes (measured in Nuke)
+            lines.append(f" win_translate {_nk_vec([[2 * c for c in _shift(s)] for s in smp], f0)}")
     elif kind == "light":
         lines += [f" color {_nk_vec([list(s['color']) for s in smp], f0)}",
                   f" intensity {_nk_knob([s['intensity'] for s in smp], f0)}"]
@@ -1185,7 +1198,7 @@ def export_houdini(items, width, height, m_per_unit, par=1.0):
         d = {"kind": kind, "name": _safe_name(it["name"]), "set": {}, "extra": []}
         if kind == "camera":
             d["set"] = {"resx": int(width), "resy": int(height), "aspect": par, "aperture": round(it["film"], 6)}
-            d["extra"] = ["focal"]
+            d["extra"] = ["focal"] + (["winx", "winy"] if _has_shift(it) else [])
         elif kind == "light":
             lt = it.get("ltype", "point")
             d["set"] = {"light_type": {"directional": "distant"}.get(lt, "point"), "coneenable": 1 if lt == "spot" else 0}
@@ -1201,6 +1214,9 @@ def export_houdini(items, width, height, m_per_unit, par=1.0):
             rows = [[round(c, 7) for c in r] for r in rows]
             if kind == "camera":
                 ex = [round(_focal_from_hfov(s["hfov"], it["film"]), 6)]
+                if _has_shift(it):                    # 1 = the whole frame width / height
+                    sx, sy = _shift(s)
+                    ex += [round(sx, 7), round(sy * width * par / float(height), 7)]
             elif kind == "light":
                 ex = [round(c, 5) for c in s["color"]] + [round(s["intensity"], 5)]
                 if it.get("ltype") == "spot":
@@ -1618,6 +1634,10 @@ G_PREFLIGHT = _g('<rect x="2.5" y="2.5" width="11" height="12" rx="1.2" fill="no
                  '<rect x="5.5" y="1.2" width="5" height="2.6" rx="0.8" fill="{b}"/>'
                  '<polyline points="5,9 7.2,11.2 11.2,6.8" fill="none" stroke="{a}" stroke-width="1.5" '
                  'stroke-linecap="round" stroke-linejoin="round"/>')
+
+G_PASSES = _g('<path d="M8,1.6 L14.4,4.9 L8,8.2 L1.6,4.9 Z" fill="{a}" stroke="{a}" stroke-width="1" stroke-linejoin="round"/>'
+              '<polyline points="1.6,8 8,11.3 14.4,8" fill="none" stroke="{b}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
+              '<polyline points="1.6,11.1 8,14.4 14.4,11.1" fill="none" stroke="{b}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>')
 
 KIND_GLYPH = {"camera": G_CAMERA, "light": G_LIGHT, "card": G_CARD, "null": G_NULL}
 
@@ -2717,6 +2737,9 @@ class StudioToolbar(QtWidgets.QWidget):
             ("Lighting", "Light Rig", G_LIGHTRIG,
              "Publishes the sequence's lighting from its master shot (…_0000) and syncs it into every shot, keeping each shot's overrides",
              self._open_lightrig),
+            ("Lighting", "Render Passes", G_PASSES,
+             "Several renders of the same scene from a dropdown: which layers are visible, matte or off, light multipliers, "
+             "render elements and output folder of each pass", self._open_render_passes),
             ("Rigging", "Magic Tools", G_MAGIC, "Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig helpers, Realign track, Drop to surface, Camera cull", self._open_magictools),
             ("Rigging", "Super Attach", G_ATTACH, "Attaches many objects at once, in parts, keeping normals", self._open_superattach),
             ("Animation", "Studio Library", _svg_library, "Pose and animation library (shared between the toolbars)",
@@ -2894,6 +2917,9 @@ class StudioToolbar(QtWidgets.QWidget):
     def _open_preflight(self):
         return self._open_tool_window("_preflight_win", "PreflightDialog")
 
+    def _open_render_passes(self):
+        return self._open_tool_window("_passes_win", "RenderPassesDialog")
+
     def _open_overscan(self):
         return self._open_tool_window("_overscan_win", "OverscanDialog")
 
@@ -2993,6 +3019,8 @@ class StudioToolbar(QtWidgets.QWidget):
             "lookdev": ("Lookdev Rig", _svg_lookdev, lambda: self._run_smart_script(PATH_LOOKDEV),
                         "Lookdev Rig\nShading of an asset · HDRI and light library · turntable"),
             "light_rig": ("Light Rig", G_LIGHTRIG, self._open_lightrig, "Light Rig\nThe sequence's lighting, synced into every shot"),
+            "render_passes": ("Render Passes", G_PASSES, self._open_render_passes,
+                              "Render Passes\nSeveral renders of the same scene: visible / matte / off, lights and output per pass"),
             "magic_tools": ("Magic Tools", G_MAGIC, self._open_magictools, "Magic Tools\nDummy ⇄ Point, Fit Box, Pivot, Match, Bake…"),
             "camera_monitor": ("Camera Monitor", G_MONITOR, self._open_cameramonitor,
                                "Camera Monitor\nOn-set monitor data over the camera view, with a speedometer"),
@@ -3323,7 +3351,8 @@ class StudioToolbar(QtWidgets.QWidget):
     def _local_size(o):
         """(width, height) of the object's local bounding box (pivot space, no scale)."""
         try:
-            bb = rt.nodeLocalBoundingBox(o)
+            # not nodeLocalBoundingBox: it gives the corners in world axes, wrong as soon as the object is rotated
+            bb = rt.nodeGetBoundingBox(o, o.transform)
             mn, mx = bb[0], bb[1]
             return abs(mx.x - mn.x), abs(mx.y - mn.y)
         except Exception:
@@ -3377,6 +3406,40 @@ class StudioToolbar(QtWidgets.QWidget):
         except Exception:
             return d
 
+    def _physical_focal_mm(self, cam):
+        """Focal length that frames a Max Physical camera: Focal Length x Zoom, with Lens Breathing (focusing
+        moves the lens away from the film: 1/f = 1/focus + 1/film distance). Breathing 0: the plain focal."""
+        g = lambda p, d=None: self._g(cam, p, d)
+        f = float(cam.focal_length_mm)
+        amount = float(g("lens_breathing_amount", 0.0) or 0.0)
+        if amount:
+            dist = None
+            if int(g("specify_focus", 0) or 0) == 1:                # Custom focus distance
+                dist = g("focus_distance")
+            elif g("targeted", False) and g("target") is not None:  # .target_distance is only a stored value here
+                try:
+                    a, b = cam.transform.row4, cam.target.transform.row4
+                    dist = math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2)
+                except Exception:
+                    dist = None
+            if dist is None:
+                dist = g("target_distance")
+            d = float(dist or 0.0) * self._meters_per_unit() * 1000.0
+            if d > f * 1.001:
+                f += amount * (f * d / (d - f) - f)
+        return f * float(g("zoom_factor", 1.0) or 1.0)
+
+    def _cam_shift(self, cam):
+        """Lens shift of the picture in film widths, + = right / up. Physical: % of the film width (both axes).
+        V-Ray: its Shift spinners are the *_offset properties (*_shift is Tilt), both in frame widths
+        (measured in the viewport; V-Ray's documentation says otherwise for the vertical one)."""
+        g = lambda p: float(self._g(cam, p, 0.0) or 0.0)
+        if self._g(cam, "film_width_mm") is not None:
+            return g("horizontal_shift") / 100.0, g("vertical_shift") / 100.0
+        if self._g(cam, "film_width") is not None and self._g(cam, "focal_length") is not None:
+            return g("horizontal_offset"), g("vertical_offset")
+        return 0.0, 0.0
+
     def _cam_lens(self, cam):
         """(horizontal FOV in degrees, film width in mm) at the current pymxs time."""
         g = lambda p, d=None: self._g(cam, p, d)
@@ -3385,7 +3448,7 @@ class StudioToolbar(QtWidgets.QWidget):
             film = float(cam.film_width_mm)
             if g("specify_fov", False):
                 return float(cam.fov), film
-            return math.degrees(2 * math.atan(film / (2.0 * float(cam.focal_length_mm)))), film
+            return math.degrees(2 * math.atan(film / (2.0 * self._physical_focal_mm(cam)))), film
         if g("film_width") is not None and g("focal_length") is not None:   # V-Ray Physical
             film = float(cam.film_width)
             if g("specify_fov", False):
@@ -3446,6 +3509,7 @@ class StudioToolbar(QtWidgets.QWidget):
                      "pos": (tm.row4.x, tm.row4.y, tm.row4.z), "scale": tuple(_v_len(r) for r in rows)}
                 if kind == "camera":
                     s["hfov"], item["film"] = self._cam_lens(o)
+                    s["shift"] = self._cam_shift(o)
                 elif kind == "light":
                     s["color"], s["intensity"], s["falloff"], s["hotspot"] = self._light_values(o)
             item["samples"].append(s)
@@ -3551,6 +3615,8 @@ class StudioToolbar(QtWidgets.QWidget):
         detail = f"{self._copy_summary(sel)} ({rng}, {len(frames)} fr)"
         if skipped:
             detail += f" — skipped Alembic camera {', '.join(str(o.name) for o in skipped)} (bake it first)"
+        if target in ("ae", "max") and any(_has_shift(it) for it in items):
+            detail += " — lens shift is not transferred"
         if target == "ae":
             if self._send_to_after_effects(text):
                 self._set_status(f"{short} → AE", "#d4a017" if skipped else "#70aa70", f"{detail} sent to After Effects")
@@ -4288,7 +4354,8 @@ class StudioToolbar(QtWidgets.QWidget):
 
             # If that version already has renders, ask instead of silently overwriting
             target = os.path.join(publish_base, folder_name)
-            if os.path.isdir(target) and any(os.scandir(target)):
+            # (files at any depth: Render Passes makes a folder per pass, empty until it renders)
+            if os.path.isdir(target) and any(files for _r, _d, files in os.walk(target)):
                 box = QtWidgets.QMessageBox(self)
                 box.setWindowTitle("Set Render")
                 box.setText(f"{folder_name} already has renders.")
@@ -4311,6 +4378,7 @@ class StudioToolbar(QtWidgets.QWidget):
             rt.rendSaveFile       = True
             rt.rendOutputFilename = os.path.join(pub_dir, exr_name)
             extra = self._set_renderer_outputs(pub_dir, folder_name, cfg.get('render_sep', '_'))
+            retarget_render_passes()             # a render pass is on: it keeps its own folder, in the new one
             self._set_status("Render set" + (f" +{extra}" if extra else ""), "#70aa70",
                              os.path.join(pub_dir, exr_name))
         except Exception as e:
@@ -4868,7 +4936,7 @@ class StmToolDialog(QtWidgets.QDialog):
 # Each tool's window lives next to its script. A ui.py runs in this file's namespace: it uses the
 # toolbar's widgets, colours and glyphs (StmToolDialog above, IC_ACCENT, menu_icon…) and its classes are
 # reached as before (OverscanDialog, LightRigDialog…). Order matters: Magic Tools reuses Super Attach's.
-TOOL_UIS = ("overscan", "bakecamera", "superattach", "magictools", "lightrig", "cameramonitor", "cacherig", "preflight")
+TOOL_UIS = ("overscan", "bakecamera", "superattach", "magictools", "lightrig", "renderpasses", "cameramonitor", "cacherig", "preflight")
 
 def _load_tool_uis():
     for name in TOOL_UIS:

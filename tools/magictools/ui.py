@@ -661,8 +661,19 @@ class MagicToolsDialog(StmToolDialog):
     def _cull_select(self):
         return self._call("Camera cull", rt.STM_MT_cullSelect)
 
+    def _in_pass(self):
+        """The render pass that is on ('' in Base). It hides objects too: hiding or showing there would mix with its rules."""
+        try:
+            return str(_passes_module().active() or "")
+        except Exception:
+            return ""
+
     def _cull_hide(self):
+        if self._in_pass():
+            return self._done(f"Couldn't hide: the render pass {self._in_pass()} is on, go back to Base first", "Camera cull")
         return self._call("Camera cull", rt.STM_MT_cullHide)
 
     def _cull_show(self):
+        if self._in_pass():
+            return self._done(f"Couldn't show: the render pass {self._in_pass()} is on, go back to Base first", "Camera cull")
         return self._call("Camera cull", rt.STM_MT_cullShow)

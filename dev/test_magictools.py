@@ -159,6 +159,10 @@ w.tab_grp.button(8).setChecked(True); w._use_camera("cull"); grab("9_cull"); w._
 check("cull: uses the Bake range", calls[-1] == ("cfind", 22, False, 10, 50, 5, 15.0), str(calls[-1]))
 w._cull_select(); w._cull_hide(); w._cull_show()
 check("cull: select / hide / show", [c[0] for c in calls[-3:]] == ["csel", "chide", "cshow"])
+real = stm._passes_module; stm._passes_module = lambda fresh=False: types.SimpleNamespace(active=lambda: "FX")
+n = len(calls); w._cull_hide(); w._cull_show()
+check("cull: doesn't hide or show while a render pass is on", len(calls) == n and "FX" in w.info.text(), w.info.text())
+stm._passes_module = real
 w.tab_grp.button(2).setChecked(True)
 w.close()
 w2 = mgr._open_magictools()

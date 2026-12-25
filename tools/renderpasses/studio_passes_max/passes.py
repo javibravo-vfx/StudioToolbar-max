@@ -1,0 +1,828 @@
+"""
+Render Passes — several renders of the same scene, without duplicating anything.
+
+A pass is a set of RULES, not a recording:
+    layers    {layer: "visible" | "matte" | "shadow" | "off"}
+    lights    {light or "*": {"on": bool, "mult": float}}     relative to Base
+    elements  {render element: bool}
+Base is the scene as the artist works on it. switch() always goes back to Base and then applies the rules
+of the new pass, so nothing piles up from one pass to the next.
+
+What a pass changed is written on each node (user property stm_pass) as [base, applied], and saved with the
+.max. Going back compares the two with what is there now:
+    untouched                  → the Base value returns
+    edited by hand meanwhile   → object states stay for every pass; lights and elements become that pass's rule
+
+Nothing else is touched: transforms, materials, modifiers, animation and render settings are common to all.
+"""
+
+import json
+import os
+import re
+
+import pymxs
+
+rt = pymxs.runtime
+
+KEY = "stm_render_passes_v1"         # file property: rules, active pass, Base of elements and outputs
+RECORD = "stm_pass"                  # node user property: what the active pass changed on it
+PARKED = "lightrig_parked_v1"        # lights Light Rig keeps switched off (another setup)
+
+VISIBLE, MATTE, SHADOW, OFF = "visible", "matte", "shadow", "off"
+MODES = (VISIBLE, MATTE, SHADOW, OFF)
+ALL = "*"
+SCHEMA = 1
+
+# V-Ray keeps its object properties in the node's user properties
+MATTE_PROPS = {
+    MATTE:  (("VRay_Matte_Enable", "True"), ("VRay_Matte_Alpha", "-1.0"),
+             ("VRay_Matte_Shadows", "False"), ("VRay_Matte_ShadowAlpha", "False")),
+    SHADOW: (("VRay_Matte_Enable", "True"), ("VRay_Matte_Alpha", "-1.0"),
+             ("VRay_Matte_Shadows", "True"), ("VRay_Matte_ShadowAlpha", "True")),
+}
+POWER = ("on", "enabled", "lighton")
+INTENSITY = ("multiplier", "intensity_multiplier", "intensity", "power", "intensity_value")
+
+
+# ── small helpers ────────────────────────────────────────────────────────────
+def _undef(v):
+    return v is None or str(v) == "undefined"
+
+
+def _file_prop(key, default=""):
+    i = rt.fileProperties.findProperty(rt.Name("custom"), key)
+    if i and int(i) > 0:
+        return str(rt.fileProperties.getPropertyValue(rt.Name("custom"), i))
+    return default
+
+
+def _set_file_prop(key, value):
+    rt.fileProperties.addProperty(rt.Name("custom"), key, value)
+    if _file_prop(key) != value:
+        raise RuntimeError("Could not save the passes in the scene.")
+
+
+def _class(node):
+    return str(rt.classOf(node))
+
+
+def _super(node):
+    return str(rt.superClassOf(node)).lower()
+
+
+def is_light(node):
+    return _super(node) == "light" and _class(node) != "Targetobject"
+
+
+def is_volume(node):
+    c = _class(node).lower()
+    return "volumegrid" in c or "phoenix" in c
+
+
+def is_object(node):
+    """What the grid lists: whatever can render. Cameras, lights, targets and helpers stay out."""
+    if is_volume(node):
+        return True
+    return _super(node) in ("geometryclass", "shape") and _class(node) != "Targetobject"
+
+
+def layer_name(node):
+    return str(node.layer.name)
+
+
+def _same(a, b):
+    try:
+        return abs(float(a) - float(b)) < 1e-6 * max(1.0, abs(float(a)))
+    except (TypeError, ValueError):
+        return str(a).strip().lower() == str(b).strip().lower()
+
+
+# ── user property buffer: one read and one write per node ────────────────────
+def _props(buf):
+    out = {}
+    for line in buf.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            out[k.strip().lower()] = v.strip()
+    return out
+
+
+def edit_buffer(buf, values):
+    """buf with {key: text or None (remove)}. Every other line stays as it is."""
+    left = {k.lower(): (k, v) for k, v in values.items()}
+    lines = []
+    for line in buf.splitlines():
+        key = line.split("=", 1)[0].strip().lower() if "=" in line else None
+        if key in left:
+            k, v = left.pop(key)
+            if v is None:
+                continue
+            line = "%s = %s" % (k, v)
+        lines.append(line)
+    lines += ["%s = %s" % (k, v) for k, v in left.values() if v is not None]
+    return "\r\n".join(lines)
+
+
+def _buffer(node):
+    v = rt.getUserPropBuffer(node)
+    return "" if _undef(v) else str(v)
+
+
+def _record(buf):
+    if RECORD not in buf:
+        return None
+    raw = _props(buf).get(RECORD)
+    try:
+        d = json.loads(raw) if raw else None
+        return d if isinstance(d, dict) else None
+    except ValueError:
+        raise ValueError("Unreadable pass data on an object. Nothing was changed.")
+
+
+# ── rules ────────────────────────────────────────────────────────────────────
+def load():
+    raw = _file_prop(KEY)
+    st = json.loads(raw) if raw else {}
+    if st and st.get("schema") != SCHEMA:
+        raise ValueError("These passes were made with a newer Studio Toolbar. Nothing was changed.")
+    st.setdefault("schema", SCHEMA)
+    st.setdefault("active", "")
+    st.setdefault("passes", [])
+    return st
+
+
+def save(st):
+    _set_file_prop(KEY, json.dumps(st, ensure_ascii=True, separators=(",", ":")))
+
+
+def active():
+    return load()["active"]
+
+
+def new_pass(name):
+    return {"name": name, "layers": {}, "lights": {}, "elements": {}, "render": True}
+
+
+def find(st, name):
+    return next((p for p in st["passes"] if p["name"] == name), None)
+
+
+def check_name(st, name, own=None):
+    name = name.strip()
+    if not re.fullmatch(r"[\w-]+", name):
+        raise ValueError("Use letters, numbers, - or _ (the name goes into the file names).")
+    if name.lower() == "base":
+        raise ValueError("Base is the scene itself. Choose another name.")
+    if any(p["name"].lower() == name.lower() and p["name"] != own for p in st["passes"]):
+        raise ValueError("There is already a pass called " + name + ".")
+    return name
+
+
+def _parent_layer(name):
+    lyr = rt.LayerManager.getLayerFromName(name)
+    if _undef(lyr):
+        return None
+    try:
+        up = lyr.getParent()
+        return None if _undef(up) else str(up.name)
+    except (AttributeError, RuntimeError, TypeError):
+        return None
+
+
+def layer_mode(p, layer):
+    """(mode, layer it comes from). A layer without a rule follows its parent layer; (None, None): no rule."""
+    seen, at = set(), layer
+    while at and at not in seen:
+        if at in p["layers"]:
+            return p["layers"][at], at
+        seen.add(at)
+        at = _parent_layer(at)
+    return None, None
+
+
+def light_rule(p, name):
+    """(on or None, multiplier) of a light: its own rule on top of All lights."""
+    every, own = p["lights"].get(ALL, {}), p["lights"].get(name, {})
+    return own.get("on", every.get("on")), float(every.get("mult", 1.0)) * float(own.get("mult", 1.0))
+
+
+# ── what is in the scene ─────────────────────────────────────────────────────
+def scan():
+    """(objects, lights, layers): layers = {name: {"objects": n, "volumes": n}}"""
+    objects, lights, layers = [], [], {}
+    for n in list(rt.objects):
+        if is_light(n):
+            if not _props(_buffer(n)).get(PARKED):
+                lights.append(n)
+        elif is_object(n):
+            objects.append(n)
+            d = layers.setdefault(layer_name(n), {"objects": 0, "volumes": 0})
+            d["objects"] += 1
+            d["volumes"] += is_volume(n)
+    return objects, lights, layers
+
+
+def xref_scenes():
+    try:
+        return int(rt.xrefs.getXRefFileCount())
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def unset_layers(p, layers):
+    return [x for x in layers if layer_mode(p, x)[0] is None]
+
+
+# ── lights ───────────────────────────────────────────────────────────────────
+def _prop_names(obj):
+    return [str(n).lstrip("#") for n in rt.getPropNames(obj)]
+
+
+def light_keys(node):
+    """(power property, intensity property) of a light, None for the one it doesn't have."""
+    names = {n.lower(): n for n in _prop_names(node)}
+    order = INTENSITY
+    if _class(node).lower() in ("free_light", "target_light"):       # photometric: its multiplier is a dimmer
+        order = ("intensity",)
+    on = next((names[k] for k in POWER if k in names), None)
+    amount = next((names[k] for k in order if k in names), None)
+    if amount is not None and not isinstance(rt.getProperty(node, amount), (int, float)):
+        amount = None
+    return on, amount
+
+
+def _animated(node, prop):
+    try:
+        c = rt.getPropertyController(node, rt.Name(prop))
+        return not _undef(c) and bool(getattr(c, "isAnimated", False))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _shared_id(node):
+    """Instanced lights share their settings: the same id for all of them."""
+    try:
+        return str(rt.getHandleByAnim(node.baseObject))
+    except Exception:  # noqa: BLE001
+        return "node %d" % int(node.handle)
+
+
+# ── render elements and outputs ──────────────────────────────────────────────
+def _elements_mgr():
+    try:
+        m = rt.maxOps.GetCurRenderElementMgr()
+        return None if _undef(m) else m
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def elements():
+    """[(key, element, index)] — two elements with the same name get name, name#2…"""
+    m = _elements_mgr()
+    out, seen = [], {}
+    for i in range(int(m.NumRenderElements()) if m is not None else 0):
+        el = m.GetRenderElement(i)
+        name = str(el.elementName)
+        seen[name] = seen.get(name, 0) + 1
+        out.append((name if seen[name] == 1 else "%s#%d" % (name, seen[name]), el, i))
+    return out
+
+
+def split_output(path):
+    """(folder, name without version, _v012, separator, .exr)"""
+    folder, fn = os.path.split(path)
+    stem, ext = os.path.splitext(fn)
+    m = re.match(r"^(.*?)(_v\d+)?([._]*)#*$", stem, re.I)
+    return folder, m.group(1), m.group(2) or "", m.group(3), ext or ".exr"
+
+
+def pass_output(base, name, preview=False):
+    """…\\SHOT_lighting_v012\\SHOT_lighting_v012_.exr → …\\SHOT_lighting_v012\\VEG\\SHOT_lighting_VEG_v012_.exr"""
+    folder, stem, ver, sep, ext = split_output(base)
+    sub = os.path.join(folder, "_preview", name) if preview else os.path.join(folder, name)
+    return os.path.join(sub, "%s_%s%s%s%s" % (stem, name, ver, sep, ext))
+
+
+def _safe(name):
+    return re.sub(r'[\\/:*?"<>|\s]+', "_", str(name)).strip("_")
+
+
+RAW = (("output_saveRawFile", "output_rawFileName"), ("output_splitgbuffer", "output_splitfilename"))
+
+
+def _outputs():
+    """Every output path of the scene, by key."""
+    out = {"file": str(rt.rendOutputFilename or "")}
+    r = rt.renderers.current
+    for _flag, prop in RAW:
+        try:
+            v = getattr(r, prop)
+            if isinstance(v, str):
+                out[prop] = v
+        except Exception:  # noqa: BLE001
+            pass
+    m = _elements_mgr()
+    for key, _el, i in elements():
+        v = m.GetRenderElementFilename(i)
+        out["el:" + key] = "" if _undef(v) else str(v)
+    return out
+
+
+def _write_output(key, value):
+    if key == "file":
+        rt.rendOutputFilename = value
+    elif key.startswith("el:"):
+        i = next((i for k, _el, i in elements() if k == key[3:]), None)
+        if i is not None:
+            _elements_mgr().SetRenderElementFilename(i, value)
+    else:
+        setattr(rt.renderers.current, key, value)
+
+
+def output_reference(outs):
+    """The path the passes are named after: the render output, else V-Ray's raw / split file."""
+    return outs.get("file") or next((outs[p] for _f, p in RAW if outs.get(p)), "")
+
+
+def _set_outputs(st, p, preview=False, make=False):
+    """Sends every output that is on to the pass's folder. st["out"] keeps {key: [base, applied]}."""
+    _base_outputs(st)
+    now = _outputs()
+    ref = output_reference(now)
+    if not ref:
+        return ""
+    path = pass_output(ref, p["name"], preview)
+    folder, stem = os.path.split(path)
+    stem, ext = os.path.splitext(stem)
+    sep = re.search(r"[._]*$", stem).group(0)
+    base = stem[:len(stem) - len(sep)]
+    want = {}
+    if now["file"]:
+        want["file"] = path
+    r = rt.renderers.current
+    for flag, prop in RAW:
+        if prop in now and getattr(r, flag, False):
+            want[prop] = os.path.join(folder, base + sep + (os.path.splitext(now[prop])[1] or ".exr"))
+    for key, el, _i in elements():
+        if el.enabled:
+            e = os.path.splitext(now["el:" + key])[1] or ext
+            want["el:" + key] = os.path.join(folder, "%s_%s%s%s" % (base, _safe(key), sep, e))
+    if make or os.path.isdir(os.path.dirname(ref)):
+        os.makedirs(folder, exist_ok=True)
+    for key, value in want.items():
+        st["out"][key] = [now[key], value]
+    save(st)
+    for key, value in want.items():
+        _write_output(key, value)
+    return path
+
+
+def _base_outputs(st):
+    """Puts the outputs back. A path changed meanwhile (Set Render) is the new Base."""
+    now = _outputs()
+    for key, (base, applied) in (st.get("out") or {}).items():
+        if key in now and now[key] == applied:
+            _write_output(key, base)
+    st["out"] = {}
+
+
+# ── the Render Setup window ──────────────────────────────────────────────────
+def _dialog(action):
+    """Render Setup, if open, holds its own copy of the settings: commit it first, refresh it after."""
+    d = getattr(rt, "renderSceneDialog", None)
+    if d is not None and d.isOpen():
+        getattr(d, action)()
+
+
+# ── Base ⇄ pass ──────────────────────────────────────────────────────────────
+def _to_base(st, notes, keep_edits=True):
+    """Undoes the active pass, node by node, from what each node remembers."""
+    p = find(st, st["active"])
+    todo = []
+    for n in list(rt.objects):
+        buf = _buffer(n)
+        rec = _record(buf)
+        if rec is None:
+            continue
+        light = None
+        if "l" in rec:
+            # read every light before writing any: instances share their values
+            light = {k: (b, a, rt.getProperty(n, k)) for k, (b, a) in rec["l"].items()}
+        todo.append((n, buf, rec, light))
+
+    if p is not None and keep_edits:
+        for n, _buf, rec, light in todo:
+            if light:
+                _absorb(p, str(n.name), rec, light, notes)
+        for key, el, _i in elements():
+            pair = (st.get("el") or {}).get(key)
+            if pair and bool(el.enabled) != pair[1]:
+                p["elements"][key] = bool(el.enabled)
+                notes.append("%s: %s in %s" % (key, "on" if el.enabled else "off", p["name"]))
+
+    for n, buf, rec, light in todo:
+        values = {RECORD: None}
+        have = _props(buf)
+        for k, (base, applied) in (rec.get("m") or {}).items():
+            cur = have.get(k.lower())
+            if cur is not None and _same(cur, applied):
+                values[k] = base
+        if light:
+            for k, (base, _a, _c) in light.items():
+                if not _same(rt.getProperty(n, k), base):
+                    rt.setProperty(n, k, base)
+        if "h" in rec and bool(n.isNodeHidden) == rec["h"][1]:
+            n.isNodeHidden = rec["h"][0]
+        rt.setUserPropBuffer(n, edit_buffer(buf, values))       # last: until here the node can still be undone
+
+    for key, el, _i in elements():
+        pair = (st.get("el") or {}).get(key)
+        if pair:
+            el.enabled = pair[0]
+    st["el"] = {}
+    _base_outputs(st)
+    st["active"] = ""
+
+
+def _absorb(p, name, rec, light, notes):
+    """A light changed by hand while the pass was on: that is the pass's own setting, not the scene's."""
+    on, amount = rec.get("k", [None, None])
+    rule = dict(p["lights"].get(name, {}))
+    if on in light:
+        _b, applied, cur = light[on]
+        if bool(cur) != bool(applied):
+            rule["on"] = bool(cur)
+    if amount in light:
+        base, applied, cur = light[amount]
+        if not _same(cur, applied):
+            every = float(p["lights"].get(ALL, {}).get("mult", 1.0))
+            if base and every:
+                rule["mult"] = round(float(cur) / float(base) / every, 4)
+            else:
+                notes.append("! %s is 0 in Base: the change made in %s was not kept" % (name, p["name"]))
+    if rule != p["lights"].get(name, {}):
+        p["lights"][name] = rule
+        notes.append("%s: kept as %s's own" % (name, p["name"]))
+
+
+def _apply(st, p, notes):
+    objects, lights, layers = scan()
+    st["active"] = p["name"]
+    save(st)                                    # first: if something stops half way, Base knows what to undo
+
+    volumes = set()
+    for n in objects:
+        layer = layer_name(n)
+        mode = layer_mode(p, layer)[0] or VISIBLE
+        if mode in MATTE_PROPS and is_volume(n):
+            volumes.add(layer)
+            mode = OFF
+        if mode == VISIBLE:
+            continue
+        buf = _buffer(n)
+        rec, values = {}, {}
+        if mode == OFF:
+            if n.isNodeHidden:
+                continue
+            rec["h"] = [False, True]
+        else:
+            have = _props(buf)
+            rec["m"] = {k: [have.get(k.lower()), v] for k, v in MATTE_PROPS[mode]}
+            values = dict(MATTE_PROPS[mode])
+        values[RECORD] = json.dumps(rec, separators=(",", ":"))
+        rt.setUserPropBuffer(n, edit_buffer(buf, values))
+        if mode == OFF:
+            n.isNodeHidden = True
+    if volumes:
+        notes.append("Volumes can't be a matte, off in %s: %s" % (p["name"], ", ".join(sorted(volumes))))
+
+    plan, shared = [], {}
+    for n in lights:
+        name = str(n.name)
+        on_key, amount_key = light_keys(n)
+        on, mult = light_rule(p, name)
+        vals = {}
+        if on_key:
+            if _animated(n, on_key):
+                if on is not None:
+                    notes.append("! %s: its on/off is animated, left as it is" % name)
+            else:
+                b = bool(rt.getProperty(n, on_key))
+                # a light that is off in Base stays off unless its own rule turns it on
+                own = p["lights"].get(name, {}).get("on")
+                vals[on_key] = [b, b if on is None or (on and own is None) else on]
+        elif on is False:
+            notes.append("! %s has no on/off switch" % name)
+        if amount_key:
+            if _animated(n, amount_key):
+                if not _same(mult, 1.0) and on is not False:
+                    notes.append("! %s: its intensity is animated, not multiplied (use a Light Select in comp)" % name)
+            else:
+                b = float(rt.getProperty(n, amount_key))
+                vals[amount_key] = [b, b * mult]
+        elif not _same(mult, 1.0):
+            notes.append("! %s has no intensity to multiply" % name)
+        sid = _shared_id(n)
+        if vals:
+            if sid in shared and shared[sid][1] != vals:
+                notes.append("! %s is an instance of %s: both follow %s's rule" % (name, shared[sid][0], shared[sid][0]))
+                vals = shared[sid][1]
+            shared.setdefault(sid, (name, vals))
+        plan.append((n, vals, [on_key, amount_key]))
+    for n, vals, keys in plan:
+        rt.setUserPropBuffer(n, edit_buffer(_buffer(n), {
+            RECORD: json.dumps({"l": vals, "k": keys}, separators=(",", ":"))}))
+    for n, vals, _keys in plan:
+        for k, (b, a) in vals.items():
+            if a != b:
+                rt.setProperty(n, k, a)
+
+    st["el"] = {}
+    for key, el, _i in elements():
+        b = bool(el.enabled)
+        st["el"][key] = [b, p["elements"].get(key, b)]
+    save(st)
+    for key, el, _i in elements():
+        b, a = st["el"][key]
+        if a != b:
+            el.enabled = a
+    _set_outputs(st, p)
+    missing = unset_layers(p, layers)
+    if missing:
+        notes.append("! No rule in %s, rendered as visible: %s" % (p["name"], ", ".join(sorted(missing))))
+
+
+class _Quiet:
+    """No redraws, no Auto Key and no undo record while a pass is switched."""
+    def __enter__(self):
+        self.ctx = [pymxs.undo(False), pymxs.animate(False)]
+        for c in self.ctx:
+            c.__enter__()
+        rt.disableSceneRedraw()
+
+    def __exit__(self, *exc):
+        rt.enableSceneRedraw()
+        for c in reversed(self.ctx):
+            c.__exit__(*exc)
+        rt.redrawViews()
+        return False
+
+
+def switch(name, edit=None):
+    """Goes to a pass ("" = Base). edit(st) changes the rules on the way, with the scene in Base.
+    Returns notes; the ones that start with ! deserve a look."""
+    st = load()
+    if name and find(st, name) is None and edit is None:
+        raise ValueError("There is no pass called " + name + ".")
+    notes = []
+    _dialog("commit")
+    with _Quiet():
+        _to_base(st, notes)
+        if edit is not None:
+            edit(st)
+        save(st)
+        p = find(st, name) if name else None
+        if p is not None:
+            try:
+                _apply(st, p, notes)
+                save(st)
+            except Exception:
+                back = load()
+                back["el"] = st.get("el") or back.get("el")
+                _to_base(back, [], keep_edits=False)
+                save(back)
+                _dialog("update")
+                raise
+    _dialog("update")
+    return notes
+
+
+def edit(fn):
+    """Changes the rules (fn(st)) and re-applies the pass that is on."""
+    return switch(load()["active"], fn)
+
+
+def retarget():
+    """After Set Render: the path it wrote is the new Base, the active pass gets its own folder in it."""
+    st = load()
+    p = find(st, st["active"])
+    if p is None:
+        return ""
+    _dialog("commit")
+    path = _set_outputs(st, p)
+    save(st)
+    _dialog("update")
+    return path
+
+
+def pending():
+    """How many objects don't follow the active pass (imported, or moved to another layer, after switching)."""
+    st = load()
+    p = find(st, st["active"])
+    if p is None:
+        return sum(1 for n in list(rt.objects) if RECORD in _buffer(n))
+    count = 0
+    objects, lights, _layers = scan()
+    for n in objects:
+        mode = layer_mode(p, layer_name(n))[0] or VISIBLE
+        if mode in MATTE_PROPS and is_volume(n):
+            mode = OFF
+        rec = _record(_buffer(n)) or {}
+        have = VISIBLE
+        if "h" in rec:
+            have = OFF
+        elif "m" in rec:
+            have = SHADOW if _same(rec["m"]["VRay_Matte_Shadows"][1], "True") else MATTE
+        if have != mode and not (mode == OFF and n.isNodeHidden):
+            count += 1
+    return count + sum(1 for n in lights if _record(_buffer(n)) is None)
+
+
+# ── render ───────────────────────────────────────────────────────────────────
+def cameras():
+    return sorted((n for n in list(rt.objects) if _super(n) == "camera"), key=lambda n: str(n.name).lower())
+
+
+def default_camera():
+    """The one of the active view; else the scene's only camera."""
+    c = rt.getActiveCamera()
+    if not _undef(c):
+        return c
+    cams = cameras()
+    return cams[0] if len(cams) == 1 else None
+
+
+def current_frame():
+    return int(rt.execute("(currentTime.frame as integer)"))
+
+
+def _frame(t):
+    """A Max time (or number) as a frame."""
+    f = getattr(t, "frame", t)
+    return int(round(float(f)))
+
+
+def parse_frames(text):
+    """'1001, 1005-1010' → [(1001, 1001), (1005, 1010)]"""
+    out = []
+    for part in text.split(","):
+        m = re.fullmatch(r"\s*(-?\d+)\s*(?:-\s*(-?\d+)\s*)?", part)
+        if not m:
+            raise ValueError("Can't read the Frames of Render Setup: " + text)
+        a = int(m.group(1))
+        out.append((a, int(m.group(2)) if m.group(2) else a))
+    return out
+
+
+def frames():
+    """([(first, last)], every nth) as Render Setup has them."""
+    kind, nth = int(rt.rendTimeType), max(1, int(rt.rendNThFrame))
+    if kind == 2:
+        return [(_frame(rt.animationRange.start), _frame(rt.animationRange.end))], nth
+    if kind == 3:
+        return [(_frame(rt.rendStart), _frame(rt.rendEnd))], nth
+    if kind == 4:
+        return parse_frames(str(rt.rendPickupFrames)), 1
+    f = current_frame()
+    return [(f, f)], 1
+
+
+def _ms_path(s):
+    return '@"%s"' % s.replace('"', "")
+
+
+def _render(camera, path, first, last, nth):
+    """One render() call. True if it was cancelled."""
+    span = "frame:%d" % first if first == last else "fromframe:%d toframe:%d nthframe:%d" % (first, last, nth)
+    out = "outputfile:(%s)" % _ms_path(path) if path else ""
+    res = rt.execute("( local c = false; render camera:(maxOps.getNodeByHandle %d) %s %s vfb:true quiet:true "
+                     "renderElements:true cancelled:&c; c )" % (int(camera.handle), span, out))
+    return str(res).lower() == "true"
+
+
+def existing(names, preview=False):
+    """The passes, among names, whose output folder already has files."""
+    ref = base_reference()
+    out = []
+    for n in names:
+        d = os.path.dirname(pass_output(ref, n, preview)) if ref else ""
+        if d and os.path.isdir(d) and any(files for _r, _d, files in os.walk(d)):
+            out.append(n)
+    return out
+
+
+def base_reference():
+    """The Base output path, whatever pass is on."""
+    st, outs = load(), _outputs()
+    for key, (base, applied) in (st.get("out") or {}).items():
+        if outs.get(key) == applied:
+            outs[key] = base
+    return output_reference(outs)
+
+
+def render_passes(names, camera, still=False, scale=100, progress=None):
+    """Renders the passes one after the other, each into its own folder, and leaves the scene in Base.
+    still: only the current frame. A still or a reduced size goes to _preview, never over the final frames.
+    progress(i, n, name) -> False stops before that pass. Returns {"done": [paths], "cancelled": bool, "notes": []}"""
+    if not names:
+        raise ValueError("Tick at least one pass to render.")
+    if camera is None:
+        raise ValueError("Choose the camera to render.")
+    if not base_reference():
+        raise ValueError("The scene has no render output yet. Use Set Render first.")
+    if still:
+        f = current_frame()
+        spans, nth = [(f, f)], 1
+    else:
+        spans, nth = frames()
+    preview = still or scale != 100
+    d = getattr(rt, "renderSceneDialog", None)
+    if d is not None and d.isOpen():
+        d.commit()
+        d.close()
+    size = (int(rt.renderWidth), int(rt.renderHeight))
+    done, notes, cancelled = [], [], False
+    try:
+        for i, name in enumerate(names):
+            if progress is not None and progress(i, len(names), name) is False:
+                cancelled = True
+                break
+            notes += switch(name)
+            st = load()
+            path = _set_outputs(st, find(st, name), preview=preview, make=True)
+            save(st)
+            if scale != 100:
+                rt.renderWidth = max(1, int(round(size[0] * scale / 100.0)))
+                rt.renderHeight = max(1, int(round(size[1] * scale / 100.0)))
+            # V-Ray's raw / split outputs save on their own: no second file unless Save File is on
+            own = any(getattr(rt.renderers.current, flag, False) for flag, _p in RAW)
+            target = path if (rt.rendSaveFile or not own) else ""
+            for a, b in spans:
+                cancelled = _render(camera, target, a, b, nth)
+                if cancelled:
+                    break
+            if cancelled:
+                break
+            done.append(path)
+    finally:
+        rt.renderWidth, rt.renderHeight = size
+        notes += switch("")
+    return {"done": done, "cancelled": cancelled, "notes": list(dict.fromkeys(notes))}
+
+
+# ── presets ──────────────────────────────────────────────────────────────────
+def rules(st):
+    return {"schema": SCHEMA, "passes": st["passes"]}
+
+
+def read_preset(path):
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    if d.get("schema") != SCHEMA or not isinstance(d.get("passes"), list):
+        raise ValueError("Not a Render Passes preset: " + path)
+    out = []
+    for p in d["passes"]:
+        q = new_pass(check_name({"passes": out}, str(p["name"])))
+        q["layers"] = {str(k): v for k, v in p.get("layers", {}).items() if v in MODES}
+        q["lights"] = {str(k): dict(v) for k, v in p.get("lights", {}).items()}
+        q["elements"] = {str(k): bool(v) for k, v in p.get("elements", {}).items()}
+        q["render"] = bool(p.get("render", True))
+        out.append(q)
+    return out
+
+
+def write_preset(path, st):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(rules(st), f, indent=2, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+# first match wins
+GUESS = (
+    ("fx", r"polvo|bruma|humo|dust|smoke|fog|mist|vdb|volum"),
+    ("ground", r"piso|terreno|suelo|ground|terrain|floor|road|ruta"),
+    ("veg", r"veg|pasto|plant|arbust|arbol|cardo|cortadera|rama|umbela|mata|vuelo|grass|tree|bush|leaf|foliage"),
+    ("veh", r"ambul|(^|_)amb(_|$)|vehic|(^|_)(car|auto|van)(_|$)|escombro|debris|tabla|piedra"),
+)
+STARTER = {
+    #        AMB      VEG      FX
+    "veh":    (VISIBLE, MATTE, MATTE),
+    "veg":    (MATTE, VISIBLE, MATTE),
+    "fx":     (OFF, OFF, VISIBLE),
+    "ground": (SHADOW, MATTE, MATTE),
+}
+
+
+def starter(layers):
+    """AMB / VEG / FX, with the rules guessed from the layer names. A name it doesn't know gets no rule."""
+    out = [new_pass(n) for n in ("AMB", "VEG", "FX")]
+    for name, info in layers.items():
+        kind = next((k for k, rx in GUESS if re.search(rx, name, re.I)), None)
+        if info["volumes"] and info["volumes"] == info["objects"]:
+            kind = "fx"
+        if kind:
+            for p, mode in zip(out, STARTER[kind]):
+                p["layers"][name] = mode
+    return out

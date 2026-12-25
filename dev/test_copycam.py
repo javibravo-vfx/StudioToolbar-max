@@ -317,7 +317,7 @@ tgt = Node("Spot01.Target", "Targetobject", "HELPER", {f: anim[f] for f in anim}
 rt.light = "LIGHT"
 rt.superClassOf = lambda o: "CAMERA" if isinstance(o, FreeCam) else getattr(o, "_sup", "GEOMETRY")
 rt.classOf = lambda o: "Freecamera" if isinstance(o, FreeCam) else o._cls
-rt.nodeLocalBoundingBox = lambda o: [BB(-o._bbox[0] / 2, -o._bbox[1] / 2, 0), BB(o._bbox[0] / 2, o._bbox[1] / 2, 0)]
+rt.nodeGetBoundingBox = lambda o, tm: [BB(-o._bbox[0] / 2, -o._bbox[1] / 2, 0), BB(o._bbox[0] / 2, o._bbox[1] / 2, 0)]
 FreeCam.fovType = 1
 rt.selection = [cam, spot, omni, plane, dummy, tgt]
 sel = mgr._copy_selection()
@@ -352,5 +352,56 @@ mx = clip.text()
 check("Max: 1 camera + 4 Point helpers, Paste Cam reads it", mx.count("Freecamera") == 1 and mx.count("Point name:") == 4
       and stm.StudioToolbar._camera_source(mx) == "Studio Toolbar")
 open("/tmp/multi.jsx", "w").write(js)
+
+# Physical camera framing: Autodesk's default FOV (36 mm film, 40 mm, target at 196.85 in, breathing 1) is 48.112
+class Phys: pass
+def phys(**k):
+    c = Phys()
+    c.__dict__.update(dict(film_width_mm=36.0, focal_length_mm=40.0, specify_fov=False, zoom_factor=1.0, lens_breathing_amount=1.0,
+                           specify_focus=0, targeted=False, target_distance=500.0, focus_distance=127.0), **k)
+    return mgr._cam_lens(c)[0]
+plain = lambda f: math.degrees(2 * math.atan(18.0 / f))
+check("Physical: Lens Breathing gives Autodesk's 48.112", abs(phys() - 48.112) < 5e-4, "%.4f" % phys())
+check("Physical: breathing 0 = the plain focal", abs(phys(lens_breathing_amount=0.0) - plain(40)) < 1e-9)
+check("Physical: Zoom 2 = twice the focal", abs(phys(lens_breathing_amount=0.0, zoom_factor=2.0) - plain(80)) < 1e-9)
+check("Physical: custom focus distance", phys(specify_focus=1) < phys())
+P = lambda x: types.SimpleNamespace(row4=types.SimpleNamespace(x=x, y=0.0, z=0.0))
+check("Physical: targeted, distance to the target", abs(phys(targeted=True, transform=P(0.0), target=types.SimpleNamespace(transform=P(127.0))) - phys(specify_focus=1)) < 1e-9)
+
+# lens shift: Max moves the picture right / up (+); Nuke and Houdini move the window, so the sign flips
+c = Phys(); c.film_width_mm, c.horizontal_shift, c.vertical_shift = 36.0, 10.0, 5.0
+check("shift: % of the film width", mgr._cam_shift(c) == (0.1, 0.05))
+v = Phys(); v.film_width, v.focal_length, v.horizontal_offset, v.vertical_offset, v.horizontal_shift = 36.0, 40.0, 0.25, 0.1, 0.9
+asp = mgr._image_aspect()[0]
+check("shift: V-Ray Shift = *_offset, both in frame widths, + = right / up; Tilt ignored", mgr._cam_shift(v) == (0.25, 0.1), str(mgr._cam_shift(v)))
+nv = stm.cam_to_nuke([dict(rand_sample(1, random.Random(5)), shift=(0.25, 0.1))], "V", FILM, 16 / 9, MPU)
+check("shift, Nuke: 2 = the frame width on both axes", " win_translate {-0.5 -0.2}" in nv, [l for l in nv.splitlines() if "win_" in l])
+s_ = dict(rand_sample(1, random.Random(5)), shift=mgr._cam_shift(c))
+t_ = stm.cam_to_nuke([s_], "CAM_shift", FILM, W / H, MPU)
+check("shift, Nuke: win_translate to the other side", " win_translate {-0.2 -0.1}" in t_, t_)
+k_ = HOUD(stm.cam_to_houdini([s_], "CAM_shift", FILM, W, H, MPU))[0]
+check("shift, Houdini: winx / winy", k_["extra"] == ["focal", "winx", "winy"] and abs(k_["keys"][0][3] + 0.1) < 1e-6
+      and abs(k_["keys"][0][4] + 0.05 * W / H) < 1e-6, str(k_["keys"][0][2:]))
+check("no shift: no win_translate", "win_translate" not in stm.cam_to_nuke([rand_sample(1, random.Random(5))], "C", FILM, W / H, MPU))
+
+# the toolbar's Overscan: the shift keeps its offset in mm
+_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "overscan", "ui.py"), encoding="utf-8").read()
+_ns = {"math": math}
+exec(compile(ast.Module([n for n in ast.parse(_src).body if getattr(n, "name", "") == "overscan_camera"], []), "ui", "exec"), _ns)
+
+class _VR:                                             # V-Ray 7: *_offset and *_shift are the same parameter
+    film_width, focal_length, specify_fov, fov, h, v_ = 23.76, 23.1, False, 54.4, 0.25, 0.1
+    horizontal_offset = property(lambda o: o.h, lambda o, x: setattr(o, "h", x))
+    horizontal_shift = horizontal_offset
+    vertical_offset = property(lambda o: o.v_, lambda o, x: setattr(o, "v_", x))
+    vertical_shift = vertical_offset
+o_ = _VR(); _ns["overscan_camera"](o_, 1.5)
+check("Overscan, V-Ray: shift divided once", abs(o_.h - 0.25 / 1.5) < 1e-9 and abs(o_.v_ - 0.1 / 1.5) < 1e-9 and abs(o_.film_width - 35.64) < 1e-9, (o_.h, o_.v_))
+o_ = types.SimpleNamespace(film_width=23.76, focal_length=23.1, horizontal_offset=0.25, vertical_offset=0.1, horizontal_shift=0.3, vertical_shift=0.2)
+_ns["overscan_camera"](o_, 1.5)
+check("Overscan, V-Ray with a separate Tilt: only the shift", abs(o_.horizontal_offset - 0.25 / 1.5) < 1e-9 and (o_.horizontal_shift, o_.vertical_shift) == (0.3, 0.2))
+o_ = types.SimpleNamespace(film_width_mm=36.0, horizontal_shift=25.0, vertical_shift=5.0)
+_ns["overscan_camera"](o_, 1.5)
+check("Overscan, Physical: shift divided", abs(o_.horizontal_shift - 25 / 1.5) < 1e-9 and abs(o_.vertical_shift - 5 / 1.5) < 1e-9)
 
 print("\n%d failures" % len(fails), fails)

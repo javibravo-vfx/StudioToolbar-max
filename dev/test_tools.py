@@ -65,6 +65,18 @@ vray = Cam("vray", film_width=36.0, focal_length=40.0)
 stm.overscan_camera(vray, 1.2)
 check("overscan: V-Ray widens film_width", abs(vray.film_width - 43.2) < 1e-9 and vray.focal_length == 40.0)
 
+wide = lambda f, k: math.degrees(2 * math.atan(math.tan(math.radians(f) / 2) * k))
+for nm, fw in (("Physical", "film_width_mm"), ("V-Ray", "film_width")):
+    c = Cam("spec", focal_length=40.0, focal_length_mm=40.0, specify_fov=True, fov=50.0, **{fw: 36.0})
+    stm.overscan_camera(c, 1.1)
+    check(f"overscan: {nm} with Specify FOV widens the FOV and the film", abs(c.fov - wide(50.0, 1.1)) < 1e-9 and abs(getattr(c, fw) - 39.6) < 1e-9)
+    c = Cam("nospec", focal_length=40.0, focal_length_mm=40.0, specify_fov=False, fov=50.0, **{fw: 36.0})
+    stm.overscan_camera(c, 1.1)
+    check(f"overscan: {nm} without it leaves the FOV value alone", c.fov == 50.0)
+sh = Cam("sh", film_width_mm=36.0, focal_length_mm=35.0, fov=54.0, horizontal_shift=10.0, vertical_shift=-5.0)
+stm.overscan_camera(sh, 1.25)
+check("overscan: Physical lens shift keeps its offset in mm", abs(sh.horizontal_shift * sh.film_width_mm - 360.0) < 1e-9 and abs(sh.vertical_shift * sh.film_width_mm + 180.0) < 1e-9)
+
 # 2 — Overscan window: +10% in add mode, apply on a copy of the viewport camera
 rt.renderWidth, rt.renderHeight = 1920, 1080
 vcam = Cam("CAM_010", fov=50.0)
@@ -230,7 +242,7 @@ sa_open = []
 mgr._open_superattach = lambda: sa_open.append(1)
 m4 = stm.styled_menu(mgr); mgr._add_builtin_tools(m4)
 names = [a.text() for a in m4.actions() if a.text()]
-for t in ("Overscan", "Bake Camera", "Remove Background", "PBR Material Builder", "Lookdev Rig", "Light Rig", "Magic Tools", "Super Attach",
+for t in ("Overscan", "Bake Camera", "Remove Background", "PBR Material Builder", "Lookdev Rig", "Light Rig", "Render Passes", "Magic Tools", "Super Attach",
           "Studio Library", "Show Textures (toggle)"):
     check(f"TOOLS ▾ lists {t}", t in names, str(names))
 for a in m4.actions():

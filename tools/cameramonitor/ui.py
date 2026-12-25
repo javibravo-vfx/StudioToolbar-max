@@ -404,6 +404,8 @@ class CamReader:
         num = lambda v: None if v is None else float(v)
         fov, film = self.tb._cam_lens(cam)
         focal = film / (2.0 * math.tan(math.radians(fov) / 2.0))
+        if not g("specify_fov"):                             # the lens as set, like a real monitor: no zoom, breathing or overscan in it
+            focal = num(g("focal_length_mm", g("focal_length"))) or focal
         d = {"lens": (f"{focal:.0f}" if abs(focal - round(focal)) < 0.05 else f"{focal:.1f}", "mm"), "film": f"{film:.1f}"}
         phys, vray = g("film_width_mm") is not None, g("film_width") is not None
         try:

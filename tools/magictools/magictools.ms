@@ -942,6 +942,19 @@ fn STM_MT_box8 bb =
 	#(a, [b.x, a.y, a.z], [a.x, b.y, a.z], [b.x, b.y, a.z], [a.x, a.y, b.z], [b.x, a.y, b.z], [a.x, b.y, b.z], b)
 )
 
+-- lens shift in film widths, as [across, up]; its side doesn't matter here: the frame is opened to both
+fn STM_MT_shift cam =
+(
+	local g = [0, 0]
+	try
+	(
+		if isProperty cam #film_width_mm then g = [cam.horizontal_shift, cam.vertical_shift] / 100.0
+		else if isProperty cam #film_width do g = [cam.horizontal_offset, cam.vertical_offset]
+	)
+	catch ( g = [0, 0] )
+	[abs g.x, abs g.y]
+)
+
 -- true when the 8 points (camera space) are all on the outer side of one plane of the frustum
 fn STM_MT_isOutside pts tx ty =
 (
@@ -976,8 +989,9 @@ fn STM_MT_cullFind hCam useScene startF endF stepF margin =
 	(
 		local inv = inverse (STM_MT_rigid (at time t cam.transform))
 		local tx = (at time t (STM_MT_halfTan cam aspect))
-		local ty = tx / aspect * k
-		tx *= k
+		local sh = at time t (STM_MT_shift cam)
+		local ty = (tx / aspect + 2.0 * sh.y * tx) * k
+		tx = tx * (1.0 + 2.0 * sh.x) * k
 		for i = left.count to 1 by -1 do
 		(
 			local tm = (at time t left[i].transform) * inv

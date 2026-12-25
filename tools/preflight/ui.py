@@ -87,7 +87,7 @@ class Preflight:
     def run(self):
         rt.fileIn(PATH_PREFLIGHT)
         self.r = rt.renderers.current
-        for c in (self.scene, self.frames, self.size, self.camera, self.output, self.files, self.caches, self.blur):
+        for c in (self.scene, self.frames, self.size, self.camera, self.output, self.passes, self.files, self.caches, self.blur):
             try:
                 c()
             except Exception as e:
@@ -201,6 +201,15 @@ class Preflight:
             self.add("warn" if free < 50 else "ok", "Disk", f"{free:,.0f} GB free where it renders")
         except OSError:
             pass
+
+    def passes(self):
+        """Render Passes: which one is on, and what doesn't follow it."""
+        P = _passes_module(); st = P.load()
+        if not st["passes"]: return
+        n = P.pending() if st["active"] else 0
+        if n: self.add("warn", "Render passes", f"{st['active']} is on, but {n} objects don't follow it: choose it again")
+        elif st["active"]: self.add("info", "Render passes", f"{st['active']} is on: only that pass will be rendered")
+        else: self.add("info", "Render passes", f"In Base. The scene has {len(st['passes'])}: they are rendered from Render Passes")
 
     def files(self):
         rows = rt.STM_PF_files()

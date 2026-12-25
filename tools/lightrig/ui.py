@@ -2032,6 +2032,13 @@ class LightRigDialog(StmToolDialog, LightRigRenderControls):
         return True
 
     def _run(self, label, fn):
+        on = getattr(self.S, "active_pass", lambda: ("", {}))()[0]
+        if on:                                  # Render Passes: its light multipliers would mix with the rig's
+            self.sum_lbl.setText(f"Render pass {on} is on. Switch Render Passes to Base first")
+            QtWidgets.QMessageBox.information(self, "Light Rig",
+                f"The render pass {on} is on, with its own lights and elements.\n\nSwitch to Base in Render Passes, "
+                f"then use {label} again.")
+            return None
         self._busy = True
         try:
             out = fn()

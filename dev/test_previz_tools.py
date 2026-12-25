@@ -237,6 +237,13 @@ rt.rendSaveFile = False; rt.viewport.getCamera = lambda: None; r = run()
 check("preflight: no output, no camera", r["Output"][0] == "fail" and r["Camera"][0] == "fail")
 check("preflight: no check broke", not any("Couldn't be checked" in x for _, x in r.values()), str(r))
 
+fake = types.SimpleNamespace(load=lambda: {"active": "BTY", "passes": [1, 2]}, pending=lambda: 3, active=lambda: "BTY")
+real = stm._passes_module; stm._passes_module = lambda fresh=False: fake
+r = run(); check("preflight: a pass that isn't followed", r["Render passes"][0] == "warn" and "BTY" in r["Render passes"][1], str(r.get("Render passes")))
+stm._passes_module = real
+cam.zoom_factor = 0.8; w3 = stm.CamReader(mgr)._exposure(cam, {})
+check("monitor: the lens as set, without zoom or overscan", w3["lens"] == ("35", "mm"), str(w3["lens"]))
+
 m = stm.styled_menu(mgr); mgr._add_builtin_tools(m); names = [a.text() for a in m.actions()]
 check("TOOLS ▾ lists the three", all(t in names for t in ("Camera Monitor", "Cache Rig", "Preflight")), str(names))
 print("\n%d failures" % len(fails), fails)

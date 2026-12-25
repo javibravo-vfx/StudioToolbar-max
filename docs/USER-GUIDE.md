@@ -91,6 +91,7 @@ tools/                   ← the toolbar's tools, one folder each
   showtextures/    showtextures.ms
   lookdev/         lookdev.py (launcher) + studio_lookdev_max/ (builder, dialog, render-engine adapters)
   lightrig/        studio_lightrig_max/ (publish / sync / shot setup) + ui.py
+  renderpasses/    studio_passes_max/passes.py (engine) + ui.py
   studiolibrary/   studiolibrary.py
   magictools/      magictools.ms + ui.py   ← Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig, Track, Drop, Cull
   cameramonitor/   ui.py                   ← on-set monitor data and speedometer over the camera view
@@ -108,7 +109,7 @@ dev/                     ← offline test harness (not needed on the studio driv
 | Section | Tools |
 |---|---|
 | Camera | Overscan · Bake Camera · Camera Monitor · Remove Background |
-| Lighting | Lookdev Rig · Light Rig |
+| Lighting | Lookdev Rig · Light Rig · Render Passes |
 | Rigging | Magic Tools · Super Attach |
 | Animation | Studio Library |
 | Scene | Cache Rig · Preflight |
@@ -125,6 +126,18 @@ An add-on's `addon.json`:
 
 `entry` is a script in the add-on folder (`.ms`, `.mse`, `.py`); a plugin can give a MAXScript `command` instead.
 `glyph` (optional): `driving`, `camera`, `light`, `magic`, `attach`, `script`.
+
+### Render Passes
+
+Several renders of the same scene (ambulance, vegetation, FX…) from one dropdown. **Base** is the scene as you work on it.
+
+1. **Set Render** first: the passes save inside that version, one folder each (`…_v012\VEG\SHOT_lighting_VEG_v012_.exr`).
+2. **Presets ▾ › AMB · VEG · FX** makes three passes and guesses the rules from the layer names, or **+ Pass**. Red cells need a rule.
+3. Choose a pass in the dropdown: the scene changes. **Objects**: *Visible* (as in Base), *Matte* (V-Ray matte, alpha -1), *Shadow* (shadow catcher), *Off* (hidden). Volume grids can't be a matte: they are switched off.
+4. **Lights**: multipliers relative to Base. A light adjusted by hand while a pass is on becomes that pass's own; anything else you change (animation, materials, transforms) is common to every pass.
+5. **Render passes** renders the ticked ones in a row and goes back to Base. *Current frame* or a reduced size go to `_preview`.
+
+AMB and VEG cut each other out, so in Nuke they are added with **plus**, not over. The rules are saved in the `.max`; presets go to `.renderpasses\` in the project. Matte needs V-Ray. Objects of XRef Scenes can't be changed; XRef Objects can.
 
 ### Lookdev Rig shared data
 

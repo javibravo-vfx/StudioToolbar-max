@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.10.1
+- Camera Monitor simplified: same frame around the image, only with what the scene really has. Lens, focus and height above; tilt, roll and pan on the left; distance, speed and drift on the right; camera, scene, frame and timecode below. Amber marks a camera that isn't level or an object that drifts. ND, EI, white balance, shutter, stop, camera letter and standby / rec are gone; the dial and the roll scale are options, off.
+
 ## v4.10.0
 - **Camera Monitor** (Camera): your camera as seen on a set monitor, for previz. The image in a white frame and the data around it, laid out like a digital cinema camera's output: fps, shutter, ND, EI and white balance above; size, film, roll, tilt, pan, lens, focus and stop on the left; height and distance on the right; timecode, standby / rec, scene and camera below; a roll scale, frame lines, thirds and safe areas. In its own window (second screen, full screen) or as a click-through layer on the viewport. **Speedometer** for a moving object: km/h (or mph), drift angle and top speed. The camera and the scene aren't touched. Save review writes the range as JPGs with the monitor around the image.
 - **Cache Rig** (Scene): the Alembic, VDB and V-Ray proxy caches of the scene, the version each one uses and the newer ones on disk. Changing version only changes the file path, in one undo.

@@ -91,12 +91,13 @@ check("over the viewport: on, safe frames on, in its place", isinstance(ov, stm.
       and (ov.x(), ov.y(), ov.width(), ov.height()) == (100, 100, 800, 600) and not ov.error, ov.error)
 d = ov.data
 check("data: pan / tilt / roll", (round(d["pan"], 1), round(d["tilt"], 1), round(d["roll"], 1)) == (312.4, -4.2, 2.6))
-want = {"lens": ("35", "mm"), "iris": "f2.8", "focus": ("8.20", "m"), "film": "28.0", "shutter": "180.0", "ei": "800", "wb": "4300K", "nd": "Clear",
-        "letter": "A", "size": "1.9K", "ratio": "16:9", "fps": "24.00", "height": "1.45 m", "left": "0.1 s left"}
+want = {"lens": "35 mm", "focus": "8.20 m", "height": "1.45 m", "distance": "7.22 m", "tc": "00:00:43:08", "frame": 1040, "camera": "CAM_2500"}
 check("data: camera", {k: d.get(k) for k in want} == want, str({k: d.get(k) for k in want}))
+check("data: only what the scene has", not {"nd", "ei", "wb", "shutter", "iris", "letter", "rec", "film", "size"} & set(d), str(sorted(d)))
+hud = stm.CamHud(w.o); cells = hud._top(d) + hud._left(d) + hud._right(d) + hud._foot(d)
+check("cells around the image", [c[0] for c in cells] == ["LENS", "FOCUS", "HEIGHT", "TILT", "ROLL", "PAN", "DIST", "KM/H", "DRIFT", "", "", "FRAME", "TC"], str(cells))
+check("amber: only a roll or a drift", [c[0] for c in cells if c[2]] == ["ROLL", "DRIFT"])
 check("data: speed", near(d["kmh"], 61.24, .05), str(d["kmh"]))
-w._set("t_nd", "0.6"); w._set("t_ei", "1280"); ov.tick()
-check("typed data goes over the camera's", ov.data["nd"] == "0.6" and ov.data["ei"] == "1280"); w._set("t_nd", ""); w._set("t_ei", "")
 w._set("imperial", True); ov.tick(); check("imperial", ov.data["height"] == "4.8 ft" and ov.data["speed_unit"] == "mph"); w._set("imperial", False)
 car.name = "other"; ov.tick(); check("another object with that handle isn't used", ov.data["kmh"] is None); car.name = "CTRL_body"
 rt.viewport.getCamera = lambda: None; w._set("object", 0); ov.tick(); check("no camera, no object: hidden", not ov.isVisible())
@@ -120,7 +121,7 @@ def backdrop(W, H):
     p.setBrush(QColor("#1d1e20")); p.drawEllipse(QPointF(W*.405, H*.6), W*.018, W*.018); p.drawEllipse(QPointF(W*.54, H*.6), W*.018, W*.018)
     p.end(); return im
 def still(W, H, name, **o):
-    opt = dict(w.o, **o); d = ov.reader.read(cam, opt); d["rec"] = o.get("rec", False)
+    opt = dict(w.o, **o); d = ov.reader.read(cam, opt); d["clip"] = o.get("clip", d["clip"])
     im = stm.CameraMonitorDialog.compose(stm.CamHud(opt), backdrop(W, H), d)
     if PREFIX: im.save(f"{PREFIX}{name}.png")
     return im
@@ -241,8 +242,10 @@ fake = types.SimpleNamespace(load=lambda: {"active": "BTY", "passes": [1, 2]}, p
 real = stm._passes_module; stm._passes_module = lambda fresh=False: fake
 r = run(); check("preflight: a pass that isn't followed", r["Render passes"][0] == "warn" and "BTY" in r["Render passes"][1], str(r.get("Render passes")))
 stm._passes_module = real
-cam.zoom_factor = 0.8; w3 = stm.CamReader(mgr)._exposure(cam, {})
-check("monitor: the lens as set, without zoom or overscan", w3["lens"] == ("35", "mm"), str(w3["lens"]))
+cam.zoom_factor = 0.8; lens = stm.CamReader(mgr)._lens(cam)
+check("monitor: the lens as set, without zoom or overscan", lens == "35 mm", lens)
+json.dump({"dial": True, "level": True, "t_nd": "0.6", "ratio": 2.0}, open(stm.CameraMonitorDialog.CFG, "w")); old = mgr._open_cameramonitor()
+check("options of the first layout: the new one's defaults, the frame lines stay", old.o["dial"] is False and old.o["ratio"] == 2.0 and "t_nd" not in old.o); old.close()
 
 m = stm.styled_menu(mgr); mgr._add_builtin_tools(m); names = [a.text() for a in m.actions()]
 check("TOOLS ▾ lists the three", all(t in names for t in ("Camera Monitor", "Cache Rig", "Preflight")), str(names))

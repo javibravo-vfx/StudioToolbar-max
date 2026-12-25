@@ -2,9 +2,9 @@
 """
 Camera Monitor — window of the Studio Toolbar for 3ds Max (TOOLS ▾ › Camera Monitor).
 
-The data of an on-set monitor over the camera view, for previz: laid out like a digital cinema camera's output: the image in a
-white frame and the data around it (fps, shutter, ND, EI and white balance above; roll, tilt, lens, focus and stop on the
-left; height, distance and speed on the right; timecode, standby / rec and clip below), with a speedometer.
+Your camera with its data around the image, like a monitor on set, and only what Max really knows: lens, focus and height
+above; tilt, roll and pan on the left; distance, speed and drift of an object on the right; camera, scene, frame and
+timecode below.
 Two ways: a window of its own that shows the viewport's image inside the frame (for the second screen), or a click-through
 layer on the viewport. Nothing is added to the scene and the camera isn't touched. The review images use the same drawing.
 
@@ -67,13 +67,11 @@ def cm_dial_max(kmh):
 CM_RATIOS = (("None", 0), ("2.39", 2.39), ("2.00", 2.0), ("1.85", 1.85), ("1.78", 16 / 9.0), ("1.33", 4 / 3.0),
              ("1:1", 1.0), ("9:16", 9 / 16.0))
 CM_NOSE = ("+X", "-X", "+Y", "-Y", "+Z", "-Z")
-CM_SHOW = (("camera", "Lens and exposure", True), ("angles", "Pan · tilt · roll", True), ("level", "Roll scale", True),
-           ("height", "Height", True), ("time", "Timecode and frame", True), ("speed", "Speed and drift", True),
-           ("dial", "Speedometer dial", True), ("camspeed", "Camera speed", False), ("cross", "Center cross", False),
-           ("thirds", "Thirds", False), ("safe", "Safe areas 90 / 80", False))
-# what the camera in Max doesn't say can be typed: (key, label, hint)
-CM_TYPED = (("letter", "Camera", "A"), ("nd", "ND", "Clear"), ("shutter", "Shutter °", "auto"),
-            ("ei", "EI", "auto"), ("wb", "WB", "auto"))
+CM_SHOW = (("camera", "Lens and focus", True), ("angles", "Tilt · roll · pan", True), ("height", "Height", True),
+           ("speed", "Speed and drift", True), ("time", "Frame and timecode", True), ("scene", "Scene name", True),
+           ("dial", "Speedometer dial", False), ("level", "Roll scale", False), ("camspeed", "Camera speed", False),
+           ("cross", "Center cross", False), ("thirds", "Thirds", False), ("safe", "Safe areas 90 / 80", False))
+CM_LAYOUT = 2                                                # options saved with another layout go back to these defaults
 CM_SIDE, CM_TOP, CM_FOOT = 0.057, 0.050, 0.046               # the bands around the image, as a part of its width
 
 
@@ -99,16 +97,10 @@ def cm_place(w, h, aspect):
     return (w - cw * k) / 2 + sd, (h - ch * k) / 2 + tp, iw, ih
 
 
-def cm_ratio_name(a):
-    for t, r in (("16:9", 16 / 9.0), ("17:9", 256 / 135.0), ("4:3", 4 / 3.0), ("3:2", 1.5), ("6:5", 1.2), ("1:1", 1.0), ("9:16", 9 / 16.0), ("4:5", 0.8)):
-        if abs(a - r) < 0.006: return t
-    return f"{a:.2f}"
-
-
 # ── drawing ──────────────────────────────────────────────────────────────────
 class CamHud:
     """Paints the monitor. `d`: the data; `o`: the options."""
-    INK, OK, REC, BAND, BOX = "#f1f2f2", "#4fc46a", "#ff4338", "#20242b", "#d4d8d6"
+    INK, DIM, OK, WARN, BAND = "#f4f4f4", "#969ca1", "#4fc46a", "#f0b94a", "#20242b"
 
     def __init__(self, options):
         self.o = options
@@ -161,16 +153,16 @@ class CamHud:
         solid, over = QtGui.QColor(self.BAND), QtGui.QColor(self.BAND); over.setAlpha(205)
         p.fillPath(bands.subtracted(img), solid); p.fillPath(bands.intersected(img), over)
         p.setClipRect(QtCore.QRectF(*inner)); self._frame_lines(p, image, U, d)
-        if self.o.get("speed", True) and self.o.get("dial", True) and d.get("kmh") is not None: self._dial(p, inner, U, d)
-        if self.o.get("level", True): self._roll_scale(p, inner, U, d)
+        if self.o.get("speed", True) and self.o.get("dial") and d.get("kmh") is not None: self._dial(p, inner, U, d)
+        if self.o.get("level"): self._roll_scale(p, inner, U, d)
         p.setClipRect(QtCore.QRectF(ox, oy, ow, oh))
         p.setPen(QtGui.QPen(QtGui.QColor(self.INK), max(1.2, U * 0.0022))); p.setBrush(QtCore.Qt.NoBrush)
         p.drawRect(QtCore.QRectF(*inner))
         pad = U * 0.006
-        self._top(p, l + pad, r - pad, it - tp * 0.30, U, d)
-        self._foot(p, l + pad, r - pad, ib + ft * 0.70, U, d)
-        self._column(p, l + pad, il - pad, it, ib, U, self._left(d), "r")
-        self._column(p, ir + pad, r - pad, it, ib, U, self._right(d), "c")
+        self._row(p, il, ir, it - tp * 0.32, U, self._top(d))
+        self._row(p, il, ir, ib + ft * 0.68, U, self._foot(d))
+        self._column(p, l + pad, il - pad, it, ib, U, self._left(d))
+        self._column(p, ir + pad, r - pad, it, ib, U, self._right(d))
         p.restore()
 
     # inside the image: frame lines, thirds, safe areas, cross
@@ -215,96 +207,67 @@ class CamHud:
         k = max(-10.0, min(10.0, d["roll"])) / 10
         self._line(p, cx + half * k, yy, cx + half * k, yy + U * 0.013, self.OK if abs(d["roll"]) < 0.25 else self.INK, max(2.0, U * 0.0042))
 
-    # around the image
-    def _spread(self, p, cells, x0, x1, y, px):
-        """Cells [(text, colour, mono)] from edge to edge, the last one against the right; smaller if they don't fit."""
-        cells = [c for c in cells if c and c[0]]
-        if not cells: return
-        ws = [self._wide(t, px, m) for t, _, m in cells]
-        need = sum(ws) + px * 0.9 * (len(cells) - 1)
-        if need > x1 - x0:
-            px *= (x1 - x0) / need * 0.99; ws = [self._wide(t, px, m) for t, _, m in cells]
-        gap = (x1 - x0 - sum(ws)) / max(1, len(cells) - 1)
-        for (t, c, m), cw in zip(cells, ws):
-            self._text(p, x0, y, t, px, c, mono=m); x0 += cw + gap
-
-    def _top(self, p, x0, x1, y, U, d):
-        px = U * 0.0205
-        w = self._text(p, x0, y, d["letter"], px * 1.35, bold=True)
-        cells = [(f"{d['fps']} FPS", None, False)]
+    # around the image: cells (label, value, colour); what the scene doesn't have isn't there
+    def _top(self, d):
+        c = []
         if self.o.get("camera", True):
-            if d.get("shutter"): cells.append(("⊿" + d["shutter"], None, False))
-            if d.get("nd"): cells.append((f"ND {d['nd']}", None, False))
-            if d.get("ei"): cells.append((f"{d['ei']} EI", None, False))
-            if d.get("wb"): cells.append((d["wb"], None, False))
-        if self.o.get("time", True): cells.append((f"FRAME {d['frame']}", None, False))
-        self._spread(p, cells, x0 + max(w + px, U * CM_SIDE), x1 - U * 0.012, y, px)
+            c.append(("LENS", d["lens"], None))
+            if d.get("focus"): c.append(("FOCUS", d["focus"], None))
+        if self.o.get("height", True): c.append(("HEIGHT", d["height"], None))
+        return c
 
-    def _foot(self, p, x0, x1, y, U, d):
-        rec = d.get("rec")
-        cells = [(d["tc"], None, True)] if self.o.get("time", True) else []
-        clip, px = d.get("clip") or "", U * 0.0195
-        if clip:
-            clip = QtGui.QFontMetricsF(self._font(px * 0.9)).elidedText(clip, QtCore.Qt.ElideMiddle, max(U * 0.12, (x1 - x0) * 0.34))
-        cells += [(clip, None, False), ("● Rec" if rec else "Stby", self.REC if rec else self.OK, False), (d["camera"], None, False)]
-        if self.o.get("time", True) and d.get("left"): cells.append((d["left"], None, False))
-        self._spread(p, cells, x0, x1, y, px)
+    def _foot(self, d):
+        c = [("", d["camera"], None)]
+        if self.o.get("scene", True) and d.get("clip"): c.append(("", d["clip"], None))
+        if self.o.get("time", True): c += [("FRAME", str(d["frame"]), None), ("TC", d["tc"], None)]
+        return c
 
     def _left(self, d):
-        g = [[("box", d["size"]), ("box", d["ratio"])]]
-        if self.o.get("camera", True) and d.get("film"): g.append([("text", "Film"), ("box", d["film"])])
-        if self.o.get("angles", True):
-            g.append([("text", "R:" + ("-" if d["roll"] < 0 else "+")), ("mono", f"{abs(d['roll']):.1f}"),
-                      ("text", "T:" + ("-" if d["tilt"] < 0 else "+")), ("mono", f"{abs(d['tilt']):.1f}"),
-                      ("text", "Pan"), ("mono", f"{d['pan']:.1f}")])
-        if self.o.get("camera", True):
-            lens = []
-            for v, unit in (d.get("lens"), d.get("focus")):
-                if v: lens += [("start", v), ("text", unit)]
-            if d.get("iris"): lens.append(("mono", d["iris"]))
-            if lens: g.append(lens)
-        return g
+        if not self.o.get("angles", True): return []
+        return [("TILT", f"{d['tilt']:+.1f}°" if d["tilt"] else "0.0°", None),
+                ("ROLL", f"{d['roll']:+.1f}°" if d["roll"] else "0.0°", self.WARN if abs(d["roll"]) >= 0.25 else None),
+                ("PAN", f"{d['pan']:.1f}°", None)]
 
     def _right(self, d):
-        g = []
-        if self.o.get("height", True): g.append([("text", "Height"), ("box", d["height"])])
-        if d.get("distance"): g.append([("text", "Subject"), ("box", d["distance"])])
-        if self.o.get("speed", True) and not self.o.get("dial", True) and d.get("kmh") is not None:
-            g.append([("text", d["speed_unit"]), ("box", f"{d['speed']:.0f}")])
-            g.append([("text", "Drift"), ("box", self.drift(d))])
-        if self.o.get("camspeed") and d.get("camspeed"): g.append([("text", "Cam " + d["speed_unit"]), ("box", d["camspeed"])])
-        return g
+        c = [("DIST", d["distance"], None)] if d.get("distance") else []
+        if self.o.get("speed", True) and not self.o.get("dial") and d.get("kmh") is not None:
+            c += [(d["speed_unit"].upper(), f"{d['speed']:.0f}", None),
+                  ("DRIFT", self.drift(d), self.WARN if abs(d.get("drift") or 0) > 8 else None)]
+        if self.o.get("camspeed") and d.get("camspeed"): c.append(("CAM " + d["speed_unit"].upper(), d["camspeed"], None))
+        return c
 
     @staticmethod
     def drift(d):
         v = d.get("drift")
         return "–" if v is None else f"{abs(v):.0f}°" + ("" if abs(v) < 0.5 else " R" if v > 0 else " L")
 
-    def _column(self, p, x0, x1, y0, y1, U, groups, align):
-        """Groups of short lines, spread down a side band. box: dark on a light plate; start: against the left edge."""
-        if not groups: return
-        lh, gap = U * 0.0225, U * 0.0225
-        lines = sum(len(g) for g in groups)
-        k = min(1.0, (y1 - y0) * 0.97 / (lines * lh + (len(groups) - 1) * gap * 0.45))
-        lh *= k; px = lh * 0.80
-        free = (y1 - y0) - lines * lh
-        step = min(free / max(1, len(groups) - 1), U * 0.055) if len(groups) > 1 else 0
-        y = y0 + (min(U * 0.008, free) if align == "r" else max(0.0, (free - step * (len(groups) - 1)) / 2))
-        for g in groups:
-            for kind, text in g:
-                mono, size = kind in ("mono", "start"), px
-                w = self._wide(text, size, mono)
-                if w > (x1 - x0) * 0.97: size *= (x1 - x0) * 0.97 / w
-                base = y + lh * 0.5 + size * 0.36
-                if kind == "box":
-                    p.setPen(QtCore.Qt.NoPen); p.setBrush(QtGui.QColor(self.BOX)); p.drawRect(QtCore.QRectF(x0, y + lh * 0.04, x1 - x0, lh * 0.92))
-                    path = QtGui.QPainterPath(); fw = self._wide(text, size)
-                    path.addText(QtCore.QPointF((x0 + x1 - fw) / 2, base), self._font(size), text)
-                    p.setBrush(QtGui.QColor("#23272c")); p.drawPath(path)
-                elif kind == "start" : self._text(p, x0, base, text, size, mono=True)
-                elif align == "c": self._text(p, (x0 + x1) / 2, base, text, size, align="c", mono=mono)
-                else: self._text(p, x1, base, text, size, align="r", mono=mono)
-                y += lh
+    def _row(self, p, x0, x1, y, U, cells):
+        """Label and value side by side, spread from edge to edge of the image; smaller if they don't fit."""
+        if not cells: return
+        px, room = U * 0.0190, x1 - x0
+        wide = lambda c, k: (self._wide(c[0], k * 0.76) + k * 0.42 if c[0] else 0) + self._wide(c[1], k, bold=True)
+        need = sum(wide(c, px) for c in cells) + px * 1.4 * (len(cells) - 1)
+        if need > room: px *= room / need * 0.99
+        ws = [wide(c, px) for c in cells]
+        gap = (room - sum(ws)) / max(1, len(cells) - 1)
+        for (lab, val, color), w in zip(cells, ws):
+            x = x0
+            if lab: x += self._text(p, x, y, lab, px * 0.76, self.DIM) + px * 0.42
+            self._text(p, x, y, val, px, color, bold=True)
+            x0 += w + gap
+
+    def _column(self, p, x0, x1, y0, y1, U, cells):
+        """Label over value, centered in a side band and spread evenly down the image."""
+        if not cells: return
+        h = y1 - y0
+        px = min(U * 0.0190, h / len(cells) * 0.34)
+        step = min(h / len(cells), U * 0.13)
+        y, cx, room = y0 + (h - step * len(cells)) / 2 + step / 2, (x0 + x1) / 2, (x1 - x0) * 0.97
+        a = px * 0.76 * min(1.0, *(room / max(1.0, self._wide(c[0], px * 0.76)) for c in cells))      # one size for the whole column
+        b = px * min(1.0, *(room / max(1.0, self._wide(c[1], px, bold=True)) for c in cells))
+        for lab, val, color in cells:
+            self._text(p, cx, y - px * 0.30, lab, a, self.DIM, "c")
+            self._text(p, cx, y + px * 0.95, val, b, color, "c", bold=True)
             y += step
 
     def _dial(self, p, inner, U, d):
@@ -398,37 +361,14 @@ class CamReader:
             if b: return now, b, 1
         return pos[0], pos[1], 2
 
-    def _exposure(self, cam, o):
-        """What the camera itself knows; what it doesn't, as typed in the window. Nothing is made up."""
-        g = lambda n, dflt=None: self.tb._g(cam, n, dflt)
-        num = lambda v: None if v is None else float(v)
+    def _lens(self, cam):
+        """The lens as set in the camera, like a real monitor: no zoom, breathing or overscan in it."""
         fov, film = self.tb._cam_lens(cam)
         focal = film / (2.0 * math.tan(math.radians(fov) / 2.0))
-        if not g("specify_fov"):                             # the lens as set, like a real monitor: no zoom, breathing or overscan in it
-            focal = num(g("focal_length_mm", g("focal_length"))) or focal
-        d = {"lens": (f"{focal:.0f}" if abs(focal - round(focal)) < 0.05 else f"{focal:.1f}", "mm"), "film": f"{film:.1f}"}
-        phys, vray = g("film_width_mm") is not None, g("film_width") is not None
-        try:
-            if phys or vray:
-                if num(g("f_number")): d["iris"] = f"f{num(g('f_number')):.1f}"
-                iso, fps, deg = num(g("iso", g("ISO"))), float(rt.frameRate), None
-                if phys and num(g("shutter_length_seconds")):
-                    deg = num(g("shutter_length_seconds")) * fps * 360.0
-                elif vray and int(g("type", 0) or 0) == 1 and num(g("shutter_angle")):
-                    deg = num(g("shutter_angle"))
-                elif vray and int(g("type", 0) or 0) == 0 and num(g("shutter_speed")):
-                    deg = 360.0 * fps / num(g("shutter_speed"))
-                if deg: d["shutter"] = f"{deg:.1f}"
-                if iso: d["ei"] = f"{iso:.0f}"
-                kelvin = num(g("white_balance_kelvin")) if phys and int(g("white_balance_type", 0) or 0) == 1 else None
-                if kelvin: d["wb"] = f"{kelvin:.0f}K"
-        except Exception as e:
-            print(f"[Camera Monitor] exposure: {e}")
-        for k in ("shutter", "ei", "wb"):
-            if str(o.get("t_" + k) or "").strip(): d[k] = str(o["t_" + k]).strip()
-        d["nd"] = str(o.get("t_nd") or "").strip() or "Clear"
-        d["letter"] = (str(o.get("t_letter") or "").strip() or "A")[:2]
-        return d
+        g = lambda n: self.tb._g(cam, n)
+        if not g("specify_fov"):
+            focal = float(g("focal_length_mm") or g("focal_length") or focal)
+        return f"{focal:.0f} mm" if abs(focal - round(focal)) < 0.05 else f"{focal:.1f} mm"
 
     def _focus(self, cam):
         g = lambda n: self.tb._g(cam, n)
@@ -462,12 +402,8 @@ class CamReader:
         speed = (lambda k: k * 0.621371) if imperial else (lambda k: k)
         unit = "mph" if imperial else "km/h"
         name = os.path.splitext(str(rt.maxFileName or ""))[0]
-        d = {"camera": None, "speed_unit": unit, "frame": int(round(frame)), "fps": f"{fps:.2f}",
-             "tc": cm_timecode(frame, fps), "clip": o.get("clip") or name, "rec": False}
-        try:
-            d["rec"] = bool(rt.isAnimPlaying())
-        except Exception:
-            pass
+        d = {"camera": None, "speed_unit": unit, "frame": int(round(frame)), 
+             "tc": cm_timecode(frame, fps), "clip": name}
         pos = None
         if cam is not None:
             right, up, back, pos = self._axes(cam)
@@ -475,14 +411,9 @@ class CamReader:
             d["pan"], d["tilt"], d["roll"] = cm_angles(right, up, back)
             for k in ("tilt", "roll"):
                 if abs(d[k]) < 0.05: d[k] = 0.0              # no "-0.0"
-            d.update(self._exposure(cam, o))
+            d["lens"] = self._lens(cam)
             f = self._focus(cam)
-            d["focus"] = (length(f), lu) if f else (None, None)
-            rw, rh = int(rt.renderWidth), int(rt.renderHeight)
-            d["size"] = f"{rw / 1000.0:.1f}K"
-            d["ratio"] = cm_ratio_name(rw * float(rt.renderPixelAspect or 1) / rh)
-            last = float(rt.animationRange.end.frame)
-            d["left"] = f"{max(0.0, (last - frame) / fps):.1f} s left"
+            d["focus"] = dist(f) if f else None
             z = self._ground_z(pos, o)
             d["height"] = "–" if z is None else dist(pos[2] - z)
             if o.get("camspeed"):
@@ -700,16 +631,6 @@ class CameraMonitorDialog(StmToolDialog):
         self.seg_units = SuperAttachDialog._segment(self, c, ["Metres · km/h", "Feet · mph"], 2 if self.o.get("imperial") else 1)
         self.seg_units.button(2).toggled.connect(lambda v: self._set("imperial", v))
 
-        c = self.card("Camera data")
-        row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
-        for key, text, hint in CM_TYPED:
-            v = QtWidgets.QVBoxLayout(); v.setSpacing(2)
-            v.addWidget(self.label(text, "field_lbl"))
-            e = QtWidgets.QLineEdit(str(self.o.get("t_" + key) or "")); e.setPlaceholderText(hint)
-            e.setToolTip("Empty: what the camera in Max has" if hint == "auto" else "")
-            e.textChanged.connect(lambda t, k="t_" + key: self._set(k, t)); v.addWidget(e); row.addLayout(v)
-        c.addLayout(row)
-
         c = self.card("Frame lines")
         row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
         self.cb_ratio = QtWidgets.QComboBox()
@@ -762,12 +683,15 @@ class CameraMonitorDialog(StmToolDialog):
                 o = json.load(f)
         except Exception:
             o = {}
+        if o.get("layout") != CM_LAYOUT:
+            o = {k: v for k, v in o.items() if k in ("overlay", "imperial", "ratio", "matte", "nose", "window")}
+        o["layout"] = CM_LAYOUT
         return {k: v for k, v in o.items() if self._keep(k)}
 
     @staticmethod
     def _keep(key):
         """The object, the ground… belong to a scene: they aren't saved."""
-        return not key.startswith(("_", "object", "ground", "peak", "clip"))
+        return not key.startswith(("_", "object", "ground", "peak"))
 
     def _save(self):
         try:
@@ -901,7 +825,7 @@ class CameraMonitorDialog(StmToolDialog):
                 if img.isNull(): err = f"the viewport couldn't be captured at frame {f}"; break
                 x, y, w, h = cm_image_rect(img.width(), img.height())
                 img = img.copy(int(round(x)), int(round(y)), int(w) // 2 * 2, int(h) // 2 * 2)
-                d = reader.read(cam, self.o); d["rec"] = True
+                d = reader.read(cam, self.o)
                 img = self.compose(hud, img, d)
                 if not img.save(os.path.join(out, f"{name}.{f:04d}.jpg"), "JPG", 93):
                     err = "couldn't write in that folder"; break

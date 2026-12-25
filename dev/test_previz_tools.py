@@ -95,7 +95,7 @@ want = {"lens": "35 mm", "focus": "8.20 m", "height": "1.45 m", "distance": "7.2
 check("data: camera", {k: d.get(k) for k in want} == want, str({k: d.get(k) for k in want}))
 check("data: only what the scene has", not {"nd", "ei", "wb", "shutter", "iris", "letter", "rec", "film", "size"} & set(d), str(sorted(d)))
 hud = stm.CamHud(w.o); cells = hud._top(d) + hud._left(d) + hud._right(d) + hud._foot(d)
-check("cells around the image", [c[0] for c in cells] == ["LENS", "FOCUS", "HEIGHT", "TILT", "ROLL", "PAN", "DIST", "KM/H", "DRIFT", "", "", "FRAME", "TC"], str(cells))
+check("cells around the image", [c[0] for c in cells] == ["LENS", "FOCUS", "HEIGHT", "ASPECT", "TILT", "ROLL", "PAN", "DIST", "KM/H", "DRIFT", "", "", "FRAME", "TC"], str(cells))
 check("amber: only a roll or a drift", [c[0] for c in cells if c[2]] == ["ROLL", "DRIFT"])
 check("data: speed", near(d["kmh"], 61.24, .05), str(d["kmh"]))
 w._set("imperial", True); ov.tick(); check("imperial", ov.data["height"] == "4.8 ft" and ov.data["speed_unit"] == "mph"); w._set("imperial", False)
@@ -125,7 +125,7 @@ def still(W, H, name, **o):
     im = stm.CameraMonitorDialog.compose(stm.CamHud(opt), backdrop(W, H), d)
     if PREFIX: im.save(f"{PREFIX}{name}.png")
     return im
-im = still(1920, 1080, "hud", ratio=2.0, clip="ERSO_5027_2500_WAN_animation_v012")
+im = still(1920, 1080, "hud", clip="ERSO_5027_2500_WAN_animation_v012")
 cw, ch, cx, cy = stm.cm_canvas(1920, 1080)
 check("composed: the image keeps its size, the data goes around it", (im.width(), im.height()) == (cw, ch) and cx > 90 and cy > 80 and cw % 2 == 0 and ch % 2 == 0
       and im.pixelColor(cx + 900, cy + 300) == backdrop(1920, 1080).pixelColor(900, 300), f"{cw} {ch} {cx} {cy}")
@@ -133,8 +133,14 @@ rt.renderWidth, rt.renderHeight = 2048, 858; still(2048, 858, "hud_scope", rec=T
 rt.renderWidth, rt.renderHeight = 1080, 1920; still(608, 1080, "hud_vertical")
 rt.renderWidth, rt.renderHeight = 1920, 1080
 for a in (16 / 9, 2.39, 9 / 16):
-    x, y, iw, ih = stm.cm_place(1000, 700, a); _, sd, tp, ft = stm.cm_bands(iw, ih)
-    check(f"window: image and bands fit ({a:.2f})", near(iw / ih, a, .01) and x - sd > -1 and y - tp > -1 and x + iw + sd < 1001 and y + ih + ft < 701)
+    x, y, iw, ih = stm.cm_place(1000, 700, a); sw, sh = stm.cm_screen(iw, ih); _, sd, tp, ft = stm.cm_bands(sw, sh)
+    X, Y = x - (sw - iw) / 2, y - (sh - ih) / 2
+    check(f"window: a 16:9 screen with the image inside ({a:.2f})", near(iw / ih, a, .01) and near(sw / sh, 16 / 9, .01) and X - sd > -1 and Y - tp > -1 and X + sw + sd < 1001 and Y + sh + ft < 701)
+rt.renderWidth, rt.renderHeight = 2048, 858; im = still(2048, 858, "hud_scope"); cw, ch, cx, cy = stm.cm_canvas(2048, 858)
+check("2.39 render: black bars up to 16:9, no lines", near((ch - 2 * 0) / cw, (1152 + 2048 * .096) / (2048 * 1.114), .01) and im.pixelColor(cx + 1000, cy - 60).name() == "#000000"
+      and im.pixelColor(cx + 1000, cy + 2) == backdrop(2048, 858).pixelColor(1000, 2), f"{cw}x{ch} {im.pixelColor(cx + 1000, cy - 60).name()}")
+check("its aspect in the data", stm.CamHud({})._top(ov.reader.read(cam, {}))[-1][1] == "2.39")
+rt.renderWidth, rt.renderHeight = 1920, 1080; still(1920, 1080, "hud_framed", ratio=2.39)
 if PREFIX:
     for size, name in (((1000, 562), "over_full"), ((1120, 700), "over_room")):
         base = QtGui.QImage(*size, QtGui.QImage.Format_RGB32); base.fill(QtGui.QColor("#4b4b4b"))
@@ -245,7 +251,7 @@ stm._passes_module = real
 cam.zoom_factor = 0.8; lens = stm.CamReader(mgr)._lens(cam)
 check("monitor: the lens as set, without zoom or overscan", lens == "35 mm", lens)
 json.dump({"dial": True, "level": True, "t_nd": "0.6", "ratio": 2.0}, open(stm.CameraMonitorDialog.CFG, "w")); old = mgr._open_cameramonitor()
-check("options of the first layout: the new one's defaults, the frame lines stay", old.o["dial"] is False and old.o["ratio"] == 2.0 and "t_nd" not in old.o); old.close()
+check("options of the first layout: the new one's defaults", old.o["dial"] is False and not old.o.get("ratio") and "t_nd" not in old.o); old.close()
 
 m = stm.styled_menu(mgr); mgr._add_builtin_tools(m); names = [a.text() for a in m.actions()]
 check("TOOLS ▾ lists the three", all(t in names for t in ("Camera Monitor", "Cache Rig", "Preflight")), str(names))

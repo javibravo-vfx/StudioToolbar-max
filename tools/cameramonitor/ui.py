@@ -64,14 +64,14 @@ def cm_dial_max(kmh):
     return int(math.ceil(kmh * 1.2 / 100.0) * 100)
 
 
-CM_RATIOS = (("None", 0), ("2.39", 2.39), ("2.00", 2.0), ("1.85", 1.85), ("1.78", 16 / 9.0), ("1.33", 4 / 3.0),
+CM_RATIOS = (("Same as render", 0), ("2.39", 2.39), ("2.35", 2.35), ("2.00", 2.0), ("1.85", 1.85), ("1.78", 16 / 9.0), ("1.33", 4 / 3.0),
              ("1:1", 1.0), ("9:16", 9 / 16.0))
 CM_NOSE = ("+X", "-X", "+Y", "-Y", "+Z", "-Z")
 CM_SHOW = (("camera", "Lens and focus", True), ("angles", "Tilt · roll · pan", True), ("height", "Height", True),
            ("speed", "Speed and drift", True), ("time", "Frame and timecode", True), ("scene", "Scene name", True),
            ("dial", "Speedometer dial", False), ("level", "Roll scale", False), ("camspeed", "Camera speed", False),
            ("cross", "Center cross", False), ("thirds", "Thirds", False), ("safe", "Safe areas 90 / 80", False))
-CM_LAYOUT = 2                                                # options saved with another layout go back to these defaults
+CM_LAYOUT = 3                                                # options saved with another layout go back to these defaults
 CM_SIDE, CM_TOP, CM_FOOT = 0.057, 0.050, 0.046               # the bands around the image, as a part of its width
 
 
@@ -81,20 +81,33 @@ def cm_bands(iw, ih):
     return u, u * CM_SIDE, u * CM_TOP, u * CM_FOOT
 
 
+def cm_screen(iw, ih):
+    """The monitor's screen, always 16:9, that holds an image of that size edge to edge."""
+    return (iw, iw * 9 / 16.0) if iw / ih >= 16 / 9.0 else (ih * 16 / 9.0, ih)
+
+
 def cm_canvas(iw, ih):
     """Size of the whole monitor around an image, even, and where the image goes: (w, h, x, y)."""
-    _, sd, tp, ft = cm_bands(iw, ih)
-    x, y = int(round(sd)), int(round(tp))
-    return iw + 2 * x, (ih + y + int(round(ft))) // 2 * 2, x, y
+    sw, sh = cm_screen(iw, ih)
+    _, sd, tp, ft = cm_bands(sw, sh)
+    x, y = int(round(sd + (sw - iw) / 2.0)), int(round(tp + (sh - ih) / 2.0))
+    return (iw + 2 * x) // 2 * 2, int(round(sh + tp + ft)) // 2 * 2, x, y
 
 
 def cm_place(w, h, aspect):
-    """The image rectangle, with that aspect, so image and bands fill w × h."""
-    cw, ch, _, _ = (float(v) for v in cm_canvas(10000, int(round(10000 / aspect))))
+    """The image rectangle, with that aspect, on the biggest monitor that fits in w × h."""
+    cw, ch, _, _ = cm_canvas(16000, 9000)
     k = min(w / cw, h / ch)
-    iw, ih = 10000 * k, 10000 / aspect * k
-    _, sd, tp, _ = cm_bands(iw, ih)
-    return (w - cw * k) / 2 + sd, (h - ch * k) / 2 + tp, iw, ih
+    sw, sh = 16000 * k, 9000 * k
+    _, sd, tp, _ = cm_bands(sw, sh)
+    fx, fy, fw, fh = cm_fit(sw, sh, aspect)
+    return (w - cw * k) / 2 + sd + fx, (h - ch * k) / 2 + tp + fy, fw, fh
+
+
+def cm_aspect_name(a):
+    for t, r in (("16:9", 16 / 9.0), ("4:3", 4 / 3.0), ("1:1", 1.0), ("9:16", 9 / 16.0), ("4:5", 0.8)):
+        if abs(a - r) < 0.006: return t
+    return f"{a:.2f}"
 
 
 # ── drawing ──────────────────────────────────────────────────────────────────
@@ -142,19 +155,25 @@ class CamHud:
         if not d.get("camera"):                              # not a camera's view: only the speedometer
             if d.get("kmh") is not None: self._dial(p, (ox, oy, ow, oh), max(ow, oh * 0.8), d)
             p.restore(); return
-        U, sd, tp, ft = cm_bands(w, h)
-        l, t = max(ox, x - sd), max(oy, y - tp)              # the monitor…
-        r, b = min(ox + ow, x + w + sd), min(oy + oh, y + h + ft)
-        il, it, ir, ib = max(x, l + sd), max(y, t + tp), min(x + w, r - sd), min(y + h, b - ft)   # …and its window
+        # the screen is always 16:9, like a real monitor: another aspect sits in it between black bars
+        sw, sh = cm_screen(w, h)
+        X, Y = x - (sw - w) / 2.0, y - (sh - h) / 2.0
+        U, sd, tp, ft = cm_bands(sw, sh)
+        l, t = max(ox, X - sd), max(oy, Y - tp)              # the monitor…
+        r, b = min(ox + ow, X + sw + sd), min(oy + oh, Y + sh + ft)
+        il, it, ir, ib = max(X, l + sd), max(Y, t + tp), min(X + sw, r - sd), min(Y + sh, b - ft)   # …and its screen
         inner = (il, it, ir - il, ib - it)
-        bands = QtGui.QPainterPath(); bands.addRect(QtCore.QRectF(l, t, r - l, b - t))
-        hole = QtGui.QPainterPath(); hole.addRect(QtCore.QRectF(*inner)); bands = bands.subtracted(hole)
-        img = QtGui.QPainterPath(); img.addRect(QtCore.QRectF(x, y, w, h))
-        solid, over = QtGui.QColor(self.BAND), QtGui.QColor(self.BAND); over.setAlpha(205)
-        p.fillPath(bands.subtracted(img), solid); p.fillPath(bands.intersected(img), over)
-        p.setClipRect(QtCore.QRectF(*inner)); self._frame_lines(p, image, U, d)
-        if self.o.get("speed", True) and self.o.get("dial") and d.get("kmh") is not None: self._dial(p, inner, U, d)
-        if self.o.get("level"): self._roll_scale(p, inner, U, d)
+        pl, pt, pr, pb = max(x, il), max(y, it), min(x + w, ir), min(y + h, ib)                    # the image in it
+        pic = (pl, pt, pr - pl, pb - pt)
+        area = lambda *q: (lambda path: (path.addRect(QtCore.QRectF(*q)), path)[1])(QtGui.QPainterPath())
+        screen, img = area(*inner), area(x, y, w, h)
+        bands = area(l, t, r - l, b - t).subtracted(screen)
+        over = QtGui.QColor(self.BAND); over.setAlpha(205)
+        p.fillPath(bands.subtracted(img), QtGui.QColor(self.BAND)); p.fillPath(bands.intersected(img), over)
+        p.fillPath(screen.subtracted(img), QtGui.QColor("#000000"))
+        p.setClipRect(QtCore.QRectF(*pic)); self._frame_lines(p, image, U, d)
+        if self.o.get("speed", True) and self.o.get("dial") and d.get("kmh") is not None: self._dial(p, pic, U, d)
+        if self.o.get("level"): self._roll_scale(p, pic, U, d)
         p.setClipRect(QtCore.QRectF(ox, oy, ow, oh))
         p.setPen(QtGui.QPen(QtGui.QColor(self.INK), max(1.2, U * 0.0022))); p.setBrush(QtCore.Qt.NoBrush)
         p.drawRect(QtCore.QRectF(*inner))
@@ -168,7 +187,7 @@ class CamHud:
     # inside the image: frame lines, thirds, safe areas, cross
     def _frame_lines(self, p, image, U, d):
         x, y, w, h = image
-        ratio, matte = float(self.o.get("ratio", 0) or 0), float(self.o.get("matte", 25))
+        ratio, matte = float(self.o.get("ratio", 0) or 0), float(self.o.get("matte", 100))
         a, b, fw, fh = x, y, w, h
         thin = max(1.0, U * 0.0009)
         p.setBrush(QtCore.Qt.NoBrush)
@@ -178,12 +197,7 @@ class CamHud:
             if matte > 0:
                 out = QtGui.QPainterPath(); out.addRect(QtCore.QRectF(x, y, w, h))
                 hole = QtGui.QPainterPath(); hole.addRect(QtCore.QRectF(a, b, fw, fh))
-                p.fillPath(out.subtracted(hole), QtGui.QColor(20, 24, 32, int(matte * 2.55)))
-            bold = max(1.2, U * 0.0022)
-            if fx < 0.5:
-                for yy in (b, b + fh): self._line(p, x, yy, x + w, yy, self.INK, bold)
-            else:
-                for xx in (a, a + fw): self._line(p, xx, y, xx, y + h, self.INK, bold)
+                p.fillPath(out.subtracted(hole), QtGui.QColor(0, 0, 0, int(matte * 2.55)))
         soft = QtGui.QColor(255, 255, 255, 105)
         if self.o.get("thirds"):
             for i in (1, 2):
@@ -214,6 +228,7 @@ class CamHud:
             c.append(("LENS", d["lens"], None))
             if d.get("focus"): c.append(("FOCUS", d["focus"], None))
         if self.o.get("height", True): c.append(("HEIGHT", d["height"], None))
+        c.append(("ASPECT", cm_aspect_name(float(self.o.get("ratio") or 0) or d["aspect"]), None))
         return c
 
     def _foot(self, d):
@@ -411,6 +426,7 @@ class CamReader:
             d["pan"], d["tilt"], d["roll"] = cm_angles(right, up, back)
             for k in ("tilt", "roll"):
                 if abs(d[k]) < 0.05: d[k] = 0.0              # no "-0.0"
+            d["aspect"] = cm_aspect()
             d["lens"] = self._lens(cam)
             f = self._focus(cam)
             d["focus"] = dist(f) if f else None
@@ -631,16 +647,17 @@ class CameraMonitorDialog(StmToolDialog):
         self.seg_units = SuperAttachDialog._segment(self, c, ["Metres · km/h", "Feet · mph"], 2 if self.o.get("imperial") else 1)
         self.seg_units.button(2).toggled.connect(lambda v: self._set("imperial", v))
 
-        c = self.card("Frame lines")
+        c = self.card("Framing")
         row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
         self.cb_ratio = QtWidgets.QComboBox()
+        self.cb_ratio.setToolTip("The aspect the shot is framed for, if it isn't the render's (a 2.39 film rendered in 16:9)")
         for t, r in CM_RATIOS: self.cb_ratio.addItem(t, r)
         self.cb_ratio.setCurrentIndex(max(0, [round(r, 3) for _, r in CM_RATIOS].index(round(self.o.get("ratio", 0), 3))
                                           if round(self.o.get("ratio", 0), 3) in [round(r, 3) for _, r in CM_RATIOS] else 0))
         self.cb_ratio.currentIndexChanged.connect(lambda i: self._set("ratio", self.cb_ratio.itemData(i)))
         self.sp_matte = QtWidgets.QSpinBox(); self.sp_matte.setRange(0, 100); self.sp_matte.setSuffix(" %")
-        self.sp_matte.setValue(int(self.o.setdefault("matte", 25))); self.sp_matte.valueChanged.connect(lambda v: self._set("matte", v))
-        row.addWidget(self.label("Ratio", "field_lbl")); row.addWidget(self.cb_ratio); row.addSpacing(10)
+        self.sp_matte.setValue(int(self.o.setdefault("matte", 100))); self.sp_matte.valueChanged.connect(lambda v: self._set("matte", v))
+        row.addWidget(self.label("Aspect", "field_lbl")); row.addWidget(self.cb_ratio); row.addSpacing(10)
         row.addWidget(self.label("Darken outside", "field_lbl")); row.addWidget(self.sp_matte); row.addStretch()
         c.addLayout(row)
 
@@ -684,7 +701,7 @@ class CameraMonitorDialog(StmToolDialog):
         except Exception:
             o = {}
         if o.get("layout") != CM_LAYOUT:
-            o = {k: v for k, v in o.items() if k in ("overlay", "imperial", "ratio", "matte", "nose", "window")}
+            o = {k: v for k, v in o.items() if k in ("overlay", "imperial", "nose", "window")}
         o["layout"] = CM_LAYOUT
         return {k: v for k, v in o.items() if self._keep(k)}
 

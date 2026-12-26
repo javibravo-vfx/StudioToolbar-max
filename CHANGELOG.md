@@ -1,5 +1,12 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.10.3
+- Image Plane: **Link to lens shift**, a button in the modifier. The plane follows the shift of the Physical or V-Ray camera, animated too, and Offset X/Y are added on top.
+- Image Plane: **Link to lens size**. The plane keeps filling the frame when focal length, zoom, Lens Breathing or FOV change, animated too; Scale is added on top.
+- Image Plane: **Fit, Fill or Stretch** when the image and the render have different aspects. New planes use Fit: the image is no longer deformed.
+- Image Plane: **sequences**. Picking a numbered image offers to load all of them; **Start Frame** says where the first one goes. The list of images is saved next to the scene, in `imageplanes`, never next to the plate.
+- Planes made before this version need to be created again to get the buttons.
+
 ## v4.10.2
 - Camera Monitor is out of the toolbar: it slowed the scene down. It is being rebuilt as a native camera modifier.
 

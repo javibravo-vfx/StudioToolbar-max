@@ -1,6 +1,6 @@
 -- ============================================================
 --  STM ImagePlane
---  Version : 03
+--  Version : 04
 --  Author  : javibravovfx
 --  License : MIT
 -- ------------------------------------------------------------
@@ -21,6 +21,16 @@
 --    - Alpha-aware material setup (Mix map for opacity).
 --    - Visibility toggle synced correctly on rollout reopen.
 --    - Reset Offsets X/Y button.
+--    - Link to Lens Shift: the plane follows the lens shift of a
+--      Physical or V-Ray camera, animated too. Offset X/Y stay
+--      free, on top of it.
+--    - Link to Lens Size: the plane keeps filling the frame when
+--      the focal length, zoom, lens breathing or field of view
+--      change, animated too. Scale (%) stays on top of it.
+--    - Image: Fit, Fill or Stretch when its aspect isn't the
+--      render's.
+--    - Sequences: picking a numbered image offers the whole
+--      sequence; Start Frame is the scene frame of its first image.
 --    - Export button: clones the plane to the active layer as
 --      a fully independent, unfrozen, renderable object.
 --
@@ -48,7 +58,56 @@
 global STM_IP_NoDialog
 global STM_IP_attribs
 global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
+global STM_IP_findSequence, STM_IP_writeIFL, STM_IP_byNumber
 (
+	-- --------------------------------------------------------
+	-- 0. SEQUENCES
+	--    Here and not in the modifier: code saved in a scene can't write files.
+	-- --------------------------------------------------------
+	fn STM_IP_byNumber a b = (if a[1] < b[1] then -1 else if a[1] > b[1] then 1 else 0)
+
+	-- The images numbered like this one, in order: #(#(number, file), ...). Empty when it is alone.
+	fn STM_IP_findSequence file = (
+		local digits = "0123456789"
+		local base   = getFilenameFile file
+		local n      = base.count
+		while n > 0 and (findString digits base[n]) != undefined do n -= 1
+		if n == base.count then return #()
+
+		local prefix = if n == 0 then "" else substring base 1 n
+		local found  = #()
+		for f in (getFiles ((getFilenamePath file) + prefix + "*" + (getFilenameType file))) do (
+			local b = getFilenameFile f
+			if b.count > n and (n == 0 or (toLower (substring b 1 n)) == (toLower prefix)) do (
+				local num = substring b (n + 1) -1
+				local ok  = num.count < 10
+				for c = 1 to num.count while ok do ok = (findString digits num[c]) != undefined
+				if ok do append found #(num as integer, f)
+			)
+		)
+		qsort found STM_IP_byNumber
+		if found.count > 1 then found else #()
+	)
+
+	-- Writes the list Max plays as a sequence, next to the scene and not next to the plate. A missing image repeats the last one.
+	fn STM_IP_writeIFL seq = (
+		local folder = if maxFilePath != "" then maxFilePath + "imageplanes\\" else (getDir #image) + "\\"
+		makeDir folder
+		local first = seq[1][2]
+		local name  = trimRight (getFilenameFile first) "0123456789"
+		name = trimRight name "._- "
+		if name == "" do name = "sequence"
+		local ifl = folder + name + "_" + ((abs (getHashValue (toLower first) 17)) as string) + ".ifl"
+		local f = createFile ifl
+		if f == undefined then return undefined
+		for i = 1 to seq.count do (
+			local times = if i < seq.count then seq[i + 1][1] - seq[i][1] else 1
+			for t = 1 to times do format "%\n" seq[i][2] to:f
+		)
+		close f
+		ifl
+	)
+
 	-- --------------------------------------------------------
 	-- 1. MODIFIER CUSTOM ATTRIBUTES
 	-- --------------------------------------------------------
@@ -61,6 +120,13 @@ global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 			pOffsetZ  type:#worldunits default:100.0  ui:spnOffsetZ
 			pOpacity  type:#float      default:100.0  ui:spnOpacity
 			pLockOpt  type:#boolean    default:false  ui:chkLockOpt
+			pLinkShift type:#boolean   default:false  ui:btnShift
+			pLinkLens  type:#boolean   default:false  ui:btnLens
+			pFit       type:#integer   default:1      ui:ddlFit
+			pStart     type:#integer   default:0      ui:spnStart
+			pImgAspect type:#float     default:0.0
+			pFitW      type:#float     default:1.0
+			pFitH      type:#float     default:1.0
 		)
 
 		rollout params "Image Plane Controls" (
@@ -151,9 +217,143 @@ global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 			--   local Y = up
 			--   local Z = -forward  (negate: positive distance = in front)
 			-- ------------------------------------------------
+			-- With Link to Lens Shift on, X and Y belong to two script
+			-- controllers: the camera's shift, plus Offset X/Y.
+			-- ------------------------------------------------
+
+			-- "physical", "vray" or undefined (cameras without lens shift)
+			fn shiftKind cam = (
+				local bo = if isValidNode cam then cam.baseObject else undefined
+				if bo == undefined then undefined
+				else if isProperty bo #film_width_mm and isProperty bo #horizontal_shift then "physical"
+				else if isProperty bo #film_width and isProperty bo #horizontal_offset then "vray"
+				else undefined
+			)
+
+			-- Width of what the camera sees, at 1 unit of distance.
+			-- Physical: focal x zoom, with Lens Breathing (focusing moves the lens away from the film).
+			fn frameExpression cam = (
+				local bo = cam.baseObject
+				if isProperty bo #film_width_mm and isProperty bo #focal_length_mm then
+					"(if cam.specify_fov then 2.0 * tan (cam.fov / 2.0) else (" + \
+					"local f = cam.focal_length_mm; " + \
+					"local br = try (cam.lens_breathing_amount) catch (0.0); " + \
+					"if br > 0 do (" + \
+					"local d = try (if cam.specify_focus == 1 then cam.focus_distance " + \
+					"else if cam.targeted then distance node.transform.position node.target.transform.position " + \
+					"else cam.target_distance) catch (cam.target_distance); " + \
+					"d = d / mm; " + \
+					"if d > f * 1.001 do f += br * (f * d / (d - f) - f)); " + \
+					"cam.film_width_mm / (f * cam.zoom_factor)))"
+				else if isProperty bo #film_width and isProperty bo #focal_length and isProperty bo #zoom_factor then
+					"(if cam.specify_fov then 2.0 * tan (cam.fov / 2.0) else cam.film_width / (cam.focal_length * cam.zoom_factor))"
+				else "(2.0 * tan (cam.fov / 2.0))"
+			)
+
+			-- The shift moves the picture right / up, so the centre of the frame is at the other side.
+			-- Both cameras measure it, across and up, in widths of the frame.
+			fn shiftExpression cam kind axis = (
+				local side = if axis == 1 then "horizontal" else "vertical"
+				local amount = if kind == "physical" then "cam." + side + "_shift / 100.0" else "cam." + side + "_offset"
+				"try (ofs - (" + amount + ") * dist * " + (frameExpression cam) + ") catch (ofs)"
+			)
+
+			-- Puts a script controller on a track, or updates the one it has
+			fn linkTrack track cam names vals expr = (
+				if classOf track.controller == Float_Script then (
+					local c = track.controller
+					for i = 1 to names.count do c.setConstant names[i] (vals[i] as float)
+					c.update()
+				)
+				else (
+					local c = Float_Script()
+					for i = 1 to names.count do c.addConstant names[i] (vals[i] as float)
+					c.addConstant "mm" (units.decodeValue "1mm")
+					c.addObject "cam" cam.baseObject
+					try (c.addNode "node" cam) catch ()
+					c.setExpression expr
+					track.controller = c
+				)
+			)
+
+			fn frameAspect = (renderWidth * renderPixelAspect / (renderHeight as float))
+
+			-- Width and height of the plane, in widths of the frame: Fit, Fill or Stretch
+			fn fitFactors = (
+				local asp = frameAspect()
+				if pFit == 3 or pImgAspect <= 0 then #(1.0, 1.0 / asp)
+				else (
+					local k = pImgAspect / asp
+					local w = if pFit == 2 then (amax k 1.0) else (amin k 1.0)
+					#(w, w / pImgAspect)
+				)
+			)
+
+			-- Linked to the lens: width and height follow the frame. Unlinked: they stay as they are now.
+			fn applySize rp = (
+				if isValidNode rp then (
+					local tw = rp.baseObject[#width], tl = rp.baseObject[#length]
+					if pLinkLens and isValidNode rp.parent then (
+						local fr = frameExpression rp.parent
+						local k  = fitFactors()
+						pFitW = k[1]; pFitH = k[2]
+						linkTrack tw rp.parent #("dist", "part", "fall") #(pOffsetZ, k[1], rp.width)  ("try (abs (dist * part * " + fr + ")) catch (fall)")
+						linkTrack tl rp.parent #("dist", "part", "fall") #(pOffsetZ, k[2], rp.length) ("try (abs (dist * part * " + fr + ")) catch (fall)")
+					)
+					else if classOf tw.controller == Float_Script do (
+						local w = rp.width, h = rp.length
+						tw.controller = Bezier_Float()
+						tl.controller = Bezier_Float()
+						rp.width  = w
+						rp.length = h
+					)
+				)
+			)
+
+			-- Another image, or another way to fit it: the plane keeps its place and scale
+			fn applyFit rp = (
+				if isValidNode rp then (
+					if pLinkLens then applySize rp
+					else (
+						local k = fitFactors()
+						rp.width  = rp.width  * k[1] / pFitW
+						rp.length = rp.length * k[2] / pFitH
+						pFitW = k[1]; pFitH = k[2]
+					)
+				)
+			)
+
+			-- Scene frame of the first image; holds the ends
+			fn applyStart rp = (
+				if isValidNode rp and rp.material != undefined and rp.material.diffuseMap != undefined do (
+					local m = rp.material.diffuseMap
+					m.startTime    = pStart as time
+					m.playBackRate = 1.0
+					m.endCondition = 2
+				)
+			)
+
 			fn applyPosition rp = (
 				if isValidNode rp then (
-					in coordsys parent rp.pos = [pOffsetX, pOffsetY, -pOffsetZ]
+					local kind = if pLinkShift then shiftKind rp.parent else undefined
+					local pc   = rp.position.controller
+					if kind != undefined then (
+						if classOf pc != Position_XYZ do (
+							rp.position.controller = Position_XYZ()
+							pc = rp.position.controller
+						)
+						linkTrack pc[1] rp.parent #("ofs", "dist") #(pOffsetX, pOffsetZ) (shiftExpression rp.parent kind 1)
+						linkTrack pc[2] rp.parent #("ofs", "dist") #(pOffsetY, pOffsetZ) (shiftExpression rp.parent kind 2)
+						pc.z_position = -pOffsetZ
+					)
+					else (
+						-- Unlinked: plain controllers again
+						if classOf pc == Position_XYZ do (
+							for i = 1 to 2 where classOf pc[i].controller == Float_Script do pc[i].controller = Bezier_Float()
+						)
+						in coordsys parent rp.pos = [pOffsetX, pOffsetY, -pOffsetZ]
+					)
+					applySize rp
 				)
 			)
 
@@ -162,6 +362,13 @@ global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 			-- ------------------------------------------------
 			checkbox chkVis  "Visible" checked:true align:#left
 			button   btnLoad "SELECT IMAGE..." width:150 height:35 color:(color 255 200 100)
+
+			group "Image" (
+				dropdownlist ddlFit "" items:#("Fit", "Fill", "Stretch") width:140 \
+					tooltip:"When the image and the render have different aspects: whole image, whole frame covered, or deformed to the frame"
+				spinner spnStart "Start Frame" range:[-1000000,1000000,0] type:#integer \
+					tooltip:"Sequences: scene frame where the first image goes"
+			)
 
 			group "Distance & Optical Lock" (
 				spinner  spnOffsetZ     "Distance"          range:[-1e9,1e9,100] type:#worldunits
@@ -176,6 +383,10 @@ global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 				spinner spnOffsetX "Offset X"   range:[-1e9,1e9,0] type:#worldunits
 				spinner spnOffsetY "Offset Y"   range:[-1e9,1e9,0] type:#worldunits
 				spinner spnOpacity "Opacity (%)" range:[0,100,100]
+				checkbutton btnLens "LINK TO LENS SIZE" width:140 height:22 highlightColor:(color 255 200 100) \
+					tooltip:"The plane keeps filling the frame when focal length, zoom, lens breathing or FOV change. Scale is added to it."
+				checkbutton btnShift "LINK TO LENS SHIFT" width:140 height:22 highlightColor:(color 255 200 100) \
+					tooltip:"The plane follows the lens shift of the Physical / V-Ray camera. Offset X/Y are added to it."
 			)
 
 			button btnExport "EXPORT TO SCENE" width:160 height:30 color:(color 120 200 120)
@@ -191,12 +402,36 @@ global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 				local bmap = selectBitMap()
 				if bmap == undefined then return false
 
+				-- One image of a sequence: the whole of it?
+				local file  = bmap.filename
+				local first = undefined
+				if STM_IP_findSequence != undefined do (
+					local seq = try (STM_IP_findSequence file) catch (#())
+					if seq.count > 1 do (
+						local ask = "It is part of a sequence: " + (seq[1][1] as string) + " - " + (seq[seq.count][1] as string) + ".\nLoad the whole sequence?"
+						if queryBox ask title:"Image Plane" do (
+							local ifl = try (STM_IP_writeIFL seq) catch (undefined)
+							if ifl != undefined then (
+								file  = ifl
+								first = seq[1][1]
+							)
+							else messagebox "The list of images couldn't be written, so only this image is loaded. Save the scene in a folder with write access and try again."
+						)
+					)
+				)
+				if bmap.width > 0 and bmap.height > 0 do (
+					local px = try (bmap.aspect) catch (1.0)
+					if px == undefined or px <= 0 do px = 1.0
+					pImgAspect = bmap.width * px / (bmap.height as float)
+				)
+
 				local tDist = getCamTargetDist cam
 
 				-- Frustum-correct sizing (Maya-style)
-				local aspect = renderWidth as float / renderHeight as float
+				local fit = fitFactors()
 				local w = 2.0 * tDist * tan(cam.fov / 2.0)
-				local h = w / aspect
+				local h = w * fit[2]
+				w = w * fit[1]
 
 				local rp    = getRP()
 				local isNew = (not isValidNode rp)
@@ -221,7 +456,13 @@ global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 
 				-- Material setup
 				if rp.material.diffuseMap == undefined then rp.material.diffuseMap = Bitmaptexture()
-				rp.material.diffuseMap.fileName = bmap.filename
+				rp.material.diffuseMap.fileName = file
+				if first != undefined or (matchPattern file pattern:"*.ifl") do (
+					-- at its own number when the scene has that frame, otherwise at the start of the scene
+					local a = animationRange.start.frame as integer, b = animationRange.end.frame as integer
+					spnStart.value = pStart = if first != undefined and first >= a and first <= b then first else a
+					applyStart rp
+				)
 
 				if bmap.hasAlpha then (
 					rp.material.diffuseMap.monoOutput  = 1
@@ -239,10 +480,12 @@ global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 					spnOffsetX.value = pOffsetX = 0
 					spnOffsetY.value = pOffsetY = 0
 					lastD = tDist
+					pFitW = fit[1]; pFitH = fit[2]
 					applyPosition rp
 				)
+				else applyFit rp
 
-				btnLoad.text = filenameFromPath bmap.filename
+				btnLoad.text = filenameFromPath file
 			)
 
 			-- ------------------------------------------------
@@ -259,9 +502,12 @@ global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 
 					if cam != undefined then (
 						-- Read back position from local coords to restore spinners correctly
+						-- (linked to the lens shift, X and Y aren't the offsets alone: those stay as saved)
 						in coordsys parent (
-							spnOffsetX.value = pOffsetX = rp.pos.x
-							spnOffsetY.value = pOffsetY = rp.pos.y
+							if not pLinkShift do (
+								spnOffsetX.value = pOffsetX = rp.pos.x
+								spnOffsetY.value = pOffsetY = rp.pos.y
+							)
 							spnOffsetZ.value = pOffsetZ = -(rp.pos.z)
 						)
 						lastD = pOffsetZ
@@ -306,15 +552,31 @@ global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 				if cam != undefined and isValidNode rp then (
 					local tDist = spnOffsetZ.value
 
-					local aspect = renderWidth as float / renderHeight as float
+					local fit = fitFactors()
 					local w = 2.0 * tDist * tan(cam.fov / 2.0)
-					local h = w / aspect
+					local h = w * fit[2]
+					w = w * fit[1]
 
 					spnScale.value = pScale = 100.0
 					rp.scale  = [1.0, 1.0, 1.0]
-					rp.width  = w
-					rp.length = h
+					if pLinkLens then applySize rp
+					else (
+						rp.width  = w
+						rp.length = h
+						pFitW = fit[1]; pFitH = fit[2]
+					)
 				)
+			)
+
+			on ddlFit selected i do (
+				pFit = i
+				applyFit (getRP())
+				redrawViews()
+			)
+
+			on spnStart changed val do (
+				applyStart (getRP())
+				redrawViews()
 			)
 
 			-- When distance changes:
@@ -335,9 +597,12 @@ global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 						local ratio = val / lastD
 
 						-- Keep apparent screen size constant
-						local newScale = spnScale.value * ratio
-						spnScale.value = newScale
-						rp.scale = [newScale, newScale, newScale] / 100.0
+						-- (linked to the lens, the size already follows the distance)
+						if not pLinkLens do (
+							local newScale = spnScale.value * ratio
+							spnScale.value = pScale = newScale
+							rp.scale = [newScale, newScale, newScale] / 100.0
+						)
 
 						-- Keep screen position constant
 						spnOffsetX.value = pOffsetX = pOffsetX * ratio
@@ -375,6 +640,27 @@ global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 				)
 			)
 
+			on btnLens changed state do (
+				pLinkLens = state
+				applySize (getRP())
+				redrawViews()
+			)
+
+			on btnShift changed state do (
+				local cam = undefined
+				for n in (refs.dependentnodes (custAttributes.getOwner this)) where (superClassOf n == camera) do cam = n
+
+				if state and (shiftKind cam) == undefined then (
+					btnShift.checked = pLinkShift = false
+					messagebox "This camera has no lens shift: it works with Physical and V-Ray cameras."
+				)
+				else (
+					pLinkShift = state
+					applyPosition (getRP())
+					redrawViews()
+				)
+			)
+
 			on spnOpacity changed val do (
 				local rp = getRP()
 				if isValidNode rp and rp.material != undefined then (
@@ -399,9 +685,21 @@ global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
 					return false
 				)
 
+				local tm                  = rp.transform
 				local exported            = copy rp
 				exported.name             = uniquename (rp.name + "_exported")
 				exported.parent           = undefined
+				if pLinkLens do (
+					local w = rp.width, h = rp.length
+					exported.baseObject[#width].controller  = Bezier_Float()
+					exported.baseObject[#length].controller = Bezier_Float()
+					exported.width  = w
+					exported.length = h
+				)
+				if pLinkShift do (  -- a free object: without the link to the camera
+					exported.position.controller = Position_XYZ()
+					exported.transform = tm
+				)
 				exported.isFrozen         = false
 				exported.showFrozenInGray = false
 				exported.renderable       = true

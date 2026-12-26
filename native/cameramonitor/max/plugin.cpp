@@ -61,7 +61,7 @@ ParamBlockDesc2 block(0, L"monitor", 0, &desc, P_AUTO_CONSTRUCT | P_AUTO_UI, 0,
  FLAG(pScene, L"showScene", TRUE, IDC_SCENE),
  FLAG(pLevel, L"rollScale", FALSE, IDC_LEVEL),
  FLAG(pThirds, L"thirds", FALSE, IDC_THIRDS),
- FLAG(pCross, L"cross", FALSE, IDC_CROSS),
+ FLAG(pCross, L"cross", FALSE, IDC_CENTER),
  FLAG(pImperial, L"imperial", FALSE, IDC_IMPERIAL),
  pFraming, L"framing", TYPE_FLOAT, 0, 0, p_default, 0.0f, p_range, 0.0f, 10.0f,
   p_ui, TYPE_SPINNER, EDITTYPE_FLOAT, IDC_FRAMING, IDC_FRAMING_SPIN, 0.01f, p_end,
@@ -205,7 +205,10 @@ public:
     if (fresh) { font(p, bold); SIZE e{}; gw->getTextExtents(s.c_str(), &e); it->second = int(e.cx); }
     return double(it->second);
    };
-   const auto items = monitor::layout(q.right, q.bottom, d, o, measure, GetDpiForWindow(v->GetHWnd()));
+   // How many pixels Max gives a point here (it depends on its own scaling): asked to its text, not to Windows.
+   font(20, false); SIZE em{}; gw->getTextExtents(L"Hg", &em);
+   const double dpi = em.cy > 5 ? em.cy / 1.15 * 72 / 20 : 96;
+   const auto items = monitor::layout(q.right, q.bottom, d, o, measure, dpi);
    gw->setRndLimits(GW_FLAT);
    for (auto& i : items) if (i.kind == monitor::Item::Fill) fill(gw, i);
    gw->setRndLimits(GW_WIREFRAME);

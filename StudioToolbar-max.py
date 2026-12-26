@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.10.1"
+VERSION = "4.10.2"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -69,7 +69,7 @@ PATH_CACHERIG    = _tool("cacherig", "cacherig.ms")
 PATH_PREFLIGHT   = _tool("preflight", "preflight.ms")
 PATH_LIGHTRIG    = os.path.join(TOOLS_DIR, "lightrig")
 PATH_PASSES      = os.path.join(TOOLS_DIR, "renderpasses")
-# Folders of the toolbar's own tools (not listed under Scripts)
+# Folders of the toolbar's own tools (not listed under Scripts). "cameramonitor" is gone since 4.10.2, but an update can leave its folder
 BUILTIN_TOOLS    = ("pbrbuilder", "overscan", "imageplane", "showtextures", "bakecamera", "studiolibrary", "lookdev",
                     "magictools", "superattach", "lightrig", "renderpasses", "cameramonitor", "cacherig", "preflight")
 
@@ -1618,12 +1618,6 @@ G_LIGHTRIG = _g('<path d="M6.5,1.5 A3.6,3.6 0 0 1 8.7,8 V9.4 H4.3 V8 A3.6,3.6 0 
                 '<path d="M10.2,10.2 A3,3 0 1 0 13.6,7.4" fill="none" stroke="{a}" stroke-width="1.4" stroke-linecap="round"/>'
                 '<polyline points="12.4,6.2 13.8,7.3 12.6,8.7" fill="none" stroke="{a}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>')
 
-G_MONITOR = _g('<rect x="1.5" y="2.5" width="13" height="9" rx="1" fill="none" stroke="{b}" stroke-width="1.2"/>'
-               '<line x1="5" y1="14" x2="11" y2="14" stroke="{b}" stroke-width="1.3" stroke-linecap="round"/>'
-               '<line x1="3.8" y1="7.8" x2="6.2" y2="7.3" stroke="{a}" stroke-width="1.4" stroke-linecap="round"/>'
-               '<line x1="9.8" y1="6.7" x2="12.2" y2="6.2" stroke="{a}" stroke-width="1.4" stroke-linecap="round"/>'
-               '<circle cx="8" cy="7" r="0.9" fill="{a}"/>')
-
 G_CACHE = _g('<path d="M2.5,4 C2.5,1.4 11.5,1.4 11.5,4 V11.5 C11.5,14.1 2.5,14.1 2.5,11.5 Z M2.5,4 C2.5,6.4 11.5,6.4 11.5,4" '
              'fill="none" stroke="{b}" stroke-width="1.2"/>'
              '<circle cx="11.6" cy="11.4" r="3.6" fill="#2b2b2b"/>'
@@ -2717,9 +2711,6 @@ class StudioToolbar(QtWidgets.QWidget):
             ("Camera", "Bake Camera", G_BAKECAM,
              "Select any camera (Alembic too) — bakes its transform and FOV into a native Standard, Physical or V-Ray camera",
              self._open_bake_camera),
-            ("Camera", "Camera Monitor", G_MONITOR,
-             "On-set monitor data over the camera view: lens, tilt, roll, height, frame lines, speedometer (km/h and drift)",
-             self._open_cameramonitor),
             ("Camera", "Image Plane", _svg_imgplane, "A reference image in front of the selected camera, sized to its frustum",
              self._open_image_plane_menu),
             ("Camera", "Remove Background", _svg_remback, "Removes the background bitmaps from every viewport",
@@ -2908,9 +2899,6 @@ class StudioToolbar(QtWidgets.QWidget):
     def _open_lightrig(self):
         return self._open_tool_window("_lightrig_win", "SceneLightsDialog")
 
-    def _open_cameramonitor(self):
-        return self._open_tool_window("_cameramonitor_win", "CameraMonitorDialog")
-
     def _open_cacherig(self):
         return self._open_tool_window("_cacherig_win", "CacheRigDialog")
 
@@ -3022,8 +3010,6 @@ class StudioToolbar(QtWidgets.QWidget):
             "render_passes": ("Render Passes", G_PASSES, self._open_render_passes,
                               "Render Passes\nSeveral renders of the same scene: visible / matte / off, lights and output per pass"),
             "magic_tools": ("Magic Tools", G_MAGIC, self._open_magictools, "Magic Tools\nDummy ⇄ Point, Fit Box, Pivot, Match, Bake…"),
-            "camera_monitor": ("Camera Monitor", G_MONITOR, self._open_cameramonitor,
-                               "Camera Monitor\nOn-set monitor data over the camera view, with a speedometer"),
             "cache_rig": ("Cache Rig", G_CACHE, self._open_cacherig, "Cache Rig\nVersions of the scene's caches"),
             "preflight": ("Preflight", G_PREFLIGHT, self._open_preflight, "Preflight\nChecks the scene before a render"),
             "super_attach": ("Super Attach", G_ATTACH, self._open_superattach, "Super Attach\nAttaches many objects at once"),
@@ -4723,8 +4709,6 @@ class StudioToolbar(QtWidgets.QWidget):
         filePostOpen callback pointed at a dead widget."""
         try: self.sync_timer.stop()
         except: pass
-        try: CameraMonitorDialog.OVERLAY.stop()              # the monitor over the viewport goes with the toolbar
-        except: pass
         try: rt.callbacks.removeScripts(id=rt.Name("STM_Sync"))
         except: pass
         try: rt.STM_GlobalRefresh = None
@@ -4936,7 +4920,7 @@ class StmToolDialog(QtWidgets.QDialog):
 # Each tool's window lives next to its script. A ui.py runs in this file's namespace: it uses the
 # toolbar's widgets, colours and glyphs (StmToolDialog above, IC_ACCENT, menu_icon…) and its classes are
 # reached as before (OverscanDialog, LightRigDialog…). Order matters: Magic Tools reuses Super Attach's.
-TOOL_UIS = ("overscan", "bakecamera", "superattach", "magictools", "lightrig", "renderpasses", "cameramonitor", "cacherig", "preflight")
+TOOL_UIS = ("overscan", "bakecamera", "superattach", "magictools", "lightrig", "renderpasses", "cacherig", "preflight")
 
 def _load_tool_uis():
     for name in TOOL_UIS:

@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.10.2
+- Camera Monitor is out of the toolbar: it slowed the scene down. It is being rebuilt as a native camera modifier.
+
 ## v4.10.1
 - Camera Monitor simplified: same frame around the image, only with what the scene really has. The screen is always 16:9, like a real monitor, and the image sits in it with the render's aspect between black bars, without lines over it. Lens, focus, height and aspect above; tilt, roll and pan on the left; distance, speed and drift on the right; camera, scene, frame and timecode below. Amber marks a camera that isn't level or an object that drifts. ND, EI, white balance, shutter, stop, camera letter and standby / rec are gone; the dial and the roll scale are options, off.
 

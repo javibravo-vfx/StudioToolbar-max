@@ -94,7 +94,6 @@ tools/                   ← the toolbar's tools, one folder each
   renderpasses/    studio_passes_max/passes.py (engine) + ui.py
   studiolibrary/   studiolibrary.py
   magictools/      magictools.ms + ui.py   ← Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig, Track, Drop, Cull
-  cameramonitor/   ui.py                   ← on-set monitor data and speedometer over the camera view
   cacherig/        cacherig.ms + ui.py     ← versions of the scene's caches
   preflight/       preflight.ms + ui.py    ← checks before a render
   superattach/     superattach.ms + ui.py
@@ -108,7 +107,7 @@ dev/                     ← offline test harness (not needed on the studio driv
 
 | Section | Tools |
 |---|---|
-| Camera | Overscan · Bake Camera · Camera Monitor · Remove Background |
+| Camera | Overscan · Bake Camera · Remove Background |
 | Lighting | Lookdev Rig · Light Rig · Render Passes |
 | Rigging | Magic Tools · Super Attach |
 | Animation | Studio Library |

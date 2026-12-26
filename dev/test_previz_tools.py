@@ -1,4 +1,4 @@
-"""Camera Monitor, Cache Rig and Preflight: their numbers, versions on a fake disk, and their windows.
+"""Cache Rig and Preflight: their checks, versions on a fake disk, and their windows.
     QT_QPA_PLATFORM=offscreen python dev/test_previz_tools.py StudioToolbar-max.py [out_prefix]
 """
 import sys, os, tempfile, types, struct, math
@@ -19,9 +19,9 @@ def grab(w, name):
 def touch(p, data=b"x"):
     os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "wb").write(data)
 
-# ── angles, speed, drift, timecode ──
+# ── a fake scene ──
 def cam_axes(pan, tilt, roll):
-    """right, up, back of a camera with those angles (the inverse of cm_angles, built apart)."""
+    """right, up, back of a camera with those angles."""
     p, t, r = (math.radians(v) for v in (pan, tilt, roll))
     f = (math.sin(p) * math.cos(t), math.cos(p) * math.cos(t), math.sin(t))
     R0 = (math.cos(p), -math.sin(p), 0.0)
@@ -29,19 +29,7 @@ def cam_axes(pan, tilt, roll):
     R = tuple(math.cos(r) * a - math.sin(r) * b for a, b in zip(R0, U0))
     U = tuple(math.sin(r) * a + math.cos(r) * b for a, b in zip(R0, U0))
     return R, U, tuple(-c for c in f)
-for a in ((0, 0, 0), (90, 0, 0), (215, -12.5, 4), (30, 40, -20), (300, -60, 10)):
-    got = stm.cm_angles(*cam_axes(*a))
-    check(f"angles {a}", all(near(g, w) for g, w in zip(got, a)), str(got))
-check("roll + = its right side goes down", cam_axes(0, 0, 10)[0][2] < 0)
-check("speed: 1 m per frame at 24 fps = 86.4 km/h", near(stm.cm_speed((0, 0, 0), (200, 0, 0), 2, 24, 0.01), 86.4))
-check("drift: nose north, going east = 90 right", near(stm.cm_drift((0, 0, 0), (1, 0, 0), (0, 1, 0), 50), 90))
-check("drift: nose north, going north-west = 45 left", near(stm.cm_drift((0, 0, 0), (-1, 1, 0), (0, 1, 0), 50), -45))
-check("drift: still = none", stm.cm_drift((0, 0, 0), (0, 0, 0), (0, 1, 0), 0) is None)
-check("timecode", stm.cm_timecode(1001, 24) == "00:00:41:17" and stm.cm_timecode(86400 * 1, 24) == "01:00:00:00", stm.cm_timecode(1001, 24))
-check("frame fits", stm.cm_fit(1000, 1000, 2.0) == (0, 250, 1000, 500) and stm.cm_fit(2000, 500, 1.0) == (750, 0, 500, 500))
-check("dial scale", [stm.cm_dial_max(v) for v in (0, 57, 58, 110, 500)] == [60, 60, 120, 120, 600])
 
-# ── the monitor over a fake scene ──
 P3 = lambda *v: types.SimpleNamespace(x=v[0], y=v[1], z=v[2])
 clock = {"t": 1040.0}
 class Node:
@@ -76,100 +64,9 @@ rt.getViewSize = lambda: types.SimpleNamespace(x=800, y=600)
 pt = lambda x, y: types.SimpleNamespace(x=x, y=y)
 rt.mouse = types.SimpleNamespace(screenposUnscaled=pt(300, 260), posUnscaled=pt(200, 160), screenpos=pt(0, 0), pos=pt(0, 0))
 rt.displaySafeFrames = False; rt.redrawViews = lambda: None; rt.isAnimPlaying = lambda: False
-stm.PIPE_DIR = tempfile.mkdtemp(); stm.CameraMonitorDialog.CFG = os.path.join(stm.PIPE_DIR, "cm.json")
+stm.PIPE_DIR = tempfile.mkdtemp(); 
 mgr = stm.StudioToolbar(parent=MAIN)
 mgr._meters_per_unit = lambda: 0.01
-w = mgr._open_cameramonitor()
-check("monitor window opens", isinstance(w, stm.CameraMonitorDialog))
-rt.selection = [car]; w._use("object")
-check("speedometer object by name", w.lbl_obj.text() == "CTRL_body")
-w._peak(); check("top speed", near(w.o["peak"], math.hypot(68, 20) * .01 * 24 * 3.6, .01), str(w.o["peak"]))
-geo, c = stm.cm_viewport()
-check("viewport place from the mouse", geo == (100, 100, 800, 600) and c is cam, str(geo))
-w.seg_mode.button(2).setChecked(True); w._toggle(); live = lambda: stm.CameraMonitorDialog.OVERLAY; ov = live()
-check("over the viewport: on, safe frames on, in its place", isinstance(ov, stm.CamOverlay) and ov.timer.isActive() and rt.displaySafeFrames is True and ov.isVisible()
-      and (ov.x(), ov.y(), ov.width(), ov.height()) == (100, 100, 800, 600) and not ov.error, ov.error)
-d = ov.data
-check("data: pan / tilt / roll", (round(d["pan"], 1), round(d["tilt"], 1), round(d["roll"], 1)) == (312.4, -4.2, 2.6))
-want = {"lens": "35 mm", "focus": "8.20 m", "height": "1.45 m", "distance": "7.22 m", "tc": "00:00:43:08", "frame": 1040, "camera": "CAM_2500"}
-check("data: camera", {k: d.get(k) for k in want} == want, str({k: d.get(k) for k in want}))
-check("data: only what the scene has", not {"nd", "ei", "wb", "shutter", "iris", "letter", "rec", "film", "size"} & set(d), str(sorted(d)))
-hud = stm.CamHud(w.o); cells = hud._top(d) + hud._left(d) + hud._right(d) + hud._foot(d)
-check("cells around the image", [c[0] for c in cells] == ["LENS", "FOCUS", "HEIGHT", "ASPECT", "TILT", "ROLL", "PAN", "DIST", "KM/H", "DRIFT", "", "", "FRAME", "TC"], str(cells))
-check("amber: only a roll or a drift", [c[0] for c in cells if c[2]] == ["ROLL", "DRIFT"])
-check("data: speed", near(d["kmh"], 61.24, .05), str(d["kmh"]))
-w._set("imperial", True); ov.tick(); check("imperial", ov.data["height"] == "4.8 ft" and ov.data["speed_unit"] == "mph"); w._set("imperial", False)
-car.name = "other"; ov.tick(); check("another object with that handle isn't used", ov.data["kmh"] is None); car.name = "CTRL_body"
-rt.viewport.getCamera = lambda: None; w._set("object", 0); ov.tick(); check("no camera, no object: hidden", not ov.isVisible())
-w._use("object"); w._peak(); ov.tick(); check("no camera: the speedometer alone", ov.isVisible() and ov.data["camera"] is None)
-rt.viewport.getCamera = lambda: cam; w._refresh()
-
-def backdrop(W, H):
-    from PySide6.QtGui import QImage, QPainter, QLinearGradient, QColor, QPolygonF
-    from PySide6.QtCore import QPointF
-    im = QImage(W, H, QImage.Format_RGB32); p = QPainter(im); p.setRenderHint(QPainter.Antialiasing)
-    p.translate(W/2, H/2); p.rotate(-2.6); p.translate(-W/2, -H/2)
-    hz = H * .42
-    g = QLinearGradient(0, 0, 0, hz); g.setColorAt(0, QColor("#4b5a68")); g.setColorAt(1, QColor("#b5a78f")); p.fillRect(-W, -H, 3*W, int(H+hz), g)
-    g = QLinearGradient(0, hz, 0, H); g.setColorAt(0, QColor("#7d735f")); g.setColorAt(1, QColor("#40392f")); p.fillRect(-W, int(hz), 3*W, 2*H, g)
-    p.setPen(QtCore.Qt.NoPen); p.setBrush(QColor("#53534f")); p.drawPolygon(QPolygonF([QPointF(W*.46, hz), QPointF(W*.52, hz), QPointF(W*1.05, H*1.1), QPointF(W*.02, H*1.1)]))
-    p.setBrush(QColor("#c9c3ad"))
-    for a, b in ((.5, .55), (.62, .7), (.8, .93)):
-        q = lambda t, s: QPointF(W*(.49 + .045*(t-.42)/.58) + s*W*.008*(t-.42)/.2, H*t)
-        p.drawPolygon(QPolygonF([q(a, -1), q(a, 1), q(b, 1), q(b, -1)]))
-    p.setBrush(QColor("#8b9298")); p.drawRect(int(W*.36), int(H*.47), int(W*.17), int(H*.13)); p.setBrush(QColor("#6d7479")); p.drawRect(int(W*.53), int(H*.51), int(W*.05), int(H*.09))
-    p.setBrush(QColor("#1d1e20")); p.drawEllipse(QPointF(W*.405, H*.6), W*.018, W*.018); p.drawEllipse(QPointF(W*.54, H*.6), W*.018, W*.018)
-    p.end(); return im
-def still(W, H, name, **o):
-    opt = dict(w.o, **o); d = ov.reader.read(cam, opt); d["clip"] = o.get("clip", d["clip"])
-    im = stm.CameraMonitorDialog.compose(stm.CamHud(opt), backdrop(W, H), d)
-    if PREFIX: im.save(f"{PREFIX}{name}.png")
-    return im
-im = still(1920, 1080, "hud", clip="ERSO_5027_2500_WAN_animation_v012")
-cw, ch, cx, cy = stm.cm_canvas(1920, 1080)
-check("composed: the image keeps its size, the data goes around it", (im.width(), im.height()) == (cw, ch) and cx > 90 and cy > 80 and cw % 2 == 0 and ch % 2 == 0
-      and im.pixelColor(cx + 900, cy + 300) == backdrop(1920, 1080).pixelColor(900, 300), f"{cw} {ch} {cx} {cy}")
-rt.renderWidth, rt.renderHeight = 2048, 858; still(2048, 858, "hud_scope", rec=True, dial=False)
-rt.renderWidth, rt.renderHeight = 1080, 1920; still(608, 1080, "hud_vertical")
-rt.renderWidth, rt.renderHeight = 1920, 1080
-for a in (16 / 9, 2.39, 9 / 16):
-    x, y, iw, ih = stm.cm_place(1000, 700, a); sw, sh = stm.cm_screen(iw, ih); _, sd, tp, ft = stm.cm_bands(sw, sh)
-    X, Y = x - (sw - iw) / 2, y - (sh - ih) / 2
-    check(f"window: a 16:9 screen with the image inside ({a:.2f})", near(iw / ih, a, .01) and near(sw / sh, 16 / 9, .01) and X - sd > -1 and Y - tp > -1 and X + sw + sd < 1001 and Y + sh + ft < 701)
-rt.renderWidth, rt.renderHeight = 2048, 858; im = still(2048, 858, "hud_scope"); cw, ch, cx, cy = stm.cm_canvas(2048, 858)
-check("2.39 render: black bars up to 16:9, no lines", near((ch - 2 * 0) / cw, (1152 + 2048 * .096) / (2048 * 1.114), .01) and im.pixelColor(cx + 1000, cy - 60).name() == "#000000"
-      and im.pixelColor(cx + 1000, cy + 2) == backdrop(2048, 858).pixelColor(1000, 2), f"{cw}x{ch} {im.pixelColor(cx + 1000, cy - 60).name()}")
-check("its aspect in the data", stm.CamHud({})._top(ov.reader.read(cam, {}))[-1][1] == "2.39")
-rt.renderWidth, rt.renderHeight = 1920, 1080; still(1920, 1080, "hud_framed", ratio=2.39)
-if PREFIX:
-    for size, name in (((1000, 562), "over_full"), ((1120, 700), "over_room")):
-        base = QtGui.QImage(*size, QtGui.QImage.Format_RGB32); base.fill(QtGui.QColor("#4b4b4b"))
-        r = stm.cm_image_rect(*size); p = QtGui.QPainter(base); p.drawImage(QtCore.QRectF(*r), backdrop(1920, 1080))
-        stm.CamHud(w.o).paint(p, (0, 0) + size, r, ov.reader.read(cam, w.o)); p.end(); base.save(f"{PREFIX}{name}.png")
-
-grabbed = []
-stm.CamWindow.grab_screen = staticmethod(lambda geo: (grabbed.append(geo), QtGui.QPixmap.fromImage(backdrop(800, 450)))[1])
-w.seg_mode.button(1).setChecked(True); ov = live(); app.processEvents()
-check("its own window: replaces the layer, copies the frame of the viewport", isinstance(ov, stm.CamWindow) and ov.isVisible() and ov.timer.isActive()
-      and tuple(grabbed[0]) == (100, 175, 800, 450) and rt.displaySafeFrames is True, str(grabbed[:1]))
-grab(ov, "monitor_window"); grab(w, "window")
-rt.viewport.getCamera = lambda: None; ov.tick(); check("window: asks for a camera", "camera" in ov.note); rt.viewport.getCamera = lambda: cam
-ov.close(); w._refresh(); check("window closed on its own: off, safe frames back", w.btn_on.text() == "Turn on" and rt.displaySafeFrames is False)
-w._toggle(); ov = live()
-
-shots = []
-def fake_capture(path):
-    shots.append(clock["t"]); backdrop(800, 600).save(path); return True
-stm.capture_viewport_to_file = fake_capture
-out = os.path.join(tempfile.mkdtemp(), "rev_v001")
-n = w.save_review(cam, out, "rev_v001"); files = sorted(os.listdir(out))
-im = QtGui.QImage(os.path.join(out, files[0]))
-check("review: a jpg per frame, cropped to the frame", n == 5 and files[0] == "rev_v001.1038.jpg" and (im.width(), im.height()) == stm.cm_canvas(800, 450)[:2], f"{n} {files} {im.size()}")
-check("review: time slider and monitor back", clock["t"] == 1040.0 and live().timer.isActive())
-w._toggle(); check("off: safe frames as they were", live() is None and rt.displaySafeFrames is False)
-w.close()
-import json
-check("saved options carry nothing of the scene", not {"object", "object_name", "peak", "_safe"} & set(json.load(open(stm.CameraMonitorDialog.CFG))))
 
 # ── versions of the caches ──
 disk = tempfile.mkdtemp()
@@ -248,11 +145,8 @@ fake = types.SimpleNamespace(load=lambda: {"active": "BTY", "passes": [1, 2]}, p
 real = stm._passes_module; stm._passes_module = lambda fresh=False: fake
 r = run(); check("preflight: a pass that isn't followed", r["Render passes"][0] == "warn" and "BTY" in r["Render passes"][1], str(r.get("Render passes")))
 stm._passes_module = real
-cam.zoom_factor = 0.8; lens = stm.CamReader(mgr)._lens(cam)
-check("monitor: the lens as set, without zoom or overscan", lens == "35 mm", lens)
-json.dump({"dial": True, "level": True, "t_nd": "0.6", "ratio": 2.0}, open(stm.CameraMonitorDialog.CFG, "w")); old = mgr._open_cameramonitor()
-check("options of the first layout: the new one's defaults", old.o["dial"] is False and not old.o.get("ratio") and "t_nd" not in old.o); old.close()
-
 m = stm.styled_menu(mgr); mgr._add_builtin_tools(m); names = [a.text() for a in m.actions()]
-check("TOOLS ▾ lists the three", all(t in names for t in ("Camera Monitor", "Cache Rig", "Preflight")), str(names))
+check("TOOLS ▾ lists both, and no Camera Monitor", all(t in names for t in ("Cache Rig", "Preflight")) and "Camera Monitor" not in names, str(names))
+mgr._shortcut_keys = lambda: ["camera_monitor", "send_to"]; mgr._build_shortcuts()
+check("a saved button of a tool that is gone is skipped", list(mgr._sc_buttons) == ["send_to"], str(list(mgr._sc_buttons)))
 print("\n%d failures" % len(fails), fails)

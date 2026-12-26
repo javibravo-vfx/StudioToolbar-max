@@ -29,10 +29,6 @@
 --      change, animated too. Scale (%) stays on top of it.
 --    - Image: Fit, Fill or Stretch when its aspect isn't the
 --      render's.
---    - Sequences: picking a numbered image offers the whole
---      sequence; Start Frame is the scene frame of its first image.
---    - Export button: clones the plane to the active layer as
---      a fully independent, unfrozen, renderable object.
 --
 --  INSTALLATION
 --    Drag-and-drop this file onto the 3ds Max viewport, or
@@ -58,56 +54,7 @@
 global STM_IP_NoDialog
 global STM_IP_attribs
 global STM_IP_camera, STM_IP_has, STM_IP_create, STM_IP_delete
-global STM_IP_findSequence, STM_IP_writeIFL, STM_IP_byNumber
 (
-	-- --------------------------------------------------------
-	-- 0. SEQUENCES
-	--    Here and not in the modifier: code saved in a scene can't write files.
-	-- --------------------------------------------------------
-	fn STM_IP_byNumber a b = (if a[1] < b[1] then -1 else if a[1] > b[1] then 1 else 0)
-
-	-- The images numbered like this one, in order: #(#(number, file), ...). Empty when it is alone.
-	fn STM_IP_findSequence file = (
-		local digits = "0123456789"
-		local base   = getFilenameFile file
-		local n      = base.count
-		while n > 0 and (findString digits base[n]) != undefined do n -= 1
-		if n == base.count then return #()
-
-		local prefix = if n == 0 then "" else substring base 1 n
-		local found  = #()
-		for f in (getFiles ((getFilenamePath file) + prefix + "*" + (getFilenameType file))) do (
-			local b = getFilenameFile f
-			if b.count > n and (n == 0 or (toLower (substring b 1 n)) == (toLower prefix)) do (
-				local num = substring b (n + 1) -1
-				local ok  = num.count < 10
-				for c = 1 to num.count while ok do ok = (findString digits num[c]) != undefined
-				if ok do append found #(num as integer, f)
-			)
-		)
-		qsort found STM_IP_byNumber
-		if found.count > 1 then found else #()
-	)
-
-	-- Writes the list Max plays as a sequence, next to the scene and not next to the plate. A missing image repeats the last one.
-	fn STM_IP_writeIFL seq = (
-		local folder = if maxFilePath != "" then maxFilePath + "imageplanes\\" else (getDir #image) + "\\"
-		makeDir folder
-		local first = seq[1][2]
-		local name  = trimRight (getFilenameFile first) "0123456789"
-		name = trimRight name "._- "
-		if name == "" do name = "sequence"
-		local ifl = folder + name + "_" + ((abs (getHashValue (toLower first) 17)) as string) + ".ifl"
-		local f = createFile ifl
-		if f == undefined then return undefined
-		for i = 1 to seq.count do (
-			local times = if i < seq.count then seq[i + 1][1] - seq[i][1] else 1
-			for t = 1 to times do format "%\n" seq[i][2] to:f
-		)
-		close f
-		ifl
-	)
-
 	-- --------------------------------------------------------
 	-- 1. MODIFIER CUSTOM ATTRIBUTES
 	-- --------------------------------------------------------
@@ -123,7 +70,6 @@ global STM_IP_findSequence, STM_IP_writeIFL, STM_IP_byNumber
 			pLinkShift type:#boolean   default:false  ui:btnShift
 			pLinkLens  type:#boolean   default:false  ui:btnLens
 			pFit       type:#integer   default:1      ui:ddlFit
-			pStart     type:#integer   default:0      ui:spnStart
 			pImgAspect type:#float     default:0.0
 			pFitW      type:#float     default:1.0
 			pFitH      type:#float     default:1.0
@@ -323,16 +269,6 @@ global STM_IP_findSequence, STM_IP_writeIFL, STM_IP_byNumber
 				)
 			)
 
-			-- Scene frame of the first image; holds the ends
-			fn applyStart rp = (
-				if isValidNode rp and rp.material != undefined and rp.material.diffuseMap != undefined do (
-					local m = rp.material.diffuseMap
-					m.startTime    = pStart as time
-					m.playBackRate = 1.0
-					m.endCondition = 2
-				)
-			)
-
 			fn applyPosition rp = (
 				if isValidNode rp then (
 					local kind = if pLinkShift then shiftKind rp.parent else undefined
@@ -366,8 +302,6 @@ global STM_IP_findSequence, STM_IP_writeIFL, STM_IP_byNumber
 			group "Image" (
 				dropdownlist ddlFit "" items:#("Fit", "Fill", "Stretch") width:140 \
 					tooltip:"When the image and the render have different aspects: whole image, whole frame covered, or deformed to the frame"
-				spinner spnStart "Start Frame" range:[-1000000,1000000,0] type:#integer \
-					tooltip:"Sequences: scene frame where the first image goes"
 			)
 
 			group "Distance & Optical Lock" (
@@ -402,23 +336,6 @@ global STM_IP_findSequence, STM_IP_writeIFL, STM_IP_byNumber
 				local bmap = selectBitMap()
 				if bmap == undefined then return false
 
-				-- One image of a sequence: the whole of it?
-				local file  = bmap.filename
-				local first = undefined
-				if STM_IP_findSequence != undefined do (
-					local seq = try (STM_IP_findSequence file) catch (#())
-					if seq.count > 1 do (
-						local ask = "It is part of a sequence: " + (seq[1][1] as string) + " - " + (seq[seq.count][1] as string) + ".\nLoad the whole sequence?"
-						if queryBox ask title:"Image Plane" do (
-							local ifl = try (STM_IP_writeIFL seq) catch (undefined)
-							if ifl != undefined then (
-								file  = ifl
-								first = seq[1][1]
-							)
-							else messagebox "The list of images couldn't be written, so only this image is loaded. Save the scene in a folder with write access and try again."
-						)
-					)
-				)
 				if bmap.width > 0 and bmap.height > 0 do (
 					local px = try (bmap.aspect) catch (1.0)
 					if px == undefined or px <= 0 do px = 1.0
@@ -456,13 +373,7 @@ global STM_IP_findSequence, STM_IP_writeIFL, STM_IP_byNumber
 
 				-- Material setup
 				if rp.material.diffuseMap == undefined then rp.material.diffuseMap = Bitmaptexture()
-				rp.material.diffuseMap.fileName = file
-				if first != undefined or (matchPattern file pattern:"*.ifl") do (
-					-- at its own number when the scene has that frame, otherwise at the start of the scene
-					local a = animationRange.start.frame as integer, b = animationRange.end.frame as integer
-					spnStart.value = pStart = if first != undefined and first >= a and first <= b then first else a
-					applyStart rp
-				)
+				rp.material.diffuseMap.fileName = bmap.filename
 
 				if bmap.hasAlpha then (
 					rp.material.diffuseMap.monoOutput  = 1
@@ -485,7 +396,7 @@ global STM_IP_findSequence, STM_IP_writeIFL, STM_IP_byNumber
 				)
 				else applyFit rp
 
-				btnLoad.text = filenameFromPath file
+				btnLoad.text = filenameFromPath bmap.filename
 			)
 
 			-- ------------------------------------------------
@@ -571,11 +482,6 @@ global STM_IP_findSequence, STM_IP_writeIFL, STM_IP_byNumber
 			on ddlFit selected i do (
 				pFit = i
 				applyFit (getRP())
-				redrawViews()
-			)
-
-			on spnStart changed val do (
-				applyStart (getRP())
 				redrawViews()
 			)
 

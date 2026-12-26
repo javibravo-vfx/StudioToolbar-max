@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.10.4
+- Image Plane: sequences are out. It is for matching a camera to one frame of the plate, so picking a numbered image just loads it.
+
 ## v4.10.3
 - Image Plane: **Link to lens shift**, a button in the modifier. The plane follows the shift of the Physical or V-Ray camera, animated too, and Offset X/Y are added on top.
 - Image Plane: **Link to lens size**. The plane keeps filling the frame when focal length, zoom, Lens Breathing or FOV change, animated too; Scale is added on top.

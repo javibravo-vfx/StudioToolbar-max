@@ -1,0 +1,20 @@
+#pragma once
+#define IDD_MONITOR 101
+#define IDC_FRAME 1001
+#define IDC_CAMERA 1002
+#define IDC_ANGLES 1003
+#define IDC_HEIGHT 1004
+#define IDC_SPEED 1005
+#define IDC_TIME 1006
+#define IDC_SCENE 1007
+#define IDC_LEVEL 1008
+#define IDC_THIRDS 1009
+#define IDC_CROSS 1010
+#define IDC_IMPERIAL 1011
+#define IDC_FRAMING 1012
+#define IDC_FRAMING_SPIN 1013
+#define IDC_OBJECT 1014
+#define IDC_FRONT 1015
+#define IDC_GROUND 1016
+#define IDC_GROUND_SPIN 1017
+#define IDC_CLEAR 1018

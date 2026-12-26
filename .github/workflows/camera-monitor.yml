@@ -1,0 +1,69 @@
+name: Build Camera Monitor plug-in (test builds, no release)
+on:
+  push:
+    branches: [camera-monitor-cpp]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Max ${{ matrix.max }}
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        max: [2025, 2026, 2027]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download official Autodesk SDK
+        shell: pwsh
+        env:
+          MAX_YEAR: ${{ matrix.max }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = Join-Path $env:RUNNER_TEMP "SDK_3dsMax$env:MAX_YEAR.msi"
+          $url = "https://autodesk-adn-transfer.s3.us-west-2.amazonaws.com/ADN+Extranet/M%26E/Max/Autodesk+3ds+Max+$env:MAX_YEAR/SDK_3dsMax$env:MAX_YEAR.msi"
+          curl.exe --fail --location --retry 3 --output $sdk $url
+          if ($LASTEXITCODE) { throw "SDK download failed: $url" }
+          Get-FileHash $sdk -Algorithm SHA256
+          $signature = Get-AuthenticodeSignature $sdk
+          $signature | Format-List Status,StatusMessage,SignerCertificate
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Autodesk') { throw 'SDK Authenticode verification failed' }
+          $dest = Join-Path $env:RUNNER_TEMP "MaxSDK$env:MAX_YEAR"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $log = Join-Path $env:RUNNER_TEMP 'maxsdk-install.log'
+          $p = Start-Process msiexec.exe -ArgumentList @('/a', ('"{0}"' -f $sdk), '/qn', ('TARGETDIR="{0}"' -f $dest), '/l*v', ('"{0}"' -f $log)) -Wait -PassThru
+          if ($p.ExitCode -notin @(0,3010)) { Get-Content $log -Tail 80; throw "SDK extraction failed: $($p.ExitCode)" }
+          $header = Get-ChildItem $dest -Recurse -Filter max.h | Where-Object { $_.Directory.Name -eq 'include' } | Select-Object -First 1
+          if (!$header) { throw 'SDK max.h not found' }
+          $root = $header.Directory.Parent.FullName
+          $lib = Get-ChildItem $root -Recurse -Filter core.lib | Where-Object {$_.FullName -notmatch 'Debug'} | Select-Object -First 1
+          if (!$lib) { throw 'SDK core.lib not found' }
+          Write-Host "SDK root: $root; library: $($lib.Directory.FullName)"
+          "MAXSDK_ROOT=$root" >> $env:GITHUB_ENV
+          "MAXSDK_LIB=$($lib.Directory.FullName)" >> $env:GITHUB_ENV
+      - name: How the SDK fills a rectangle in the viewport
+        shell: pwsh
+        run: Get-ChildItem "$env:MAXSDK_ROOT/samples" -Recurse -Include *.cpp -ErrorAction SilentlyContinue | Select-String -Pattern 'wPolygon|wTriangle|wRect' | Select-Object -First 40 | Out-String -Width 220
+      - name: Configure
+        shell: pwsh
+        run: cmake -S native/cameramonitor -B build-max -G "Visual Studio 17 2022" -A x64 -DBUILD_MAX_PLUGIN=ON "-DMONITOR_MAX_YEAR=${{ matrix.max }}" "-DMAXSDK_ROOT=$env:MAXSDK_ROOT" "-DMAXSDK_LIB=$env:MAXSDK_LIB"
+      - name: Build plugin
+        run: cmake --build build-max --config Release --parallel
+      - name: Run core tests
+        run: ctest --test-dir build-max -C Release --output-on-failure
+      - name: Verify native binary and package
+        shell: pwsh
+        run: |
+          $file = Get-Item build-max/Release/CameraMonitor.dlm
+          if ($file.Length -lt 1024) { throw 'Plugin is missing or unexpectedly small' }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $file.FullName "dist/CameraMonitor-Max${{ matrix.max }}.dlm"
+          Get-FileHash "dist/CameraMonitor-Max${{ matrix.max }}.dlm" -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CameraMonitor-Max${{ matrix.max }}
+          path: dist/CameraMonitor-Max${{ matrix.max }}.dlm
+          if-no-files-found: error
+

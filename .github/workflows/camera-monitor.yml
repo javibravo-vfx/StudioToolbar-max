@@ -46,9 +46,9 @@ jobs:
       - name: How the SDK fills a rectangle in the viewport
         shell: pwsh
         run: |
-          Get-Content "$env:MAXSDK_ROOT/samples/gup/GeometryChecker/GeometryButton.cpp" | Select-Object -Skip 60 -First 190
-          Get-ChildItem "$env:MAXSDK_ROOT/samples" -Recurse -Include *.cpp,*.h | Select-String -CaseSensitive -Pattern 'wPolygon|wTriangle|wTriStrip|wRect_cf|gwRect' -Context 0,3 | Select-Object -First 40 | Out-String -Width 260
-          Select-String -Path "$env:MAXSDK_ROOT/include/gfx.h" -CaseSensitive -Pattern 'wPolygon|wTriStrip|define GW_|setTransparency' | Out-String -Width 260
+          Get-Content "$env:MAXSDK_ROOT/samples/maxscript/mxsagni/GraphicsWindow.cpp" | Select-Object -Skip 1068 -First 60
+          Select-String -Path "$env:MAXSDK_ROOT/include/maxapi.h" -Pattern 'ViewportDisplayCallbackChanged|class ViewportDisplayCallback' -Context 30,6 | Out-String -Width 200
+          Get-ChildItem "$env:MAXSDK_ROOT/include" -Recurse -Filter *.h | Select-String -Pattern 'NotifyViewportDisplayCallbackChanged|class ViewportDisplayCallback' -Context 25,30 | Out-String -Width 220
       - name: Configure
         shell: pwsh
         run: cmake -S native/cameramonitor -B build-max -G "Visual Studio 17 2022" -A x64 -DBUILD_MAX_PLUGIN=ON "-DMONITOR_MAX_YEAR=${{ matrix.max }}" "-DMAXSDK_ROOT=$env:MAXSDK_ROOT" "-DMAXSDK_LIB=$env:MAXSDK_LIB"

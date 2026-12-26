@@ -21,7 +21,8 @@ HINSTANCE instance{};
 const Class_ID kMonitorClass(0x3d1c5e27, 0x52a94f0b);
 constexpr wchar_t kName[] = L"Camera Monitor";
 enum : ParamID { pFrame, pCamera, pAngles, pHeight, pSpeed, pTime, pScene, pLevel, pThirds, pCross, pImperial, pFraming, pObject, pFront, pGround };
-void redraw() { if (auto* i = GetCOREInterface()) i->RedrawViews(i->GetTime()); }
+void refresh(); // tells the viewports that what is drawn over them has changed
+void redraw() { refresh(); if (auto* i = GetCOREInterface()) i->RedrawViews(i->GetTime()); }
 CameraObject* baseCamera(INode* n) {
  if (!n || !n->GetObjectRef()) return nullptr;
  auto* b = n->GetObjectRef()->FindBaseObject();
@@ -103,7 +104,7 @@ public:
  // The options and the object it follows never concern the camera: the message stops here, so a moving car doesn't make
  // the camera evaluate again.
  RefResult NotifyRefChanged(const Interval&, RefTargetHandle target, PartID&, RefMessage message, BOOL) override {
-  if (message == REFMSG_CHANGE && target == pb) { hasLast = false; block.InvalidateUI(pb->LastNotifyParamID()); return REF_STOP; }
+  if (message == REFMSG_CHANGE && target == pb) { hasLast = false; refresh(); block.InvalidateUI(pb->LastNotifyParamID()); return REF_STOP; }
   return REF_SUCCEED;
  }
  RefTargetHandle Clone(RemapDir& remap) override { auto* m = new MonitorMod(true); m->ReplaceReference(0, remap.CloneRef(pb)); BaseClone(this, m, remap); return m; }
@@ -151,6 +152,7 @@ class Drawer final : public ViewportDisplayCallback {
   gw->setColor(FILL_COLOR, c.r, c.g, c.b); gw->wPolygon(4, p, rgb, nullptr);
  }
 public:
+ bool used = false; // some camera in this session has drawn its monitor
  static Color color(monitor::Ink k) {
   switch (k) {
    case monitor::Ink::Band: return Color(0.125f, 0.141f, 0.169f); case monitor::Ink::Black: return Color(0.f, 0.f, 0.f);
@@ -189,6 +191,7 @@ public:
   if (!m || !m->pb || !m->IsEnabled() || !m->IsEnabledInViews()) return;
   auto* ip = GetCOREInterface(); auto* cam = baseCamera(n); auto* gw = v->getGW(); RECT q{};
   if (!ip || !cam || !gw || !GetClientRect(v->GetHWnd(), &q) || ip->GetRendHeight() < 1) return;
+  used = true;
   try {
    monitor::Data d; d.aspect = double(ip->GetRendWidth()) * ip->GetRendPixelAspect() / ip->GetRendHeight();
    read(d, t, n, cam, m, ip);
@@ -224,6 +227,9 @@ public:
   } catch (...) {}
  }
 } drawer;
+void refresh() { if (auto* i = GetCOREInterface()) i->NotifyViewportDisplayCallbackChanged(FALSE, &drawer); }
+// The numbers change with every frame: say so before the viewport draws it.
+class Clock final : public TimeChangeCallback { public: void TimeChanged(TimeValue) override { if (drawer.used) refresh(); } } timeClock;
 }
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) { if (reason == DLL_PROCESS_ATTACH) { instance = h; MaxSDK::Util::UseLanguagePackLocale(); DisableThreadLibraryCalls(h); } return TRUE; }
 extern "C" {
@@ -232,6 +238,6 @@ __declspec(dllexport) int LibNumberClasses() { return 1; }
 __declspec(dllexport) ClassDesc* LibClassDesc(int i) { return i == 0 ? &desc : nullptr; }
 __declspec(dllexport) ULONG LibVersion() { return VERSION_3DSMAX; }
 __declspec(dllexport) ULONG CanAutoDefer() { return 0; }
-__declspec(dllexport) int LibInitialize() { GetCOREInterface()->RegisterViewportDisplayCallback(FALSE, &drawer); return TRUE; }
-__declspec(dllexport) int LibShutdown() { GetCOREInterface()->UnRegisterViewportDisplayCallback(FALSE, &drawer); return TRUE; }
+__declspec(dllexport) int LibInitialize() { GetCOREInterface()->RegisterViewportDisplayCallback(FALSE, &drawer); GetCOREInterface()->RegisterTimeChangeCallback(&timeClock); return TRUE; }
+__declspec(dllexport) int LibShutdown() { GetCOREInterface()->UnRegisterTimeChangeCallback(&timeClock); GetCOREInterface()->UnRegisterViewportDisplayCallback(FALSE, &drawer); return TRUE; }
 }

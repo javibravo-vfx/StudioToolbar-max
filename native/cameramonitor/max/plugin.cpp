@@ -145,11 +145,13 @@ double lensMM(CameraObject* c, TimeValue t, double aperture) {
 
 class Drawer final : public ViewportDisplayCallback {
  std::map<std::tuple<std::wstring, int, bool>, int> widths; // text sizes: labels don't change, so measure them once
+ // Line by line along the longer side: how the SDK's own gw.wRect fills a rectangle, and it works in every display driver.
  static void fill(GraphicsWindow* gw, const monitor::Item& i) {
-  IPoint3 p[4] = {IPoint3(int(std::lround(i.x0)), int(std::lround(i.y0)), 0), IPoint3(int(std::lround(i.x1)), int(std::lround(i.y0)), 0),
-                  IPoint3(int(std::lround(i.x1)), int(std::lround(i.y1)), 0), IPoint3(int(std::lround(i.x0)), int(std::lround(i.y1)), 0)};
-  const Color c = color(i.ink); Point3 rgb[4] = {Point3(c.r, c.g, c.b), Point3(c.r, c.g, c.b), Point3(c.r, c.g, c.b), Point3(c.r, c.g, c.b)};
-  gw->setColor(FILL_COLOR, c.r, c.g, c.b); gw->wPolygon(4, p, rgb, nullptr);
+  const int x0 = int(std::lround(i.x0)), y0 = int(std::lround(i.y0)), x1 = int(std::lround(i.x1)), y1 = int(std::lround(i.y1));
+  const Color c = color(i.ink); gw->setColor(LINE_COLOR, c.r, c.g, c.b);
+  IPoint3 p[2];
+  if (x1 - x0 >= y1 - y0) for (int y = y0; y < y1; ++y) { p[0] = IPoint3(x0, y, 0); p[1] = IPoint3(x1, y, 0); gw->wPolyline(2, p, nullptr, FALSE, nullptr); }
+  else for (int x = x0; x < x1; ++x) { p[0] = IPoint3(x, y0, 0); p[1] = IPoint3(x, y1, 0); gw->wPolyline(2, p, nullptr, FALSE, nullptr); }
  }
 public:
  bool used = false; // some camera in this session has drawn its monitor
@@ -212,9 +214,8 @@ public:
    font(20, false); SIZE em{}; gw->getTextExtents(L"Hg", &em);
    const double dpi = em.cy > 5 ? em.cy / 1.15 * 72 / 20 : 96;
    const auto items = monitor::layout(q.right, q.bottom, d, o, measure, dpi);
-   gw->setRndLimits(GW_FLAT);
-   for (auto& i : items) if (i.kind == monitor::Item::Fill) fill(gw, i);
    gw->setRndLimits(GW_WIREFRAME);
+   for (auto& i : items) if (i.kind == monitor::Item::Fill) fill(gw, i);
    for (auto& i : items) if (i.kind == monitor::Item::Line) {
     const Color c = color(i.ink); gw->setColor(LINE_COLOR, c.r, c.g, c.b);
     IPoint3 p[2] = {IPoint3(int(std::lround(i.x0)), int(std::lround(i.y0)), 0), IPoint3(int(std::lround(i.x1)), int(std::lround(i.y1)), 0)}; gw->wPolyline(2, p, nullptr, FALSE, nullptr);

@@ -43,12 +43,6 @@ jobs:
           Write-Host "SDK root: $root; library: $($lib.Directory.FullName)"
           "MAXSDK_ROOT=$root" >> $env:GITHUB_ENV
           "MAXSDK_LIB=$($lib.Directory.FullName)" >> $env:GITHUB_ENV
-      - name: How the SDK fills a rectangle in the viewport
-        shell: pwsh
-        run: |
-          Get-Content "$env:MAXSDK_ROOT/samples/maxscript/mxsagni/GraphicsWindow.cpp" | Select-Object -Skip 1068 -First 60
-          Select-String -Path "$env:MAXSDK_ROOT/include/maxapi.h" -Pattern 'ViewportDisplayCallbackChanged|class ViewportDisplayCallback' -Context 30,6 | Out-String -Width 200
-          Get-ChildItem "$env:MAXSDK_ROOT/include" -Recurse -Filter *.h | Select-String -Pattern 'NotifyViewportDisplayCallbackChanged|class ViewportDisplayCallback' -Context 25,30 | Out-String -Width 220
       - name: Configure
         shell: pwsh
         run: cmake -S native/cameramonitor -B build-max -G "Visual Studio 17 2022" -A x64 -DBUILD_MAX_PLUGIN=ON "-DMONITOR_MAX_YEAR=${{ matrix.max }}" "-DMAXSDK_ROOT=$env:MAXSDK_ROOT" "-DMAXSDK_LIB=$env:MAXSDK_LIB"

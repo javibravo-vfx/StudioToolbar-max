@@ -299,9 +299,12 @@ def unset_layers(p, layers):
     return [x for x, d in layers.items() if layer_mode(p, x)[0] is None and not d["off"]]
 
 
-def _wanted(p, node, layers):
-    """(mode, hidden or None) for an object: hidden None = leave it as it is in Base."""
+def _wanted(p, node, layers, dark):
+    """(mode, hidden or None) for an object: hidden None = leave it as it is in Base.
+    dark: the layers that stay off in this pass. Their objects don't render, so they aren't touched."""
     layer = layer_name(node)
+    if layer in dark:
+        return OFF, None
     mode, info = layer_mode(p, layer)[0], layers[layer]
     if mode in MATTE_PROPS and is_volume(node):
         mode = OFF
@@ -497,12 +500,6 @@ def _to_base(st, notes, keep_edits=True):
                 p["elements"][key] = bool(el.enabled)
                 notes.append("%s: %s in %s" % (key, "on" if el.enabled else "off", p["name"]))
 
-    for name, (base, applied) in (st.get("lay") or {}).items():
-        lyr = _layer(name)
-        if lyr is None:
-            notes.append("! The layer %s was renamed or deleted while a pass was on: it was off in Base" % name)
-        elif bool(lyr.on) == applied:
-            lyr.on = base
     for n, buf, rec, light in todo:
         values = {RECORD: None}
         have = _props(buf)
@@ -518,6 +515,12 @@ def _to_base(st, notes, keep_edits=True):
             n.isNodeHidden = rec["h"][0]
         rt.setUserPropBuffer(n, edit_buffer(buf, values))       # last: until here the node can still be undone
 
+    for name, (base, applied) in (st.get("lay") or {}).items():
+        lyr = _layer(name)
+        if lyr is None:
+            notes.append("! The layer %s was renamed or deleted while a pass was on: it was off in Base" % name)
+        elif bool(lyr.on) == applied:
+            lyr.on = base
     for key, el, _i in elements():
         pair = (st.get("el") or {}).get(key)
         if pair:
@@ -555,15 +558,18 @@ def _apply(st, p, notes):
     for name in layers:
         if layer_mode(p, name)[0] not in (None, OFF):
             on += [x for x in _off_layers(name, {}) if x not in on]
+    dark = {x for x in layers if any(y not in on for y in _off_layers(x, {}))}
     st["active"] = p["name"]
     st["lay"] = {x: [False, True] for x in on}
     save(st)                                    # first: if something stops half way, Base knows what to undo
+    for x in on:                                # before the objects: in a layer that is off, hiding doesn't take
+        _layer(x).on = True
 
     volumes = set()
     for n in objects:
         if is_volume(n) and layer_mode(p, layer_name(n))[0] in MATTE_PROPS:
             volumes.add(layer_name(n))
-        mode, hide = _wanted(p, n, layers)
+        mode, hide = _wanted(p, n, layers, dark)
         now = bool(n.isNodeHidden)
         buf = _buffer(n)
         rec, values = {}, {}
@@ -579,8 +585,6 @@ def _apply(st, p, notes):
         rt.setUserPropBuffer(n, edit_buffer(buf, values))
         if "h" in rec:
             n.isNodeHidden = hide
-    for x in on:                                # after hiding: nothing shows that shouldn't
-        _layer(x).on = True
     if volumes:
         notes.append("Volumes can't be a matte, off in %s: %s" % (p["name"], ", ".join(sorted(volumes))))
 
@@ -711,8 +715,11 @@ def pending():
         return sum(1 for n in list(rt.objects) if RECORD in _buffer(n))
     count = 0
     objects, lights, layers = scan(st)
+    dark = {x for x in layers if _off_layers(x, {}) and layer_mode(p, x)[0] in (None, OFF)}     # off right now
     for n in objects:
-        mode, hide = _wanted(p, n, layers)
+        if layer_name(n) in dark:
+            continue
+        mode, hide = _wanted(p, n, layers, dark)
         rec = _record(_buffer(n)) or {}
         have = VISIBLE
         if "m" in rec:

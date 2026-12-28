@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.10.8
+- Render Passes: a layer that stays off in the pass no longer counts as "don't follow it". Its objects aren't touched.
+
 ## v4.10.7
 - Render Passes: a layer that is off in Base can be used in a pass. Visible, Matte or Shadow switch it on for that pass, and it goes off again in Base. Without a rule it stays off, and the grid says so.
 - Render Passes: right click on a cell, a selection or the title of a row / column to choose its rule, light multiplier or element.

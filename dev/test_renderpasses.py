@@ -26,8 +26,16 @@ class Node:
     def __init__(self, name, layer, cls="Editable_Poly", sup="GeometryClass", base=None, **p):
         Node.count += 1
         self.name, self.layer, self.cls, self.sup, self.handle = name, layer, cls, sup, Node.count
-        self.baseObject = base or Base(**p); self.isNodeHidden = False; self.buf = ""; self.animated = set()
+        self.baseObject = base or Base(**p); self._hid = False; self.buf = ""; self.animated = set()
         SCENE.append(self)
+    # as seen in Max with the 497 MorpherTargets: hiding an object of a layer that is off doesn't take
+    isNodeHidden = property(lambda n: n._hid, lambda n, v: setattr(n, "_hid", v) if n._shows() else None)
+    def _shows(self):
+        l = self.layer
+        while l is not None:
+            if not l.on: return False
+            l = l.parent
+        return True
 class El:
     def __init__(self, n, on=True): self.elementName, self.enabled = n, on
 class Mgr:
@@ -201,7 +209,7 @@ names["FX_PASTO"].on = False; names["props_extra"].on = False
 b0 = snapshot(); shows = lambda n: not n.isNodeHidden and all(Layer.all[x].on for x in P._chain(n.layer.name))
 check("off in Base: known, and not reported as missing a rule", P.scan()[2]["FX_PASTO"]["off"] and "props_extra" not in P.unset_layers(P.load()["passes"][0], P.scan()[2]))
 P.switch("VEG"); check("off in Base: Visible switches it on", shows(veg) and P.pending() == 0, str(P.pending()))
-check("off in Base: without a rule it stays off", not shows(extra))
+check("off in Base: without a rule it stays off, untouched", not shows(extra) and extra.buf == "")
 P.switch("AMB"); check("off in Base: Matte switches it on too", shows(veg) and mode(veg) == "matte" and P.pending() == 0)
 P.edit(lambda st: P.find(st, "FX")["layers"].update(FX_PASTO="off"))
 P.switch("FX"); check("off in Base: Off leaves it off", not shows(veg) and P.scan()[2]["FX_PASTO"]["off"])

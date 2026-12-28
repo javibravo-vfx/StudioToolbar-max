@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.10.9
+- Render Passes: the list looks like the Scene Explorer: arrows for the sublayers, eye, layer icon, number of objects, and layers that are off in grey. In Base the eye switches the layer on and off.
+- Render Passes: rules are compact labels, and a selected cell keeps its colour.
+
 ## v4.10.8
 - Render Passes: a layer that stays off in the pass no longer counts as "don't follow it". Its objects aren't touched.
 

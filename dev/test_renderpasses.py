@@ -316,6 +316,21 @@ w3.tabs.setCurrentIndex(0); w3.t_layers.clearSelection(); w3.t_layers.item(rows.
 P.switch("AMB"); check("a rule on the parent reaches the sublayer", mode(hans) == "matte"); P.switch("")
 check("start preset: knows Personas", P.starter(P.scan()[2])[0]["layers"].get("Personas") == "visible")
 w3.refresh(); app.processEvents()
-if PREFIX: w3.grab().save(PREFIX + "tree.png")
+hd = w3.t_layers.head; rows = w3._layer_rows(); i = rows.index("Personas")
+def hclick(what, row):
+    a, e, g, n = hd._parts(row); x = {"arrow": a, "eye": e, "name": n}[what] + 8
+    pos = stm.QtCore.QPointF(x, hd.sectionViewportPosition(row) + 12)
+    hd.mousePressEvent(stm.QtGui.QMouseEvent(stm.QtCore.QEvent.MouseButtonPress, pos, pos, stm.QtCore.Qt.LeftButton, stm.QtCore.Qt.LeftButton, stm.QtCore.Qt.NoModifier)); app.processEvents()
+w3.t_layers.scrollToBottom(); app.processEvents()
+hclick("arrow", i); check("arrow: folds the sublayers", w3.t_layers.isRowHidden(rows.index("geo")))
+hclick("arrow", i); check("arrow: opens them again", not w3.t_layers.isRowHidden(rows.index("geo")))
+hclick("eye", rows.index("props_extra")); check("eye: switches the layer off in Base", not names["props_extra"].on and hd.rows[rows.index("props_extra")]["dim"])
+hclick("eye", rows.index("props_extra")); check("eye: and on", names["props_extra"].on)
+w3.go("AMB"); hclick("eye", rows.index("props_extra")); check("eye: in a pass it only explains", names["props_extra"].on and "AMB is on" in w3.note_lbl.text()); w3.go("")
+if PREFIX:
+    for n in ("FX_PASTO", "FX_PLANTAS_SIM", "FX_VUELO"): names[n].on = False
+    w3.setFixedSize(960, 900); w3.t_layers.clearSelection(); w3.refresh(); w3.t_layers.item(5, 1).setSelected(True); w3.t_layers.scrollToTop(); app.processEvents(); w3.grab().save(PREFIX + "tree.png")
+    w3.tabs.setCurrentIndex(1); app.processEvents(); w3.grab().save(PREFIX + "tree_lights.png")
+    for n in ("FX_PASTO", "FX_PLANTAS_SIM", "FX_VUELO"): names[n].on = True
 w3.close()
 print(f"\n{len(fails)} failures", fails)

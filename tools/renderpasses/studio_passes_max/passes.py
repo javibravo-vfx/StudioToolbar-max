@@ -281,6 +281,11 @@ def layer_tree(layers):
     return out
 
 
+def shows_in_base(name):
+    """If the layer and the ones above it are on in Base, whatever pass is on."""
+    return not _off_layers(name, load().get("lay") or {})
+
+
 def other_layers(layers):
     """Layers left out of the grid: they only hold lights, cameras or helpers."""
     shown = {n for n, _d in layer_tree(layers)}

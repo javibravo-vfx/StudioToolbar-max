@@ -26,13 +26,150 @@ def retarget_render_passes():
         print(f"[Render Passes] output of the active pass: {e}")
 
 
+G_EYE = _g('<path d="M1.2,8 C3.4,4.4 5.6,3.4 8,3.4 C10.4,3.4 12.6,4.4 14.8,8 C12.6,11.6 10.4,12.6 8,12.6 C5.6,12.6 3.4,11.6 1.2,8 Z" fill="{b}"/>'
+           '<circle cx="8" cy="8" r="2.9" fill="#2a2a2a"/><circle cx="8" cy="8" r="1.3" fill="{b}"/>')
+
+
+class _RowHeader(QtWidgets.QHeaderView):
+    """The names of the rows, drawn like the Scene Explorer: arrow, eye, icon, name and number of objects.
+    rows: dicts with name, depth, kids, closed, eye (None: no eye), dim, count, glyph, current, tip"""
+    toggled = QtCore.Signal(int)
+    eye = QtCore.Signal(int)
+    ARROW, EYE, ICON, STEP = 20, 22, 22, 18
+
+    def __init__(self, parent):
+        super().__init__(QtCore.Qt.Vertical, parent)
+        self.rows, self.icons = [], {}
+        self.setSectionsClickable(True)
+        self.setHighlightSections(False)
+        self.setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
+        self.setDefaultSectionSize(26)
+        self.setMouseTracking(True)
+
+    def _parts(self, i):
+        """Left edges of (arrow, eye, icon, name)."""
+        d = self.rows[i]
+        a = 4 + d["depth"] * self.STEP
+        e = a + (self.ARROW if any(x["kids"] for x in self.rows) else 4)
+        g = e + (self.EYE if d["eye"] is not None else 0)
+        return a, e, g, g + (self.ICON if d["glyph"] else 0)
+
+    def needed(self):
+        fm = self.fontMetrics()
+        return max([self._parts(i)[3] + fm.horizontalAdvance(d["name"]) + 58 for i, d in enumerate(self.rows)] or [200])
+
+    def paintSection(self, p, rect, i):
+        if i >= len(self.rows): return
+        d = self.rows[i]; a, e, g, n = self._parts(i)
+        sel = self.selectionModel() is not None and any(x.row() == i for x in self.selectionModel().selectedIndexes())
+        p.save()
+        p.fillRect(rect, QtGui.QColor("#2f4c50" if sel else "#2b2b2b" if i % 2 else "#323232"))
+        x0, mid = rect.left(), rect.center().y() + 1
+        if d["kids"]:
+            p.setRenderHint(QtGui.QPainter.Antialiasing); p.setPen(QtCore.Qt.NoPen); p.setBrush(QtGui.QColor("#d8d8d8"))
+            pts = ((4, -5), (4, 5), (11, 0)) if d["closed"] else ((3, -3), (13, -3), (8, 4))
+            p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x0 + a + x, mid + y) for x, y in pts]))
+        def icon(glyph, x, color, accent):
+            key = (id(glyph), color, accent)
+            if key not in self.icons: self.icons[key] = menu_icon(glyph, base=color, accent=accent)
+            self.icons[key].paint(p, QtCore.QRect(x0 + x + 1, mid - 8, 16, 16))
+        if d["eye"] is not None:
+            icon(G_EYE, e, "#e2e2e2" if d["eye"] else "#565656", "#e2e2e2")
+        if d["glyph"]:
+            c = "#5a5a5a" if d["dim"] else "#a8a8a8"
+            icon(d["glyph"], g, c, IC_ACCENT if d["current"] else c)
+        p.setFont(self.font())
+        right = 44
+        p.setPen(QtGui.QColor("#8a8a8a" if d["dim"] else "#f0f0f0"))
+        name = self.fontMetrics().elidedText(d["name"], QtCore.Qt.ElideMiddle, rect.width() - n - right - 4)
+        p.drawText(rect.adjusted(n + 2, 0, -right, 0), QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft, name)
+        if d["count"] is not None:
+            p.setPen(QtGui.QColor("#6c6c6c" if d["dim"] else "#969696"))
+            p.drawText(rect.adjusted(0, 0, -10, 0), QtCore.Qt.AlignVCenter | QtCore.Qt.AlignRight, str(d["count"]))
+        p.setPen(QtGui.QColor("#454545")); p.drawLine(rect.topRight(), rect.bottomRight())
+        p.restore()
+
+    def _hit(self, pos):
+        i = self.logicalIndexAt(pos)
+        if not 0 <= i < len(self.rows): return i, None
+        d = self.rows[i]; a, e, _g_, _n = self._parts(i)
+        if d["kids"] and a <= pos.x() < a + self.ARROW: return i, "arrow"
+        if d["eye"] is not None and e <= pos.x() < e + self.EYE: return i, "eye"
+        return i, None
+
+    def mousePressEvent(self, ev):
+        i, what = self._hit(ev.position().toPoint())
+        if ev.button() == QtCore.Qt.LeftButton and what:
+            (self.toggled if what == "arrow" else self.eye).emit(i); return
+        super().mousePressEvent(ev)
+
+    def mouseDoubleClickEvent(self, ev):
+        i, what = self._hit(ev.position().toPoint())
+        if ev.button() == QtCore.Qt.LeftButton and 0 <= i < len(self.rows):
+            if what: (self.toggled if what == "arrow" else self.eye).emit(i); return
+            if self.rows[i]["kids"]: self.toggled.emit(i); return
+        super().mouseDoubleClickEvent(ev)
+
+    def event(self, ev):
+        if ev.type() == QtCore.QEvent.ToolTip:
+            i, _ = self._hit(ev.pos())
+            tip = self.rows[i]["tip"] if 0 <= i < len(self.rows) else ""
+            QtWidgets.QToolTip.showText(ev.globalPos(), tip, self); return True
+        return super().event(ev)
+
+
+class _ChipDelegate(QtWidgets.QStyledItemDelegate):
+    """A cell as a rounded label over the row's own background."""
+    def paint(self, p, opt, index):
+        bg, fg = index.data(QtCore.Qt.BackgroundRole), index.data(QtCore.Qt.ForegroundRole)
+        sel = bool(opt.state & QtWidgets.QStyle.State_Selected)
+        p.save(); p.setRenderHint(QtGui.QPainter.Antialiasing)
+        p.fillRect(opt.rect, QtGui.QColor("#2b2b2b" if index.row() % 2 else "#323232"))
+        chip = QtCore.QRectF(opt.rect).adjusted(5.5, 3.5, -5.5, -3.5)
+        fill = bg.color() if hasattr(bg, "color") else QtGui.QColor(bg)
+        p.setBrush(fill if fill.alpha() else QtCore.Qt.NoBrush)
+        p.setPen(QtGui.QPen(QtGui.QColor(IC_ACCENT), 1.6) if sel else QtCore.Qt.NoPen)
+        p.drawRoundedRect(chip, 4, 4)
+        p.setPen(QtGui.QColor("#ffffff") if sel else fg.color() if hasattr(fg, "color") else QtGui.QColor(fg))
+        p.setFont(opt.font)
+        p.drawText(chip.adjusted(6, 0, -6, 0), QtCore.Qt.AlignCenter,
+                   opt.fontMetrics.elidedText(str(index.data()), QtCore.Qt.ElideRight, int(chip.width()) - 12))
+        p.restore()
+
+
+class _PassTable(QtWidgets.QTableWidget):
+    """Names on the left taking the free room, passes on the right with an even width."""
+    CELL_W = 132
+
+    def __init__(self, title):
+        super().__init__()
+        self.head = _RowHeader(self); self.setVerticalHeader(self.head)
+        self.setItemDelegate(_ChipDelegate(self))
+        self.corner = QtWidgets.QLabel(title, self); self.corner.setObjectName("corner")
+        self.corner.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+
+    def fit(self):
+        n = self.columnCount()
+        room = self.width() - 14 - n * self.CELL_W
+        self.head.setFixedWidth(max(220, min(self.head.needed(), 460), min(room, 460) if n else self.width() - 14))
+        self.corner.setGeometry(1, 1, self.head.width() - 1, max(self.horizontalHeader().height(), 26) - 1)
+        self.updateGeometries()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e); self.fit()
+
+    def selectionChanged(self, a, b):
+        super().selectionChanged(a, b); self.head.viewport().update()
+
+
 class RenderPassesDialog(StmToolDialog):
     MODES = (("visible", "Visible", "Renders normally. If the layer is off in Base, this pass switches it on"),
              ("matte", "Matte", "Cuts out what is behind it (alpha -1). It still casts shadows, light and reflections on the rest"),
              ("shadow", "Shadow", "Shadow catcher: a matte that keeps the shadows it receives, in the alpha"),
              ("off", "Off", "Hidden: not in the render at all, not even its shadow"))
     CELL = {"visible": ("#24464d", "#9fe6e4"), "matte": ("#121212", "#b8b8b8"), "shadow": ("#3a3350", "#c9bdf0"),
-            "off": ("#2a2a2a", "#6f6f6f"), None: ("#4a2626", "#ff9d9d")}
+            "off": ("#262626", "#7c7c7c"), None: ("#4a2626", "#ff9d9d")}
+    PLAIN = ("#00000000", "#808080")
     SIZES = (("100%", 100), ("50%", 50), ("25%", 25))
 
     def __init__(self, parent=None):
@@ -41,7 +178,7 @@ class RenderPassesDialog(StmToolDialog):
         self.toolbar = parent
         self._busy = False
         self.st, self.layers, self.light_names, self.element_names = {"passes": [], "active": ""}, {}, [], []
-        self.tree = []
+        self.tree, self.closed = [], set()
         self._build_pass_card()
         self._build_rules_card()
         self._build_render_card()
@@ -85,26 +222,29 @@ class RenderPassesDialog(StmToolDialog):
         row.addWidget(self.btn_presets)
         c.addLayout(row)
 
-    def _table(self):
-        t = QtWidgets.QTableWidget()
+    def _table(self, title):
+        t = _PassTable(title)
         t.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         t.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        t.verticalHeader().setDefaultSectionSize(26)
-        t.verticalHeader().setDefaultAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
-        t.verticalHeader().setMinimumWidth(230)
-        t.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
+        t.setShowGrid(False)
+        t.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
+        t.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
+        h = t.horizontalHeader()
+        h.setSectionResizeMode(QtWidgets.QHeaderView.Fixed); h.setDefaultSectionSize(t.CELL_W)
+        h.setFixedHeight(28); h.setHighlightSections(False)
         t.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         t.customContextMenuRequested.connect(lambda pos: self._cell_menu(t, t.indexAt(pos), t.viewport().mapToGlobal(pos)))
         for h, row in ((t.verticalHeader(), True), (t.horizontalHeader(), False)):      # titles: the whole row / column
             h.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
             h.customContextMenuRequested.connect(lambda pos, h=h, row=row: self._title_menu(t, h, pos, row))
         t.setStyleSheet("""
-            QTableWidget { background:#1f1f1f; color:#ddd; border:1px solid #3c3c3c; gridline-color:#383838; font-size:9pt; }
-            QTableWidget::item:selected { border:2px solid #4ec9c9; }
-            QHeaderView { background:#262626; }
-            QHeaderView::section { background:#262626; color:#c8c8c8; border:none; border-bottom:1px solid #383838;
-                                   border-right:1px solid #383838; padding:4px 8px; font-size:9pt; }
-            QTableCornerButton::section { background:#262626; border:none; border-bottom:1px solid #383838; }""")
+            QTableWidget { background:#282828; color:#ddd; border:1px solid #454545; font-size:9pt; outline:0; }
+            QHeaderView { background:#282828; border:none; font-size:9pt; }
+            QHeaderView::section:horizontal { background:#3a3a3a; color:#dcdcdc; border:none; border-bottom:1px solid #505050;
+                                              border-right:1px solid #505050; padding:0 8px; font-size:9pt; }
+            QTableCornerButton::section { background:#3a3a3a; border:none; }
+            QLabel#corner { background:#3a3a3a; color:#dcdcdc; border-bottom:1px solid #505050; border-right:1px solid #505050;
+                            padding-left:8px; font-size:9pt; }""")
         return t
 
     def _title_menu(self, table, header, pos, is_row):
@@ -170,18 +310,20 @@ class RenderPassesDialog(StmToolDialog):
                                 "QTabBar::tab:selected { color:#fff; border-bottom:2px solid #4ec9c9; }")
         c.addWidget(self.tabs, 1)
 
-        def page(title, hint):
+        def page(title, hint, corner):
             w = QtWidgets.QWidget(); w.setObjectName("rules"); v = QtWidgets.QVBoxLayout(w); v.setContentsMargins(0, 8, 0, 0); v.setSpacing(6)
-            t = self._table(); v.addWidget(t, 1)
+            t = self._table(corner); v.addWidget(t, 1)
             row = QtWidgets.QHBoxLayout(); row.setSpacing(4); v.addLayout(row)
             h = self.label(hint, "hint"); h.setWordWrap(True); v.addWidget(h)
             self.tabs.addTab(w, title)
             return t, row
         self.t_layers, row = page("Objects", "Right click on a cell, or on the title of a row / column. Or select several and use the buttons. "
                                   "Red: a layer with no rule yet, it renders as visible. "
-                                  "A layer that is off in Base is switched on by the passes that give it a rule.")
+                                  "A layer that is off in Base is switched on by the passes that give it a rule.", "Layer")
         self.others_lbl = self.label("", "hint"); self.others_lbl.setWordWrap(True)
         self.tabs.widget(0).layout().addWidget(self.others_lbl)
+        self.t_layers.head.toggled.connect(self._fold)
+        self.t_layers.head.eye.connect(self._eye)
         for mode, text, tip in self.MODES:
             row.addWidget(self.flat_button(text, lambda _=False, m=mode: self._set_layers(m), tip))
         row.addWidget(self.flat_button("Clear", lambda: self._set_layers(None), "No rule: follows its parent layer"))
@@ -190,7 +332,7 @@ class RenderPassesDialog(StmToolDialog):
                                        "Moves the objects selected in the scene to a layer of their own, to give them their rule"))
 
         self.t_lights, row = page("Lights", "Relative to Base: if the light changes in Base, every pass follows. "
-                                  "A light you adjust in the viewport while a pass is on becomes that pass's own setting.")
+                                  "A light you adjust in the viewport while a pass is on becomes that pass's own setting.", "Light")
         self.mult = QtWidgets.QDoubleSpinBox(); self.mult.setRange(0.0, 1000.0); self.mult.setDecimals(2)
         self.mult.setSingleStep(0.1); self.mult.setValue(1.5); self.mult.setPrefix("× ")
         row.addWidget(self.mult)
@@ -200,7 +342,7 @@ class RenderPassesDialog(StmToolDialog):
         row.addWidget(self.flat_button("As Base", lambda: self._set_lights(None), "Without a rule"))
         row.addStretch()
 
-        self.t_elements, row = page("Render elements", "Which elements each pass saves. As Base: whatever Render Setup says.")
+        self.t_elements, row = page("Render elements", "Which elements each pass saves. As Base: whatever Render Setup says.", "Render element")
         for text, v in (("On", True), ("Off", False), ("As Base", None)):
             row.addWidget(self.flat_button(text, lambda _=False, x=v: self._set_elements(x)))
         row.addStretch()
@@ -281,8 +423,10 @@ class RenderPassesDialog(StmToolDialog):
         keep = {(i.row(), i.column()) for i in table.selectedIndexes()} if table.rowCount() == len(rows) else set()
         table.clear()
         table.setRowCount(len(rows)); table.setColumnCount(len(self.st["passes"]))
-        table.setVerticalHeaderLabels(rows)
+        table.setVerticalHeaderLabels([d["name"] for d in rows])
+        table.head.rows = rows
         table.setHorizontalHeaderLabels([("● " if p["name"] == self.st["active"] else "") + p["name"] for p in self.st["passes"]])
+        table.fit()
         return keep
 
     def _cell(self, table, r, c, text, colors, keep, tip=""):
@@ -295,15 +439,53 @@ class RenderPassesDialog(StmToolDialog):
     def _layer_rows(self):
         return [n for n, _d in self.tree]
 
-    def _layer_title(self, name, depth):
-        d = self.layers.get(name)
-        text = "      " * depth + name
-        if d is None: return text + "   (sublayers)"
-        return text + f"   ({d['objects']})" + ("  · off in Base" if d["off"] else "")
+    def _head(self, name, **kw):
+        return dict(dict(name=name, depth=0, kids=False, closed=False, eye=None, dim=False, count=None, glyph=None,
+                         current=False, tip=""), **kw)
+
+    def _layer_heads(self):
+        try: current = str(rt.LayerManager.current.name)
+        except Exception: current = ""
+        out = []
+        for k, (name, depth) in enumerate(self.tree):
+            d = self.layers.get(name)
+            kids = k + 1 < len(self.tree) and self.tree[k + 1][1] > depth
+            off = d["off"] if d else not self.P.shows_in_base(name)
+            tip = name + ("\nHolds only sublayers" if d is None else f"\n{d['objects']} object(s)")
+            out.append(self._head(name + (" (default)" if name == "0" else ""), depth=depth, kids=kids, closed=name in self.closed,
+                                  eye=not off, dim=off, count=d["objects"] if d else None, glyph=G_PASSES, current=name == current,
+                                  tip=tip + ("\nOff in Base" if off else "") + "\nEye: shows or hides the layer in Base"))
+        return out
+
+    def _fold(self, row):
+        self.closed ^= {self.tree[row][0]}
+        self._fill_layers()
+
+    def _hide_folded(self):
+        under = None
+        for r, (name, depth) in enumerate(self.tree):
+            if under is not None and depth <= under: under = None
+            self.t_layers.setRowHidden(r, under is not None)
+            if under is None and name in self.closed: under = depth
+
+    def _eye(self, row):
+        """The layer's own on / off, like the Scene Explorer. Only in Base: in a pass the rules decide."""
+        name = self.tree[row][0]
+        if self.st["active"]:
+            self._say(f"! {self.st['active']} is on: choose its rule in the grid, or go to Base to use the eye"); return
+        lyr = rt.LayerManager.getLayerFromName(name)
+        if lyr is None or str(lyr) == "undefined": return
+        info = self.layers.get(name)
+        if lyr.on and info and info["all_hidden"]:
+            self._say(f"! The objects of {name} are hidden one by one, not the layer: unhide them in the scene"); return
+        with pymxs.undo(True, "Render Passes · layer"):
+            lyr.on = not lyr.on
+        rt.redrawViews()
+        self.refresh()
 
     def _fill_layers(self):
         rows = self._layer_rows()
-        keep = self._setup(self.t_layers, [self._layer_title(n, d) for n, d in self.tree])
+        keep = self._setup(self.t_layers, self._layer_heads())
         text = {m: t for m, t, _ in self.MODES}
         for r, name in enumerate(rows):
             info = self.layers.get(name)            # None: a parent layer with nothing of its own
@@ -312,7 +494,7 @@ class RenderPassesDialog(StmToolDialog):
                 mode, frm = self.P.layer_mode(p, name)
                 label, tip, colors = text.get(mode, "Set a rule"), "", self.CELL[mode]
                 if mode is None and info is None:
-                    label, tip, colors = "—", "Holds only sublayers. A rule here goes to the ones that have none", ("#1f1f1f", "#777777")
+                    label, tip, colors = "—", "Holds only sublayers. A rule here goes to the ones that have none", self.PLAIN
                 elif mode is None and info["off"]:
                     label, tip, colors = "Off (Base)", "No rule: it stays off, as in Base", self.CELL["off"]
                 if frm and frm != name:
@@ -320,18 +502,20 @@ class RenderPassesDialog(StmToolDialog):
                 if vol and mode in ("matte", "shadow"):
                     label, tip = label + "  (volumes off)", "A volume can't be a matte: it is switched off instead"
                 self._cell(self.t_layers, r, c, label, colors, keep, tip)
+        self._hide_folded()
 
     def _light_rows(self):
         return [self.P.ALL] + self.light_names
 
     def _fill_lights(self):
         rows = self._light_rows()
-        keep = self._setup(self.t_lights, ["All lights"] + self.light_names)
+        keep = self._setup(self.t_lights, [self._head("All lights", glyph=G_LIGHT, current=True)]
+                           + [self._head(n, glyph=G_LIGHT) for n in self.light_names])
         for r, key in enumerate(rows):
             for c, p in enumerate(self.st["passes"]):
                 rule = p["lights"].get(key)
                 if not rule:
-                    text, col = "Base", ("#1f1f1f", "#777777")
+                    text, col = "Base", self.PLAIN
                 else:
                     bits = (["Off"] if rule.get("on") is False else ["On"] if rule.get("on") else [])
                     if rule.get("on") is not False and rule.get("mult", 1.0) != 1.0:
@@ -341,11 +525,11 @@ class RenderPassesDialog(StmToolDialog):
                 self._cell(self.t_lights, r, c, text, col, keep)
 
     def _fill_elements(self):
-        keep = self._setup(self.t_elements, self.element_names)
+        keep = self._setup(self.t_elements, [self._head(n) for n in self.element_names])
         for r, key in enumerate(self.element_names):
             for c, p in enumerate(self.st["passes"]):
                 v = p["elements"].get(key)
-                text, col = {None: ("Base", ("#1f1f1f", "#777777")), True: ("On", self.CELL["visible"]),
+                text, col = {None: ("Base", self.PLAIN), True: ("On", self.CELL["visible"]),
                              False: ("Off", self.CELL["off"])}[v]
                 self._cell(self.t_elements, r, c, text, col, keep)
 

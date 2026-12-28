@@ -156,7 +156,11 @@ class CacheRigDialog(StmToolDialog):
         QTreeWidget::item:selected { background: #2f4a54; color: #ffffff; }
         QHeaderView::section { background: #2a2a2a; color: #9a9a9a; border: none; border-bottom: 1px solid #3d3d3d; padding: 5px 6px; font-size: 8pt; }
         QTreeWidget QComboBox { padding: 1px 6px; }
+        QTreeWidget QComboBox:disabled { background: transparent; border-color: #333333; color: #8c8c8c; }
     """
+
+    OFF = "QPushButton:disabled { background-color: #262626; border: 1px solid #333333; color: #5c5c5c; }"
+    WIDTHS = (330, 118, 118, 300, 230, 110)
 
     def __init__(self, parent=None):
         super().__init__(G_CACHE, "Cache Rig",
@@ -172,27 +176,70 @@ class CacheRigDialog(StmToolDialog):
         self.view = QtWidgets.QTreeWidget(); self.view.setStyleSheet(self.EXTRA); self.view.setRootIsDecorated(False)
         self.view.setHeaderLabels(["Cache", "Version", "State", "In", "Objects", "Type"])
         self.view.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        self.view.setMinimumHeight(260)
-        h = self.view.header(); h.setStretchLastSection(False)
-        h.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
-        for i, wd in ((1, 118), (2, 104), (3, 170), (4, 140), (5, 110)): self.view.setColumnWidth(i, wd)
+        self.view.setMinimumHeight(200)
+        self.view.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
+        self.view.setIconSize(QtCore.QSize(38, 15))
+        h = self.view.header(); h.setSectionResizeMode(QtWidgets.QHeaderView.Interactive); h.setMinimumSectionSize(60)
+        h.setStretchLastSection(True); h.setSectionsMovable(False)     # each column is as wide as it was left; the last takes the rest
+        for i, wd in enumerate(self.WIDTHS): self.view.setColumnWidth(i, wd)
+        self.view.itemDoubleClicked.connect(lambda it, col: self._select())
         self.view.itemSelectionChanged.connect(self._selection)
         self.body.addWidget(self.view, 1)
         row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
         self.btn_sel = QtWidgets.QPushButton("Select objects"); self.btn_dir = QtWidgets.QPushButton("Open folder")
+        self.btn_sel.setToolTip("Selects in the scene the objects of those caches. Double click on a row does the same")
         self.btn_link = QtWidgets.QPushButton("Choose file…")
         self.btn_link.setToolTip("Points the selected row to another file (a cache that moved)")
         for b, slot in ((self.btn_sel, self._select), (self.btn_dir, self._folder), (self.btn_link, self._relink)):
             b.setAutoDefault(False); b.clicked.connect(lambda c=False, s=slot: s()); row.addWidget(b)
         row.addStretch(); self.body.addLayout(row)
-        hint = self.label("Caches inside an XRef are shown in grey: their version is changed in that .max. If a new version brings objects that weren't in the old one, import those by hand: here only the "
+        hint = self.label("XREF: the cache is inside that .max, and its version is changed there. Double click selects its objects. If a new version brings objects that weren't in the old one, import those by hand: here only the "
                           "objects already in the scene are updated.", "hint"); hint.setWordWrap(True)
         self.body.addWidget(hint)
         self.info = self.label("", "result"); self.info.setWordWrap(True); self.foot.addWidget(self.info, 1)
         self.foot.addWidget(self.flat_button("Close", self.close))
         self.btn_apply = self.main_button("Apply", self._apply); self.foot.addWidget(self.btn_apply)
-        self.resize(960, 540)
+        for b in (self.btn_sel, self.btn_dir, self.btn_link, self.btn_apply): b.setStyleSheet(self.OFF)
+        self.setMinimumSize(760, 540)
+        self._restore()
         self.refresh()
+
+    # size, place and columns as they were left
+    def _settings(self): return QtCore.QSettings("StudioToolbar", "CacheRig")
+
+    def _restore(self):
+        self.resize(1240, 600)
+        try:
+            st = self._settings()
+            geo, cols = st.value("geometry"), st.value("columns")
+            if geo is not None: self.restoreGeometry(geo)
+            cols = [int(c) for c in str(cols or "").split(",") if c]
+            if len(cols) == len(self.WIDTHS):
+                for i, wd in enumerate(cols[:-1]): self.view.setColumnWidth(i, max(60, wd))
+        except Exception:
+            pass
+
+    def hideEvent(self, e):
+        try:
+            st = self._settings()
+            st.setValue("geometry", self.saveGeometry())
+            st.setValue("columns", ",".join(str(self.view.columnWidth(i)) for i in range(len(self.WIDTHS))))
+        except Exception:
+            pass
+        super().hideEvent(e)
+
+    @staticmethod
+    def _tag():
+        """The XREF label of a row."""
+        k = 3
+        pm = QtGui.QPixmap(38 * k, 15 * k); pm.fill(QtCore.Qt.transparent)
+        p = QtGui.QPainter(pm); p.setRenderHint(QtGui.QPainter.Antialiasing); p.scale(k, k)
+        p.setPen(QtCore.Qt.NoPen); p.setBrush(QtGui.QColor("#2f5560")); p.drawRoundedRect(QtCore.QRectF(0, 0, 38, 15), 3, 3)
+        f = QtGui.QFont("Segoe UI"); f.setPixelSize(10); f.setBold(True); p.setFont(f)
+        p.setPen(QtGui.QColor("#9fe0ea")); p.drawText(QtCore.QRectF(0, 0, 38, 15), QtCore.Qt.AlignCenter, "XREF"); p.end()
+        icon = QtGui.QIcon()
+        for m in (QtGui.QIcon.Normal, QtGui.QIcon.Selected): icon.addPixmap(pm, m)
+        return icon
 
     def refresh(self, keep_info=False):
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
@@ -207,6 +254,7 @@ class CacheRigDialog(StmToolDialog):
 
     def _fill(self):
         self.view.clear(); self.combos = []
+        tag = self._tag()
         for r in self.rows:
             text, color = self.STATE[r["state"]]
             nodes = r["nodes"][0] + (f"  + {len(r['nodes']) - 1}" if len(r["nodes"]) > 1 else "")
@@ -223,8 +271,10 @@ class CacheRigDialog(StmToolDialog):
             if not r["xref"] and all("xform" in k.lower() for k in r["kinds"]):
                 it.setText(5, "Movement"); it.setToolTip(5, r["kinds"][0] + ": the movement of the objects. Their geometry can be in an XRef")
             if r["xref"]:
+                it.setIcon(3, tag)
                 it.setToolTip(3, r["xref"] + "\nXRef: open that file to change the version")
-                for c in (0, 3, 4, 5): it.setForeground(c, QtGui.QBrush(QtGui.QColor("#8c8c8c")))
+                for c in (0, 4, 5): it.setForeground(c, QtGui.QBrush(QtGui.QColor("#a0a0a0")))
+                it.setForeground(3, QtGui.QBrush(QtGui.QColor("#7cc4d0")))
             it.setForeground(2, QtGui.QBrush(QtGui.QColor(color)))
             self.view.addTopLevelItem(it)
             cb = QtWidgets.QComboBox()
@@ -257,7 +307,7 @@ class CacheRigDialog(StmToolDialog):
     def _selection(self):
         rows = self._selected()
         own = [r for r in rows if not r["xref"]]
-        self.btn_sel.setEnabled(bool(own)); self.btn_dir.setEnabled(len(rows) == 1); self.btn_link.setEnabled(len(rows) == len(own) == 1)
+        self.btn_sel.setEnabled(any(h for r in rows for h in r["handles"])); self.btn_dir.setEnabled(len(rows) == 1); self.btn_link.setEnabled(len(rows) == len(own) == 1)
 
     def _selected(self):
         return [self.rows[i.row()] for i in self.view.selectionModel().selectedRows()] if self.rows else []
@@ -289,7 +339,13 @@ class CacheRigDialog(StmToolDialog):
         self.refresh(keep_info=True)
 
     def _select(self):
-        rt.STM_CR_select(rt.Array(*[h for r in self._selected() if not r["xref"] for h in r["handles"]]))
+        want = sorted({h for r in self._selected() for h in r["handles"] if h})
+        if not want:
+            if self._selected(): self.info.setText("Those objects are inside an XRef Scene: they can't be selected from here")
+            return
+        n = int(rt.STM_CR_select(rt.Array(*want)) or 0)
+        left = len(want) - n
+        self.info.setText(f"{n} object{'s' if n != 1 else ''} selected" + (f"  ·  {left} hidden or frozen" if left > 0 else ""))
 
     def _folder(self):
         d = os.path.dirname(self._selected()[0]["path"])

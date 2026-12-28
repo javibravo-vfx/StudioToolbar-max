@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.10.6
+- Cache Rig: the caches inside an XRef carry an XREF label, with the .max next to it.
+- Cache Rig: Select objects works with XRef Objects, and double click on a row does the same. It says how many were selected and how many are hidden or frozen.
+- Cache Rig: columns can be dragged freely, and the window opens with the size, place and columns it was left with. Buttons that can't be used look off.
+
 ## v4.10.5
 - Cache Rig sees the caches inside XRef Scenes (nested too) and XRef Objects, with the .max each one comes from. Those are only shown: their version is changed in that file.
 - XRef Objects keep the movement of an Alembic in the open scene and its geometry in the other file. Cache Rig shows both, and warns when they are on different versions ("XRef on v008").

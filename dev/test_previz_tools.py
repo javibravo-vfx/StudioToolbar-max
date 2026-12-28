@@ -128,7 +128,14 @@ c.close()
 # XRef Objects: movement here, geometry in FX.max; FX went to v008 and this scene stayed on v007
 scan = [[1, 11, "AMB_portHinge", "AlembicXform", fx("AMBULANCIA", 7), ""], [2, 0, "AMB_portHinge", "AlembicObject", fx("AMBULANCIA", 8), FXMAX],
         [3, 0, "FX_PISO", "AlembicObject", fx("PISO", 8), FXMAX]]
-sets.clear(); c = mgr._open_cacherig(); grab(c, "cacherig_xref2")
+sets.clear(); c = mgr._open_cacherig(); 
+picked = []; rt.STM_CR_select = lambda hs: (picked.append(sorted(hs)), len(hs) - 1)[1]
+scan[1][1] = 11; scan[2][1] = 30; c.refresh(); c.view.topLevelItem(2).setSelected(True); grab(c, "cacherig_xref2")
+c.view.clearSelection(); c.view.topLevelItem(0).setSelected(True); c.view.topLevelItem(2).setSelected(True)
+c.view.itemDoubleClicked.emit(c.view.topLevelItem(2), 0)
+check("Cache Rig: double click selects, XRef Objects too", picked == [[11, 30]] and c.info.text() == "1 object selected  ·  1 hidden or frozen", str(picked) + c.info.text())
+c.view.setColumnWidth(0, 411); c.resize(777, 555); c.close(); app.processEvents(); c = mgr._open_cacherig()
+check("Cache Rig: opens as it was left", c.view.columnWidth(0) == 411 and (c.width(), c.height()) == (777, 555), str((c.view.columnWidth(0), c.width(), c.height())))
 check("Cache Rig: movement and geometry on different versions", [r["state"] for r in c.rows] == ["mismatch", "ok", "ok"] and c.view.topLevelItem(0).text(2) == "XRef on v008", str([(r["name"], r["state"]) for r in c.rows]))
 c._all_latest(); c._apply(); check("Cache Rig: and together again", [r["state"] for r in c.rows] == ["ok"] * 3 and sets == [([1], fx("AMBULANCIA", 8))], str(sets))
 scan = old; c.close()

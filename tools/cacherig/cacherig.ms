@@ -47,7 +47,8 @@ fn STM_CR_propsOf obj =
     found
 )
 
-fn STM_CR_look obj o out src:"" =
+-- own: the node is in the open scene, so it can be selected (true for an XRef Object, not for what is in an XRef Scene)
+fn STM_CR_look obj o out src:"" own:true =
 (
     if obj != undefined do
         for p in (STM_CR_propsOf obj) do
@@ -56,7 +57,7 @@ fn STM_CR_look obj o out src:"" =
             if STM_CR_isCache v do
             (
                 append STM_CR_refs #(obj, p, o)
-                append out #(STM_CR_refs.count, (if src == "" then o.inode.handle else 0), o.name, (classOf obj) as string, v, src)
+                append out #(STM_CR_refs.count, (if own then o.inode.handle else 0), o.name, (classOf obj) as string, v, src)
             )
         )
 )
@@ -75,14 +76,14 @@ fn STM_CR_node o out src:"" =
         local mods = #()
         local source = try (bo.GetSourceObject true modifiers:&mods) catch (undefined)
         if real == undefined or real == bo do real = source
-        if real != undefined and real != bo do try (STM_CR_look real o out src:file) catch ()
-        if classOf mods == Array do for m in mods do try (STM_CR_look m o out src:file) catch ()
+        if real != undefined and real != bo do try (STM_CR_look real o out src:file own:(src == "")) catch ()
+        if classOf mods == Array do for m in mods do try (STM_CR_look m o out src:file own:(src == "")) catch ()
     )
-    else if bo != undefined do STM_CR_look bo o out src:src
+    else if bo != undefined do STM_CR_look bo o out src:src own:(src == "")
     local mds = try (o.modifiers) catch (#())
-    for m in mds do STM_CR_look m o out src:src
+    for m in mds do STM_CR_look m o out src:src own:(src == "")
     local c = try (o.transform.controller) catch (undefined)
-    if c != undefined and (matchPattern ((classOf c) as string) pattern:"Alembic*") do STM_CR_look c o out src:src
+    if c != undefined and (matchPattern ((classOf c) as string) pattern:"Alembic*") do STM_CR_look c o out src:src own:(src == "")
 )
 
 fn STM_CR_tree root out src =
@@ -146,14 +147,16 @@ fn STM_CR_set ids path =
     bad
 )
 
+-- selects them; returns how many could be: hidden and frozen objects can't
 fn STM_CR_select handles =
 (
     local nodes = #()
     for h in handles do
     (
         local n = maxOps.getNodeByHandle h
-        if isValidNode n do appendIfUnique nodes n
+        if isValidNode n and not n.isHidden and not n.isFrozen do append nodes n
     )
-    select nodes
-    nodes.count
+    undo "Cache Rig: select" on (if nodes.count > 0 then select nodes else clearSelection())
+    completeRedraw()
+    selection.count
 )

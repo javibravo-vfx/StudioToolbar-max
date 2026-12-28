@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.10.5
+- Cache Rig sees the caches inside XRef Scenes (nested too) and XRef Objects, with the .max each one comes from. Those are only shown: their version is changed in that file.
+- XRef Objects keep the movement of an Alembic in the open scene and its geometry in the other file. Cache Rig shows both, and warns when they are on different versions ("XRef on v008").
+- Cache Rig and Preflight say when a cache was left out of the last version published ("Not in v008") instead of "Up to date".
+
 ## v4.10.4
 - Image Plane: sequences are out. It is for matching a camera to one frame of the plate, so picking a numbered image just loads it.
 

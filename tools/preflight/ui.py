@@ -226,7 +226,11 @@ class Preflight:
         go = ("Open Cache Rig", self.tb._open_cacherig)
         if miss: self.add("fail", "Caches", f"{len(miss)} missing: {pf_names(miss)}", go)
         if old: self.add("warn", "Caches", f"{len(old)} with a newer version: {', '.join(old[:3])}" + (f" and {len(old) - 3} more" if len(old) > 3 else ""), go)
-        if rows and not miss and not old: self.add("ok", "Caches", f"{len(rows)} on their latest version")
+        odd = [f"{r['name']} (XRef on v{r['other']:03d})" for r in rows if r["state"] == "mismatch"]
+        if odd: self.add("fail", "Caches", f"{len(odd)} not on the version of their XRef: {pf_names(odd)}", go)
+        gone = [f"{r['name']} (not in v{r['published']:03d})" for r in rows if r["state"] == "absent"]
+        if gone: self.add("warn", "Caches", f"{len(gone)} left out of the last version: {', '.join(gone[:3])}" + (f" and {len(gone) - 3} more" if len(gone) > 3 else ""), go)
+        if rows and not miss and not old and not gone and not odd: self.add("ok", "Caches", f"{len(rows)} on their latest version")
 
     def blur(self):
         for p in ("moblur_on", "cam_moblur_on", "motionBlur"):

@@ -1,10 +1,12 @@
 /*
 Script Name:    cacherig.ms
-Version:        v1.0.0
+Version:        v1.1.0
 Description:
     Cache Rig (Studio Toolbar, TOOLS > Cache Rig): lists the cache files the scene reads (Alembic, VDB, V-Ray proxies,
     Phoenix, Point Cache, USD) and changes them to another version. Only the file path changes: the nodes,
     their materials, layers, IDs and modifiers are never touched.
+    XRef Scenes (nested too) and XRef Objects are read as well, with the .max each cache comes from: only to be
+    seen, since what an XRef holds is changed in its own file.
     No window of its own: the toolbar opens it. Loaded with rt.fileIn().
 */
 
@@ -45,7 +47,7 @@ fn STM_CR_propsOf obj =
     found
 )
 
-fn STM_CR_look obj o out =
+fn STM_CR_look obj o out src:"" =
 (
     if obj != undefined do
         for p in (STM_CR_propsOf obj) do
@@ -54,24 +56,74 @@ fn STM_CR_look obj o out =
             if STM_CR_isCache v do
             (
                 append STM_CR_refs #(obj, p, o)
-                append out #(STM_CR_refs.count, o.inode.handle, o.name, (classOf obj) as string, v)
+                append out #(STM_CR_refs.count, (if src == "" then o.inode.handle else 0), o.name, (classOf obj) as string, v, src)
             )
         )
 )
 
--- #(#(reference, node handle, node name, class, path), ...)
+-- everything a node can hold a cache in; src: the .max it comes from, "" for the open scene
+fn STM_CR_node o out src:"" =
+(
+    local bo = try (o.baseObject) catch (undefined)
+    if bo != undefined and (matchPattern ((classOf bo) as string) pattern:"XRef*Object") then
+    (
+        -- XRef Object: what it stands for, read from its file
+        local file = try (bo.srcFileName) catch (undefined)
+        if classOf file != String or file == "" do file = try (bo.fileName) catch (undefined)
+        if classOf file != String or file == "" do file = "XRef Object"
+        local real = try (bo.actualBaseObject) catch (undefined)
+        local mods = #()
+        local source = try (bo.GetSourceObject true modifiers:&mods) catch (undefined)
+        if real == undefined or real == bo do real = source
+        if real != undefined and real != bo do try (STM_CR_look real o out src:file) catch ()
+        if classOf mods == Array do for m in mods do try (STM_CR_look m o out src:file) catch ()
+    )
+    else if bo != undefined do STM_CR_look bo o out src:src
+    local mds = try (o.modifiers) catch (#())
+    for m in mds do STM_CR_look m o out src:src
+    local c = try (o.transform.controller) catch (undefined)
+    if c != undefined and (matchPattern ((classOf c) as string) pattern:"Alembic*") do STM_CR_look c o out src:src
+)
+
+fn STM_CR_tree root out src =
+(
+    local kids = try (root.children) catch (#())
+    for o in kids do
+    (
+        try (STM_CR_node o out src:src) catch ()
+        STM_CR_tree o out src
+    )
+)
+
+-- the XRef Scenes under a root (undefined: the open scene), and theirs
+fn STM_CR_xrefs root out depth:0 =
+(
+    if depth < 8 do
+    (
+        local n = try (if root == undefined then xrefs.getXRefFileCount() else xrefs.getXRefFileCount root:root) catch (0)
+        for i = 1 to n do
+        (
+            local x = try (if root == undefined then xrefs.getXRefFile i else xrefs.getXRefFile i root:root) catch (undefined)
+            local tree = if x != undefined then (try (x.tree) catch (undefined)) else undefined
+            if tree != undefined do
+            (
+                local file = try (x.filename) catch ("")
+                if classOf file != String or file == "" do file = "XRef Scene"
+                STM_CR_tree tree out file
+                STM_CR_xrefs tree out depth:(depth + 1)
+            )
+        )
+    )
+)
+
+-- #(#(reference, node handle, node name, class, path, .max of the XRef or ""), ...)
 fn STM_CR_scan =
 (
     STM_CR_refs = #()
     STM_CR_props = #()
     local out = #()
-    for o in objects do
-    (
-        STM_CR_look o.baseObject o out
-        for m in o.modifiers do STM_CR_look m o out
-        local c = try (o.transform.controller) catch (undefined)
-        if c != undefined and (matchPattern ((classOf c) as string) pattern:"Alembic*") do STM_CR_look c o out
-    )
+    for o in objects do STM_CR_node o out
+    STM_CR_xrefs undefined out
     out
 )
 

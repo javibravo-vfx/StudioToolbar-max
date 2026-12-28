@@ -15,7 +15,7 @@ def check(name, cond, info=""):
 near = lambda a, b, e=1e-3: abs(a - b) < e
 def grab(w, name):
     if PREFIX:
-        app.processEvents(); w.adjustSize() if name not in ("cacherig", "monitor_window") else None; app.processEvents(); w.grab().save(f"{PREFIX}{name}.png")
+        app.processEvents(); w.adjustSize() if name not in ("cacherig", "cacherig_xref", "cacherig_xref2", "monitor_window") else None; app.processEvents(); w.grab().save(f"{PREFIX}{name}.png")
 def touch(p, data=b"x"):
     os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "wb").write(data)
 
@@ -109,6 +109,29 @@ check("Cache Rig: latest chosen", c.btn_apply.text() == "Apply 1 change" and c._
 c._apply()
 check("Cache Rig: every reference changed", sets == [([1, 2, 3], P("ERSO_2700_dust_v004", "ERSO_2700_dust_v004.abc"))] and c.rows[1]["state"] == "ok", str(sets))
 c.close()
+# a delivery like ERSO 2900: version folder › abc › files; HUECO didn't come in v008; FX.max is an XRef Scene
+fx = lambda n, v: P(f"ERSO_5027_2900_FX_v{v:03d}", "abc", f"ERSO_5027_2900_FX_{n}_v{v:03d}.abc")
+for n, v in (("PISO", 7), ("PISO", 8), ("HUECO", 7), ("AMBULANCIA", 7), ("AMBULANCIA", 8)): touch(fx(n, v))
+os.makedirs(P("ERSO_5027_2900_FX_v009", "abc"))                                          # empty: still being written
+FXMAX = "T:/VFX-ERSO/fx/ERSO_5027_2900_WAN_fx_v012.max"
+old, scan = scan, [[1, 11, "ambulancia", "Alembic_Object", fx("AMBULANCIA", 7), ""], [2, 0, "piso", "Alembic_Object", fx("PISO", 7), FXMAX],
+                   [3, 0, "hueco", "Alembic_Object", fx("HUECO", 7), FXMAX], [4, 12, "piso", "Alembic_Object", fx("PISO", 7), ""]]
+rt.STM_CR_scan = lambda: scan
+sets.clear(); c = mgr._open_cacherig()
+check("Cache Rig: XRef caches in their own rows", [(r["name"][18:-9], r["state"], bool(r["xref"])) for r in c.rows] ==
+      [("AMBULANCIA", "update", False), ("PISO", "update", False), ("PISO", "update", True), ("HUECO", "absent", True)], str([(r["name"], r["state"], r["xref"]) for r in c.rows]))
+check("Cache Rig: not in the last version, said so", c.view.topLevelItem(3).text(2) == "Not in v008" and c.view.topLevelItem(3).text(3) == "ERSO_5027_2900_WAN_fx_v012.max")
+c._all_latest(); grab(c, "cacherig_xref")
+check("Cache Rig: an XRef is never changed from here", len(c._changes()) == 2 and not c.combos[2].isEnabled())
+c._apply(); check("Cache Rig: only the scene's own", sorted(x[0] for x in sets) == [[1], [4]], str(sets))
+c.close()
+# XRef Objects: movement here, geometry in FX.max; FX went to v008 and this scene stayed on v007
+scan = [[1, 11, "AMB_portHinge", "AlembicXform", fx("AMBULANCIA", 7), ""], [2, 0, "AMB_portHinge", "AlembicObject", fx("AMBULANCIA", 8), FXMAX],
+        [3, 0, "FX_PISO", "AlembicObject", fx("PISO", 8), FXMAX]]
+sets.clear(); c = mgr._open_cacherig(); grab(c, "cacherig_xref2")
+check("Cache Rig: movement and geometry on different versions", [r["state"] for r in c.rows] == ["mismatch", "ok", "ok"] and c.view.topLevelItem(0).text(2) == "XRef on v008", str([(r["name"], r["state"]) for r in c.rows]))
+c._all_latest(); c._apply(); check("Cache Rig: and together again", [r["state"] for r in c.rows] == ["ok"] * 3 and sets == [([1], fx("AMBULANCIA", 8))], str(sets))
+scan = old; c.close()
 
 # ── preflight ──
 def exr(w, h):

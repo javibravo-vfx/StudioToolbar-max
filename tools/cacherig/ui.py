@@ -84,11 +84,34 @@ def cr_versions(path, seen=None):
     return out
 
 
+def cr_published(path, seen=None):
+    """The highest version published where that cache lives, with or without this cache in it (0: none).
+    Only for caches inside a version folder, and only folders that already have files."""
+    seen = {} if seen is None else seen
+    sp = cr_split(path)
+    if sp is None or len(sp[1]) < 2: return 0
+    base, rest, num = sp
+    sep = "\\" if "\\" in path else "/"
+    folder = sep.join(base) or "."
+    if re.fullmatch(r"[A-Za-z]:", folder): folder += sep
+    best = 0
+    for n in _cr_listdir(folder, seen) or []:
+        for _, v in CR_VER.findall(n.replace("_", " ")):
+            v = int(v)
+            if v > best and _cr_swap(rest[0], num, v).lower() == n.lower():
+                inside = sep.join(base + [n] + [_cr_swap(c, num, v) for c in rest[1:-1]])
+                ext = os.path.splitext(path)[1].lower()
+                if any(f.lower().endswith(ext) for f in _cr_listdir(inside, seen) or []): best = v
+    return best
+
+
 def cr_rows(scan, seen=None):
-    """One row per file: [{path, name, version, versions, exists, refs, handles, nodes, kinds}], what needs attention first."""
+    """One row per file and place: [{path, xref, name, version, versions, exists, refs, handles, nodes, kinds}], what needs
+    attention first. xref: the .max it comes from, "" for the open scene."""
     seen, rows = {} if seen is None else seen, {}
-    for ref, handle, node, kind, path in scan:
-        r = rows.setdefault(path.replace("/", "\\").lower(), {"path": path, "refs": [], "handles": [], "nodes": [], "kinds": []})
+    for ref, handle, node, kind, path, *more in scan:
+        xref = more[0] if more else ""
+        r = rows.setdefault((path.replace("/", "\\").lower(), xref.lower()), {"path": path, "xref": xref, "refs": [], "handles": [], "nodes": [], "kinds": []})
         r["refs"].append(ref)
         for k, v in (("handles", handle), ("nodes", node), ("kinds", kind)):
             if v not in r[k]: r[k].append(v)
@@ -99,20 +122,34 @@ def cr_rows(scan, seen=None):
         r["versions"] = cr_versions(r["path"], seen)
         r["exists"] = cr_exists(r["path"], seen)
         r["latest"] = max(r["versions"], default=None)
+        r["published"] = cr_published(r["path"], seen)
         r["state"] = ("missing" if not r["exists"] else
-                      "update" if r["latest"] is not None and r["version"] is not None and r["latest"] > r["version"] else "ok")
-    return sorted(rows.values(), key=lambda r: ({"missing": 0, "update": 1, "ok": 2}[r["state"]], r["name"].lower()))
+                      "update" if r["latest"] is not None and r["version"] is not None and r["latest"] > r["version"] else
+                      "absent" if r["version"] is not None and r["published"] > r["version"] else "ok")
+    # An XRef Object keeps its movement (AlembicXform) in this scene and its geometry in the other file: both have to be on
+    # the same version, or the objects move with one and deform with the other.
+    def same(r):
+        sp = cr_split(r["path"])
+        return sp and tuple(c.lower() for c in sp[0] + [_cr_swap(c, sp[2], 0) for c in sp[1]])
+    there = {}
+    for r in rows.values():
+        if r["xref"] and r["version"] is not None: there.setdefault(same(r), set()).add(r["version"])
+    for r in rows.values():
+        other = there.get(same(r), set()) if not r["xref"] and r["version"] is not None else set()
+        r["other"] = max(other - {r["version"]}, default=None) if r["version"] not in other else None
+        if r["other"] is not None and r["state"] != "missing": r["state"] = "mismatch"
+    return sorted(rows.values(), key=lambda r: ({"missing": 0, "mismatch": 1, "update": 2, "absent": 3, "ok": 4}[r["state"]], bool(r["xref"]), r["name"].lower()))
 
 
 def cr_scan():
-    """The caches of the open scene, read by cacherig.ms: [(reference, handle, node, class, path)]."""
+    """The caches of the open scene, read by cacherig.ms: [(reference, handle, node, class, path, .max of the XRef or "")]."""
     rt.fileIn(PATH_CACHERIG)
-    return [(int(i[0]), int(i[1]), str(i[2]), str(i[3]), str(i[4])) for i in (rt.STM_CR_scan() or [])]
+    return [(int(i[0]), int(i[1]), str(i[2]), str(i[3]), str(i[4]), str(i[5]) if len(i) > 5 else "") for i in (rt.STM_CR_scan() or [])]
 
 
 # ── window ───────────────────────────────────────────────────────────────────
 class CacheRigDialog(StmToolDialog):
-    STATE = {"missing": ("File missing", "#e06060"), "update": ("New version", "#d4b44a"), "ok": ("Up to date", "#70aa70")}
+    STATE = {"missing": ("File missing", "#e06060"), "mismatch": ("XRef on v%03d", "#e06060"), "update": ("New version", "#d4b44a"), "absent": ("Not in v%03d", "#d98a4a"), "ok": ("Up to date", "#70aa70")}
     EXTRA = """
         QTreeWidget { background: #1f1f1f; color: #d8d8d8; border: 1px solid #3d3d3d; border-radius: 4px; font-size: 9pt; outline: none; }
         QTreeWidget::item { padding: 5px 4px; border-bottom: 1px solid #2a2a2a; }
@@ -133,12 +170,12 @@ class CacheRigDialog(StmToolDialog):
             b = QtWidgets.QPushButton(t); b.setAutoDefault(False); b.setToolTip(tip); b.clicked.connect(lambda c=False, s=slot: s()); top.addWidget(b)
         self.body.addLayout(top)
         self.view = QtWidgets.QTreeWidget(); self.view.setStyleSheet(self.EXTRA); self.view.setRootIsDecorated(False)
-        self.view.setHeaderLabels(["Cache", "Version", "State", "Objects", "Type"])
+        self.view.setHeaderLabels(["Cache", "Version", "State", "In", "Objects", "Type"])
         self.view.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         self.view.setMinimumHeight(260)
         h = self.view.header(); h.setStretchLastSection(False)
         h.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
-        for i, wd in ((1, 128), (2, 110), (3, 150), (4, 130)): self.view.setColumnWidth(i, wd)
+        for i, wd in ((1, 118), (2, 104), (3, 170), (4, 140), (5, 110)): self.view.setColumnWidth(i, wd)
         self.view.itemSelectionChanged.connect(self._selection)
         self.body.addWidget(self.view, 1)
         row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
@@ -148,13 +185,13 @@ class CacheRigDialog(StmToolDialog):
         for b, slot in ((self.btn_sel, self._select), (self.btn_dir, self._folder), (self.btn_link, self._relink)):
             b.setAutoDefault(False); b.clicked.connect(lambda c=False, s=slot: s()); row.addWidget(b)
         row.addStretch(); self.body.addLayout(row)
-        hint = self.label("If the new version brings objects that weren't in the old one, import those by hand: here only the "
+        hint = self.label("Caches inside an XRef are shown in grey: their version is changed in that .max. If a new version brings objects that weren't in the old one, import those by hand: here only the "
                           "objects already in the scene are updated.", "hint"); hint.setWordWrap(True)
         self.body.addWidget(hint)
         self.info = self.label("", "result"); self.info.setWordWrap(True); self.foot.addWidget(self.info, 1)
         self.foot.addWidget(self.flat_button("Close", self.close))
         self.btn_apply = self.main_button("Apply", self._apply); self.foot.addWidget(self.btn_apply)
-        self.resize(820, 520)
+        self.resize(960, 540)
         self.refresh()
 
     def refresh(self, keep_info=False):
@@ -173,8 +210,21 @@ class CacheRigDialog(StmToolDialog):
         for r in self.rows:
             text, color = self.STATE[r["state"]]
             nodes = r["nodes"][0] + (f"  + {len(r['nodes']) - 1}" if len(r["nodes"]) > 1 else "")
-            it = QtWidgets.QTreeWidgetItem([r["name"], "", text, nodes, r["kinds"][0]])
-            it.setToolTip(0, r["path"]); it.setToolTip(3, "\n".join(r["nodes"][:40]))
+            if r["state"] == "absent":
+                text %= r["published"]
+            if r["state"] == "mismatch":
+                text %= r["other"]
+            it = QtWidgets.QTreeWidgetItem([r["name"], "", text, re.split(r"[\\/]", r["xref"])[-1] or "This scene", nodes, r["kinds"][0]])
+            it.setToolTip(0, r["path"]); it.setToolTip(4, "\n".join(r["nodes"][:40]))
+            if r["state"] == "absent":
+                it.setToolTip(2, f"v{r['published']:03d} is published, but without this cache")
+            if r["state"] == "mismatch":
+                it.setToolTip(2, f"The movement is here on v{r['version']:03d} and the geometry in the XRef on v{r['other']:03d}: put both on the same version")
+            if not r["xref"] and all("xform" in k.lower() for k in r["kinds"]):
+                it.setText(5, "Movement"); it.setToolTip(5, r["kinds"][0] + ": the movement of the objects. Their geometry can be in an XRef")
+            if r["xref"]:
+                it.setToolTip(3, r["xref"] + "\nXRef: open that file to change the version")
+                for c in (0, 3, 4, 5): it.setForeground(c, QtGui.QBrush(QtGui.QColor("#8c8c8c")))
             it.setForeground(2, QtGui.QBrush(QtGui.QColor(color)))
             self.view.addTopLevelItem(it)
             cb = QtWidgets.QComboBox()
@@ -182,7 +232,7 @@ class CacheRigDialog(StmToolDialog):
             for n in nums: cb.addItem(f"v{n:03d}" + ("  latest" if n == r["latest"] and len(nums) > 1 else ""), n)
             if nums: cb.setCurrentIndex(nums.index(r["version"]))
             else: cb.addItem("–", None)
-            cb.setEnabled(len(nums) > 1)
+            cb.setEnabled(len(nums) > 1 and not r["xref"])
             cb.currentIndexChanged.connect(self._pending)
             self.view.setItemWidget(it, 1, cb); self.combos.append(cb)
         n = {k: sum(r["state"] == k for r in self.rows) for k in self.STATE}
@@ -190,12 +240,14 @@ class CacheRigDialog(StmToolDialog):
                              f"{len(self.rows)} cache{'s' if len(self.rows) != 1 else ''}" +
                              (f"  ·  {n['update']} with a new version" if n["update"] else "") +
                              (f"  ·  {n['missing']} missing" if n["missing"] else "") +
-                             ("  ·  all up to date" if not n["update"] and not n["missing"] else ""))
+                             (f"  ·  {n['mismatch']} not matching its XRef" if n["mismatch"] else "") +
+                             (f"  ·  {n['absent']} not in the last version" if n["absent"] else "") +
+                             ("  ·  all up to date" if not n["update"] and not n["missing"] and not n["absent"] and not n["mismatch"] else ""))
         self._pending(); self._selection()
 
     def _changes(self):
         return [(r, cb.currentData()) for r, cb in zip(self.rows, self.combos)
-                if cb.currentData() is not None and cb.currentData() != r["version"] and cb.currentData() in r["versions"]]
+                if not r["xref"] and cb.currentData() is not None and cb.currentData() != r["version"] and cb.currentData() in r["versions"]]
 
     def _pending(self, *a):
         n = len(self._changes())
@@ -204,14 +256,15 @@ class CacheRigDialog(StmToolDialog):
 
     def _selection(self):
         rows = self._selected()
-        self.btn_sel.setEnabled(bool(rows)); self.btn_dir.setEnabled(len(rows) == 1); self.btn_link.setEnabled(len(rows) == 1)
+        own = [r for r in rows if not r["xref"]]
+        self.btn_sel.setEnabled(bool(own)); self.btn_dir.setEnabled(len(rows) == 1); self.btn_link.setEnabled(len(rows) == len(own) == 1)
 
     def _selected(self):
         return [self.rows[i.row()] for i in self.view.selectionModel().selectedRows()] if self.rows else []
 
     def _all_latest(self):
         for r, cb in zip(self.rows, self.combos):
-            if r["latest"] is not None: cb.setCurrentIndex(max(0, cb.findData(r["latest"])))
+            if r["latest"] is not None and not r["xref"]: cb.setCurrentIndex(max(0, cb.findData(r["latest"])))
 
     def _set_path(self, jobs):
         """[(row, new path)] → how many references didn't take it. One undo step."""
@@ -236,7 +289,7 @@ class CacheRigDialog(StmToolDialog):
         self.refresh(keep_info=True)
 
     def _select(self):
-        rt.STM_CR_select(rt.Array(*[h for r in self._selected() for h in r["handles"]]))
+        rt.STM_CR_select(rt.Array(*[h for r in self._selected() if not r["xref"] for h in r["handles"]]))
 
     def _folder(self):
         d = os.path.dirname(self._selected()[0]["path"])

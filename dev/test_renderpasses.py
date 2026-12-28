@@ -16,7 +16,7 @@ def check(name, cond, info=""):
 # ── fake scene ───────────────────────────────────────────────────────────────
 class Layer:
     all = {}
-    def __init__(self, name, parent=None): self.name, self.parent = name, parent; Layer.all[name] = self
+    def __init__(self, name, parent=None): self.name, self.parent, self.on = name, parent, True; Layer.all[name] = self
     def getParent(self): return self.parent
     def addNode(self, n): n.layer = self
 class Base:                                # what instances share
@@ -100,7 +100,7 @@ cam = Node("ERSO_5027_3100_camera_v002", names["CAM"], "VRayPhysicalCamera", "ca
 rt.getActiveCamera = lambda: cam
 
 def snapshot():
-    return dict(nodes={n.name: (n.isNodeHidden, n.buf) for n in SCENE}, lights={n.name: dict(n.baseObject.p) for n in SCENE if n.sup == "light"},
+    return dict(layers={n: l.on for n, l in Layer.all.items()}, nodes={n.name: (n.isNodeHidden, n.buf) for n in SCENE}, lights={n.name: dict(n.baseObject.p) for n in SCENE if n.sup == "light"},
                 els=[e.enabled for e in MGR.els], files=list(MGR.files), out=rt.rendOutputFilename, raw=REN.output_rawFileName)
 sys.path.insert(0, stm.PATH_PASSES)
 P = stm._passes_module()
@@ -196,17 +196,47 @@ P.edit(lambda st: P.find(st, "VEG")["layers"].update(FX="off"))
 P.switch("VEG"); check("a layer without rule follows its parent layer", mode(kid) == "off"); P.switch(""); SCENE.remove(kid)
 P.edit(lambda st: P.find(st, "VEG")["layers"].pop("FX"))
 
+# ── layers off in Base ──
+names["FX_PASTO"].on = False; names["props_extra"].on = False
+b0 = snapshot(); shows = lambda n: not n.isNodeHidden and all(Layer.all[x].on for x in P._chain(n.layer.name))
+check("off in Base: known, and not reported as missing a rule", P.scan()[2]["FX_PASTO"]["off"] and "props_extra" not in P.unset_layers(P.load()["passes"][0], P.scan()[2]))
+P.switch("VEG"); check("off in Base: Visible switches it on", shows(veg) and P.pending() == 0, str(P.pending()))
+check("off in Base: without a rule it stays off", not shows(extra))
+P.switch("AMB"); check("off in Base: Matte switches it on too", shows(veg) and mode(veg) == "matte" and P.pending() == 0)
+P.edit(lambda st: P.find(st, "FX")["layers"].update(FX_PASTO="off"))
+P.switch("FX"); check("off in Base: Off leaves it off", not shows(veg) and P.scan()[2]["FX_PASTO"]["off"])
+P.switch(""); check("off in Base: off again in Base", snapshot() == b0)
+fx.on = False; names["FX_PASTO"].on = True; names["FX_NUEVO"] = Layer("FX_NUEVO", fx); kid = Node("nuevo", names["FX_NUEVO"]); b0 = snapshot()
+P.switch("VEG"); check("parent layer off: opened for the layers with a rule, not for the others", shows(veg) and not shows(kid) and P.pending() == 0, str(P.pending()))
+P.switch("AMB"); P.switch(""); check("parent layer off: Base identical", snapshot() == b0)
+fx.on = True; SCENE.remove(kid); names["props_extra"].on = True
+veg2 = Node("pasto_oculto", names["FX_PASTO"]); veg2.isNodeHidden = True
+P.switch("VEG"); check("one object hidden in a layer that shows: stays hidden", not shows(veg2) and shows(veg)); P.switch("")
+veg.isNodeHidden = True; b0 = snapshot()
+P.switch("VEG"); check("every object hidden one by one: the pass shows them", shows(veg) and shows(veg2) and P.pending() == 0)
+P.switch(""); check("…and Base hides them again", snapshot() == b0)
+veg.isNodeHidden = False; SCENE.remove(veg2); names["FX_PASTO"].on = False
+FAIL_ON[0] = "farol_L"; P.edit(lambda st: P.find(st, "VEG")["lights"].update({"farol_L": {"on": False}}))
+b0 = snapshot()
+try: P.switch("VEG")
+except RuntimeError: pass
+FAIL_ON[0] = None; check("an error half way: the layer goes off again", snapshot() == b0 and P.active() == "")
+names["FX_PASTO"].on = True
+
 # ── window ───────────────────────────────────────────────────────────────────
 mgr = stm.StudioToolbar(parent=MAIN)
 QM = stm.QtWidgets.QMessageBox
 QM.question = staticmethod(lambda *a, **k: QM.Yes); boxes = []
 QM.critical = staticmethod(lambda *a, **k: boxes.append(a[-1])); QM.information = staticmethod(lambda *a, **k: boxes.append(a[-1]))
 P.switch("", lambda st: P.find(st, "VEG").update(lights={"*": {"mult": 1.5}, "fill_apagada": {"on": True}, "baliza": {"on": False}}))
+QS = stm.QtCore.QSettings
+for f in (QS.NativeFormat, QS.IniFormat): QS.setPath(f, QS.UserScope, tempfile.mkdtemp())
 w = mgr._open_render_passes(); P = w.P
 check("window opens", w is not None and w.pass_cb.count() == 4 and not boxes, str(boxes))
 def shot(n):
     for _ in range(5): app.processEvents()
     if PREFIX: w.grab().save(PREFIX + n + ".png")
+names["FX_PASTO"].on = False; w.refresh(); shot("off_in_base"); names["FX_PASTO"].on = True
 w.go("VEG"); check("dropdown switches the scene", mode(amb) == "matte" and w.pass_cb.currentData() == "VEG")
 shot("objects")
 row = w._layer_rows().index("props_extra"); w.t_layers.clearSelection()
@@ -217,13 +247,42 @@ w.tabs.setCurrentIndex(1); r = w._light_rows().index("KEY_luna"); w.t_lights.cle
 w.mult.setValue(2); w._set_lights({"mult": 2.0}); check("grid: light multiplier live", key.baseObject.p["multiplier"] == 90.0)
 shot("lights")
 w._set_lights(None); check("grid: As Base", key.baseObject.p["multiplier"] == 45.0)
+# right click
+menus = []
+def fake_exec(menu, where):
+    menus.append([x.text() for x in menu.actions() if x.text()])
+    if PICK[0]: next(x for x in menu.actions() if x.text() == PICK[0]).trigger()
+PICK = [None]; w._popup = fake_exec
+def rclick(t, r, c): t.customContextMenuRequested.emit(t.visualItemRect(t.item(r, c)).center()); app.processEvents()
+w.tabs.setCurrentIndex(0); app.processEvents(); rows = w._layer_rows(); w.t_layers.clearSelection()
+PICK[0] = "Matte"; rclick(w.t_layers, rows.index("props_extra"), 1)
+L = lambda n, p: P.find(P.load(), p)["layers"].get(n)
+check("right click: only that cell", (L("props_extra", "AMB"), L("props_extra", "VEG"), L("props_extra", "FX")) == ("off", "matte", "off") and mode(extra) == "matte", str(menus))
+check("right click: the same choices as the buttons", all(x in menus[-1] for x in ("Visible", "Matte", "Shadow", "Off", "Clear")))
+w.t_layers.clearSelection()
+for c in (0, 2): w.t_layers.item(rows.index("props_extra"), c).setSelected(True)
+PICK[0] = "Shadow"; rclick(w.t_layers, rows.index("props_extra"), 2)
+check("right click on the selection: all of it", (L("props_extra", "AMB"), L("props_extra", "VEG"), L("props_extra", "FX")) == ("shadow", "matte", "shadow"))
+h = w.t_layers.verticalHeader(); PICK[0] = "Off"
+h.customContextMenuRequested.emit(stm.QtCore.QPoint(10, h.sectionViewportPosition(rows.index("props_extra")) + 5))
+check("right click on a title: the whole row", all(L("props_extra", p) == "off" for p in ("AMB", "VEG", "FX")))
+w.tabs.setCurrentIndex(1); app.processEvents(); PICK[0] = "× 2"; rclick(w.t_lights, w._light_rows().index("KEY_luna"), 1)
+check("right click on a light", key.baseObject.p["multiplier"] == 90.0); PICK[0] = "As Base"; rclick(w.t_lights, w._light_rows().index("KEY_luna"), 1)
+w.tabs.setCurrentIndex(2); app.processEvents(); PICK[0] = "Off"; rclick(w.t_elements, 0, 1)
+check("right click on an element", MGR.els[0].enabled is False); PICK[0] = "As Base"; rclick(w.t_elements, 0, 1)
+w.tabs.setCurrentIndex(0); app.processEvents()
+if PREFIX:
+    w.t_layers.clearSelection(); w.t_layers.item(3, 0).setSelected(True); w.t_layers.item(4, 0).setSelected(True)
+    m = w._menu_for(w.t_layers); m.popup(stm.QtCore.QPoint(0, 0)); app.processEvents()
+    pix = w.grab(); pt = stm.QtGui.QPainter(pix); pos = w.t_layers.viewport().mapTo(w, w.t_layers.visualItemRect(w.t_layers.item(4, 0)).center())
+    pt.drawPixmap(pos, m.grab()); pt.end(); pix.save(PREFIX + "menu.png"); m.close()
 w._ask = lambda *a, **k: "SOMBRAS"; w._add_pass()
 check("+ Pass: copy of the active one, on", P.active() == "SOMBRAS" and P.find(P.load(), "SOMBRAS")["layers"] == P.find(P.load(), "VEG")["layers"])
 w.tick["SOMBRAS"].setChecked(False); check("tick is remembered", P.find(P.load(), "SOMBRAS")["render"] is False)
 RENDERS.clear(); w._render()
 check("Render passes: only the ticked ones", [x["active"] for x in RENDERS] == ["AMB", "VEG", "FX"] and P.active() == "" and not boxes, str(boxes))
 P.switch("VEG"); stm.retarget_render_passes(); P.switch("")
-check("scene as at the start", {k: v for k, v in snapshot().items()} == base)
+check("scene as at the start", {k: v for k, v in snapshot().items() if k != "layers"} == {k: v for k, v in base.items() if k != "layers"} and all(l.on for l in Layer.all.values()))
 
 # Light Rig sees Base while a pass is on
 sc = open(os.path.join(HERE, "..", "tools", "lightrig", "studio_lightrig_max", "scene.py"), encoding="utf-8").read()
@@ -235,4 +294,20 @@ P.switch("VEG")
 check("Light Rig: reads the Base intensity while a pass is on", ns["_pass_base"](key) == {"on": True, "multiplier": 30.0} and key.baseObject.p["multiplier"] == 45.0)
 check("Light Rig: knows a pass is on", ns["active_pass"]()[0] == "VEG" and ns["active_pass"]()[1]["VRayCryptomatte"] is True)
 P.switch(""); check("Light Rig: nothing to correct in Base", ns["active_pass"]() == ("", {}) and ns["_pass_base"](key) == {})
+size = (w.width() - 60, w.height() - 40)
+w.resize(*size); w.tabs.setCurrentIndex(1); w.close(); app.processEvents()
+w2 = stm.RenderPassesDialog(mgr); w2.show(); app.processEvents()
+check("window: opens with the size and tab it was left with", (w2.width(), w2.height()) == size and w2.tabs.currentIndex() == 1, f"{w2.size()} {size}")
+w2.close()
+# sublayers, as in the 3100: Personas holds no objects, only the layer geo
+pers = Layer("Personas"); geo = Layer("geo", pers); hans = Node("Hans", geo)
+w3 = stm.RenderPassesDialog(mgr); w3.show(); app.processEvents(); rows = w3._layer_rows()
+check("sublayers: under their parent, which is listed too", rows.index("geo") == rows.index("Personas") + 1 and ("geo", 1) in w3.tree, str(w3.tree))
+check("layers with only lights or cameras: named under the grid", "LGT_ERSO" in w3.others_lbl.text() and "CAM" in w3.others_lbl.text(), w3.others_lbl.text())
+w3.tabs.setCurrentIndex(0); w3.t_layers.clearSelection(); w3.t_layers.item(rows.index("Personas"), 0).setSelected(True); w3._set_layers("matte")
+P.switch("AMB"); check("a rule on the parent reaches the sublayer", mode(hans) == "matte"); P.switch("")
+check("start preset: knows Personas", P.starter(P.scan()[2])[0]["layers"].get("Personas") == "visible")
+w3.refresh(); app.processEvents()
+if PREFIX: w3.grab().save(PREFIX + "tree.png")
+w3.close()
 print(f"\n{len(fails)} failures", fails)

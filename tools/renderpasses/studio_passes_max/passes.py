@@ -13,6 +13,9 @@ What a pass changed is written on each node (user property stm_pass) as [base, a
     untouched                  → the Base value returns
     edited by hand meanwhile   → object states stay for every pass; lights and elements become that pass's rule
 
+A layer that is off in Base is switched on by any pass that gives it a rule (visible, matte, shadow), and off
+again on the way back. Without a rule it stays off.
+
 Nothing else is touched: transforms, materials, modifiers, animation and render settings are common to all.
 """
 
@@ -207,8 +210,40 @@ def light_rule(p, name):
 
 
 # ── what is in the scene ─────────────────────────────────────────────────────
-def scan():
-    """(objects, lights, layers): layers = {name: {"objects": n, "volumes": n}}"""
+def _layer(name):
+    lyr = rt.LayerManager.getLayerFromName(name)
+    return None if _undef(lyr) else lyr
+
+
+def _chain(name):
+    """The layer and the ones above it."""
+    out = []
+    while name and name not in out:
+        out.append(name)
+        name = _parent_layer(name)
+    return out
+
+
+def _off_layers(name, changed):
+    """The layers of the chain that are off in Base. changed = st["lay"], what the active pass switched on."""
+    out = []
+    for x in _chain(name):
+        lyr = _layer(x)
+        if lyr is not None and not (changed[x][0] if x in changed else bool(lyr.on)):
+            out.append(x)
+    return out
+
+
+def _base_hidden(node):
+    """If the object itself (not its layer) is hidden in Base."""
+    rec = _record(_buffer(node)) or {}
+    now = bool(node.isNodeHidden)
+    return rec["h"][0] if "h" in rec and now == rec["h"][1] else now
+
+
+def scan(st=None):
+    """(objects, lights, layers): layers = {name: {"objects": n, "volumes": n, "off": it doesn't show in Base}}"""
+    changed = (load() if st is None else st).get("lay") or {}
     objects, lights, layers = [], [], {}
     for n in list(rt.objects):
         if is_light(n):
@@ -216,10 +251,40 @@ def scan():
                 lights.append(n)
         elif is_object(n):
             objects.append(n)
-            d = layers.setdefault(layer_name(n), {"objects": 0, "volumes": 0})
+            d = layers.setdefault(layer_name(n), {"objects": 0, "volumes": 0, "hidden": 0})
             d["objects"] += 1
             d["volumes"] += is_volume(n)
+            d["hidden"] += _base_hidden(n)
+    for name, d in layers.items():
+        # every object hidden one by one is the same as the layer off
+        d["all_hidden"] = d["hidden"] == d["objects"]
+        d["off"] = d["all_hidden"] or bool(_off_layers(name, changed))
     return objects, lights, layers
+
+
+def layer_tree(layers):
+    """[(name, depth)] as the Scene Explorer nests them, with the parent layers that hold no objects of their own."""
+    kids, tops = {}, set()
+    for name in layers:
+        chain = _chain(name)
+        tops.add(chain[-1])
+        for child, parent in zip(chain, chain[1:]):
+            kids.setdefault(parent, set()).add(child)
+    out = []
+
+    def walk(name, depth):
+        out.append((name, depth))
+        for k in sorted(kids.get(name, ()), key=str.lower):
+            walk(k, depth + 1)
+    for t in sorted(tops, key=str.lower):
+        walk(t, 0)
+    return out
+
+
+def other_layers(layers):
+    """Layers left out of the grid: they only hold lights, cameras or helpers."""
+    shown = {n for n, _d in layer_tree(layers)}
+    return sorted({layer_name(n) for n in list(rt.objects)} - shown, key=str.lower)
 
 
 def xref_scenes():
@@ -230,7 +295,19 @@ def xref_scenes():
 
 
 def unset_layers(p, layers):
-    return [x for x in layers if layer_mode(p, x)[0] is None]
+    """Layers that show in Base and have no rule in the pass (one that is off in Base just stays off)."""
+    return [x for x, d in layers.items() if layer_mode(p, x)[0] is None and not d["off"]]
+
+
+def _wanted(p, node, layers):
+    """(mode, hidden or None) for an object: hidden None = leave it as it is in Base."""
+    layer = layer_name(node)
+    mode, info = layer_mode(p, layer)[0], layers[layer]
+    if mode in MATTE_PROPS and is_volume(node):
+        mode = OFF
+    if mode == OFF or (mode is None and info["off"]):
+        return OFF, True
+    return mode or VISIBLE, (False if info["all_hidden"] else None)
 
 
 # ── lights ───────────────────────────────────────────────────────────────────
@@ -420,6 +497,12 @@ def _to_base(st, notes, keep_edits=True):
                 p["elements"][key] = bool(el.enabled)
                 notes.append("%s: %s in %s" % (key, "on" if el.enabled else "off", p["name"]))
 
+    for name, (base, applied) in (st.get("lay") or {}).items():
+        lyr = _layer(name)
+        if lyr is None:
+            notes.append("! The layer %s was renamed or deleted while a pass was on: it was off in Base" % name)
+        elif bool(lyr.on) == applied:
+            lyr.on = base
     for n, buf, rec, light in todo:
         values = {RECORD: None}
         have = _props(buf)
@@ -440,6 +523,7 @@ def _to_base(st, notes, keep_edits=True):
         if pair:
             el.enabled = pair[0]
     st["el"] = {}
+    st["lay"] = {}
     _base_outputs(st)
     st["active"] = ""
 
@@ -466,33 +550,37 @@ def _absorb(p, name, rec, light, notes):
 
 
 def _apply(st, p, notes):
-    objects, lights, layers = scan()
+    objects, lights, layers = scan(st)
+    on = []                                     # layers off in Base that this pass needs
+    for name in layers:
+        if layer_mode(p, name)[0] not in (None, OFF):
+            on += [x for x in _off_layers(name, {}) if x not in on]
     st["active"] = p["name"]
+    st["lay"] = {x: [False, True] for x in on}
     save(st)                                    # first: if something stops half way, Base knows what to undo
 
     volumes = set()
     for n in objects:
-        layer = layer_name(n)
-        mode = layer_mode(p, layer)[0] or VISIBLE
-        if mode in MATTE_PROPS and is_volume(n):
-            volumes.add(layer)
-            mode = OFF
-        if mode == VISIBLE:
-            continue
+        if is_volume(n) and layer_mode(p, layer_name(n))[0] in MATTE_PROPS:
+            volumes.add(layer_name(n))
+        mode, hide = _wanted(p, n, layers)
+        now = bool(n.isNodeHidden)
         buf = _buffer(n)
         rec, values = {}, {}
-        if mode == OFF:
-            if n.isNodeHidden:
-                continue
-            rec["h"] = [False, True]
-        else:
+        if hide is not None and hide != now:
+            rec["h"] = [now, hide]
+        if mode in MATTE_PROPS:
             have = _props(buf)
             rec["m"] = {k: [have.get(k.lower()), v] for k, v in MATTE_PROPS[mode]}
             values = dict(MATTE_PROPS[mode])
+        if not rec:
+            continue
         values[RECORD] = json.dumps(rec, separators=(",", ":"))
         rt.setUserPropBuffer(n, edit_buffer(buf, values))
-        if mode == OFF:
-            n.isNodeHidden = True
+        if "h" in rec:
+            n.isNodeHidden = hide
+    for x in on:                                # after hiding: nothing shows that shouldn't
+        _layer(x).on = True
     if volumes:
         notes.append("Volumes can't be a matte, off in %s: %s" % (p["name"], ", ".join(sorted(volumes))))
 
@@ -622,19 +710,19 @@ def pending():
     if p is None:
         return sum(1 for n in list(rt.objects) if RECORD in _buffer(n))
     count = 0
-    objects, lights, _layers = scan()
+    objects, lights, layers = scan(st)
     for n in objects:
-        mode = layer_mode(p, layer_name(n))[0] or VISIBLE
-        if mode in MATTE_PROPS and is_volume(n):
-            mode = OFF
+        mode, hide = _wanted(p, n, layers)
         rec = _record(_buffer(n)) or {}
         have = VISIBLE
-        if "h" in rec:
-            have = OFF
-        elif "m" in rec:
+        if "m" in rec:
             have = SHADOW if _same(rec["m"]["VRay_Matte_Shadows"][1], "True") else MATTE
-        if have != mode and not (mode == OFF and n.isNodeHidden):
-            count += 1
+        if hide is True:
+            ok = bool(n.isNodeHidden)
+        else:
+            ok = have == mode and (hide is None and rec.get("h", [0, 0])[1] is not True or hide is False and not n.isNodeHidden)
+            ok = ok and all(_layer(x).on for x in _chain(layer_name(n)) if _layer(x) is not None) if layer_mode(p, layer_name(n))[0] else ok
+        count += not ok
     return count + sum(1 for n in lights if _record(_buffer(n)) is None)
 
 
@@ -804,7 +892,7 @@ GUESS = (
     ("fx", r"polvo|bruma|humo|dust|smoke|fog|mist|vdb|volum"),
     ("ground", r"piso|terreno|suelo|ground|terrain|floor|road|ruta"),
     ("veg", r"veg|pasto|plant|arbust|arbol|cardo|cortadera|rama|umbela|mata|vuelo|grass|tree|bush|leaf|foliage"),
-    ("veh", r"ambul|(^|_)amb(_|$)|vehic|(^|_)(car|auto|van)(_|$)|escombro|debris|tabla|piedra"),
+    ("veh", r"persona|people|character|ambul|(^|_)amb(_|$)|vehic|(^|_)(car|auto|van)(_|$)|escombro|debris|tabla|piedra"),
 )
 STARTER = {
     #        AMB      VEG      FX
@@ -818,7 +906,8 @@ STARTER = {
 def starter(layers):
     """AMB / VEG / FX, with the rules guessed from the layer names. A name it doesn't know gets no rule."""
     out = [new_pass(n) for n in ("AMB", "VEG", "FX")]
-    for name, info in layers.items():
+    for name, _depth in layer_tree(layers):
+        info = layers.get(name) or {"objects": 0, "volumes": 0}
         kind = next((k for k, rx in GUESS if re.search(rx, name, re.I)), None)
         if info["volumes"] and info["volumes"] == info["objects"]:
             kind = "fx"

@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.10.7
+- Render Passes: a layer that is off in Base can be used in a pass. Visible, Matte or Shadow switch it on for that pass, and it goes off again in Base. Without a rule it stays off, and the grid says so.
+- Render Passes: right click on a cell, a selection or the title of a row / column to choose its rule, light multiplier or element.
+- Render Passes: the window opens larger, and remembers its size, place and tab.
+- Render Passes: sublayers go under their parent layer, which can carry the rule for all of them. The layers with only lights, cameras or helpers are named under the grid.
+
 ## v4.10.6
 - Cache Rig: the caches inside an XRef carry an XREF label, with the .max next to it.
 - Cache Rig: Select objects works with XRef Objects, and double click on a row does the same. It says how many were selected and how many are hidden or frozen.

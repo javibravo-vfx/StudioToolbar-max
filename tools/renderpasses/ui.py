@@ -27,10 +27,10 @@ def retarget_render_passes():
 
 
 class RenderPassesDialog(StmToolDialog):
-    MODES = (("visible", "Visible", "As it is in Base"),
+    MODES = (("visible", "Visible", "Renders normally. If the layer is off in Base, this pass switches it on"),
              ("matte", "Matte", "Cuts out what is behind it (alpha -1). It still casts shadows, light and reflections on the rest"),
              ("shadow", "Shadow", "Shadow catcher: a matte that keeps the shadows it receives, in the alpha"),
-             ("off", "Off", "Hidden: not in the render at all"))
+             ("off", "Off", "Hidden: not in the render at all, not even its shadow"))
     CELL = {"visible": ("#24464d", "#9fe6e4"), "matte": ("#121212", "#b8b8b8"), "shadow": ("#3a3350", "#c9bdf0"),
             "off": ("#2a2a2a", "#6f6f6f"), None: ("#4a2626", "#ff9d9d")}
     SIZES = (("100%", 100), ("50%", 50), ("25%", 25))
@@ -41,6 +41,7 @@ class RenderPassesDialog(StmToolDialog):
         self.toolbar = parent
         self._busy = False
         self.st, self.layers, self.light_names, self.element_names = {"passes": [], "active": ""}, {}, [], []
+        self.tree = []
         self._build_pass_card()
         self._build_rules_card()
         self._build_render_card()
@@ -60,7 +61,9 @@ class RenderPassesDialog(StmToolDialog):
             QScrollBar::handle:hover { background:#4ec9c9; }
             QScrollBar::add-line, QScrollBar::sub-line { width:0; height:0; border:none; }
             QScrollBar::add-page, QScrollBar::sub-page { background:transparent; }""")
-        self.resize(800, 840)
+        room = QtWidgets.QApplication.primaryScreen().availableGeometry()
+        self.resize(min(1100, room.width() - 80), min(980, room.height() - 80))
+        self._restore()
         self.refresh()
 
     # ── build ────────────────────────────────────────────────────────────────
@@ -90,6 +93,11 @@ class RenderPassesDialog(StmToolDialog):
         t.verticalHeader().setDefaultAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
         t.verticalHeader().setMinimumWidth(230)
         t.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
+        t.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        t.customContextMenuRequested.connect(lambda pos: self._cell_menu(t, t.indexAt(pos), t.viewport().mapToGlobal(pos)))
+        for h, row in ((t.verticalHeader(), True), (t.horizontalHeader(), False)):      # titles: the whole row / column
+            h.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+            h.customContextMenuRequested.connect(lambda pos, h=h, row=row: self._title_menu(t, h, pos, row))
         t.setStyleSheet("""
             QTableWidget { background:#1f1f1f; color:#ddd; border:1px solid #3c3c3c; gridline-color:#383838; font-size:9pt; }
             QTableWidget::item:selected { border:2px solid #4ec9c9; }
@@ -98,6 +106,61 @@ class RenderPassesDialog(StmToolDialog):
                                    border-right:1px solid #383838; padding:4px 8px; font-size:9pt; }
             QTableCornerButton::section { background:#262626; border:none; border-bottom:1px solid #383838; }""")
         return t
+
+    def _title_menu(self, table, header, pos, is_row):
+        i = header.logicalIndexAt(pos)
+        if i < 0: return
+        cells = [(i, c) for c in range(table.columnCount())] if is_row else [(x, i) for x in range(table.rowCount())]
+        if not all(table.item(*c).isSelected() for c in cells):
+            table.clearSelection()
+            for c in cells: table.item(*c).setSelected(True)
+        self._popup(self._menu_for(table), header.viewport().mapToGlobal(pos))
+
+    def _cell_menu(self, table, index, where):
+        """Right click: on a selected cell, for the whole selection; on another one, only for it."""
+        if not index.isValid(): return
+        if not table.item(index.row(), index.column()).isSelected():
+            table.clearSelection(); table.item(index.row(), index.column()).setSelected(True)
+        self._popup(self._menu_for(table), where)
+
+    def _popup(self, menu, where):
+        menu.exec(where)
+        menu.deleteLater()
+
+    def _menu_for(self, table):
+        """The same choices as the buttons under the grid."""
+        menu = styled_menu(self)
+        n = len(table.selectedIndexes())
+        if n == 1:
+            i = table.selectedIndexes()[0]
+            rows = (self._layer_rows() if table is self.t_layers else ["All lights"] + self.light_names
+                    if table is self.t_lights else self.element_names)
+            title = f"{rows[i.row()]} · {self.st['passes'][i.column()]['name']}"
+        else:
+            title = f"{n} cells"
+        menu_section(menu, title, first=True)
+        if table is self.t_layers:
+            for mode, text, tip in self.MODES:
+                menu_item(menu, text, tip=tip, slot=lambda _=False, m=mode: self._set_layers(m))
+            menu.addSeparator()
+            menu_item(menu, "Clear", tip="No rule: follows its parent layer", slot=lambda _=False: self._set_layers(None))
+        elif table is self.t_lights:
+            for m in (0.5, 1.5, 2.0, 3.0):
+                menu_item(menu, f"× {m:g}", slot=lambda _=False, m=m: self._set_lights({"mult": m}))
+            menu_item(menu, "Multiply…", slot=lambda _=False: self._ask_mult())
+            menu.addSeparator()
+            menu_item(menu, "Off", slot=lambda _=False: self._set_lights({"on": False}))
+            menu_item(menu, "On", tip="On, even if it is off in Base", slot=lambda _=False: self._set_lights({"on": True}))
+            menu_item(menu, "As Base", slot=lambda _=False: self._set_lights(None))
+        else:
+            for text, v in (("On", True), ("Off", False), ("As Base", None)):
+                menu_item(menu, text, slot=lambda _=False, x=v: self._set_elements(x))
+        return menu
+
+    def _ask_mult(self):
+        v, ok = QtWidgets.QInputDialog.getDouble(self, "Multiply", "Intensity ×", self.mult.value(), 0.0, 1000.0, 2)
+        if ok:
+            self.mult.setValue(v); self._set_lights({"mult": v})
 
     def _build_rules_card(self):
         c = self.card()
@@ -114,8 +177,11 @@ class RenderPassesDialog(StmToolDialog):
             h = self.label(hint, "hint"); h.setWordWrap(True); v.addWidget(h)
             self.tabs.addTab(w, title)
             return t, row
-        self.t_layers, row = page("Objects", "Select cells (or a whole row / column from its title), then choose. "
-                                  "Red: a layer with no rule yet, it renders as visible.")
+        self.t_layers, row = page("Objects", "Right click on a cell, or on the title of a row / column. Or select several and use the buttons. "
+                                  "Red: a layer with no rule yet, it renders as visible. "
+                                  "A layer that is off in Base is switched on by the passes that give it a rule.")
+        self.others_lbl = self.label("", "hint"); self.others_lbl.setWordWrap(True)
+        self.tabs.widget(0).layout().addWidget(self.others_lbl)
         for mode, text, tip in self.MODES:
             row.addWidget(self.flat_button(text, lambda _=False, m=mode: self._set_layers(m), tip))
         row.addWidget(self.flat_button("Clear", lambda: self._set_layers(None), "No rule: follows its parent layer"))
@@ -157,6 +223,27 @@ class RenderPassesDialog(StmToolDialog):
         self.range_cb.currentIndexChanged.connect(self._show_output)
         self.size_cb.currentIndexChanged.connect(self._show_output)
 
+    # ── size, place and tab, as they were left ──
+    def _settings(self): return QtCore.QSettings("StudioToolbar", "RenderPasses")
+
+    def _restore(self):
+        try:
+            st = self._settings()
+            geo = st.value("geometry")
+            if geo is not None: self.restoreGeometry(geo)
+            self.tabs.setCurrentIndex(int(st.value("tab", 0)))
+        except Exception as e:
+            print(f"[Render Passes] window size: {e}")
+
+    def hideEvent(self, e):
+        try:
+            st = self._settings()
+            st.setValue("geometry", self.saveGeometry())
+            st.setValue("tab", self.tabs.currentIndex())
+        except Exception as x:
+            print(f"[Render Passes] window size: {x}")
+        super().hideEvent(e)
+
     # ── refresh ──────────────────────────────────────────────────────────────
     def event(self, e):
         if e.type() == QtCore.QEvent.WindowActivate and not self._busy and hasattr(self, "btn_render"):
@@ -167,6 +254,10 @@ class RenderPassesDialog(StmToolDialog):
         try:
             self.st = self.P.load()
             _objects, lights, self.layers = self.P.scan()
+            self.tree = self.P.layer_tree(self.layers)
+            others = self.P.other_layers(self.layers)
+            self.others_lbl.setText("Not listed, no objects to render (lights are in the Lights tab): " + ", ".join(others))
+            self.others_lbl.setVisible(bool(others))
             self.light_names = sorted({str(n.name) for n in lights}, key=str.lower)
             self.element_names = [k for k, _e, _i in self.P.elements()]
             stale = self.P.pending()
@@ -202,22 +293,33 @@ class RenderPassesDialog(StmToolDialog):
         if (r, c) in keep: it.setSelected(True)
 
     def _layer_rows(self):
-        return sorted(self.layers, key=str.lower)
+        return [n for n, _d in self.tree]
+
+    def _layer_title(self, name, depth):
+        d = self.layers.get(name)
+        text = "      " * depth + name
+        if d is None: return text + "   (sublayers)"
+        return text + f"   ({d['objects']})" + ("  · off in Base" if d["off"] else "")
 
     def _fill_layers(self):
         rows = self._layer_rows()
-        keep = self._setup(self.t_layers, [f"{n}   ({self.layers[n]['objects']})" for n in rows])
+        keep = self._setup(self.t_layers, [self._layer_title(n, d) for n, d in self.tree])
         text = {m: t for m, t, _ in self.MODES}
         for r, name in enumerate(rows):
-            vol = self.layers[name]["volumes"]
+            info = self.layers.get(name)            # None: a parent layer with nothing of its own
+            vol = info and info["volumes"]
             for c, p in enumerate(self.st["passes"]):
                 mode, frm = self.P.layer_mode(p, name)
-                label, tip = text.get(mode, "Set a rule"), ""
+                label, tip, colors = text.get(mode, "Set a rule"), "", self.CELL[mode]
+                if mode is None and info is None:
+                    label, tip, colors = "—", "Holds only sublayers. A rule here goes to the ones that have none", ("#1f1f1f", "#777777")
+                elif mode is None and info["off"]:
+                    label, tip, colors = "Off (Base)", "No rule: it stays off, as in Base", self.CELL["off"]
                 if frm and frm != name:
                     label, tip = f"{label}  ↑", f"From its parent layer {frm}"
                 if vol and mode in ("matte", "shadow"):
                     label, tip = label + "  (volumes off)", "A volume can't be a matte: it is switched off instead"
-                self._cell(self.t_layers, r, c, label, self.CELL[mode], keep, tip)
+                self._cell(self.t_layers, r, c, label, colors, keep, tip)
 
     def _light_rows(self):
         return [self.P.ALL] + self.light_names

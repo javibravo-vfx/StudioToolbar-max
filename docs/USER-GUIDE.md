@@ -132,7 +132,7 @@ Several renders of the same scene (ambulance, vegetation, FX…) from one dropdo
 
 1. **Set Render** first: the passes save inside that version, one folder each (`…_v012\VEG\SHOT_lighting_VEG_v012_.exr`).
 2. **Presets ▾ › AMB · VEG · FX** makes three passes and guesses the rules from the layer names, or **+ Pass**. Red cells need a rule.
-3. Choose a pass in the dropdown: the scene changes. **Objects**: *Visible* (as in Base), *Matte* (V-Ray matte, alpha -1), *Shadow* (shadow catcher), *Off* (hidden). Volume grids can't be a matte: they are switched off.
+3. Choose a pass in the dropdown: the scene changes. **Objects**: *Visible*, *Matte* (V-Ray matte, alpha -1), *Shadow* (shadow catcher), *Off* (hidden). Volume grids can't be a matte: they are switched off. A layer that is off in Base is switched on by the passes that give it a rule; without one it stays off.
 4. **Lights**: multipliers relative to Base. A light adjusted by hand while a pass is on becomes that pass's own; anything else you change (animation, materials, transforms) is common to every pass.
 5. **Render passes** renders the ticked ones in a row and goes back to Base. *Current frame* or a reduced size go to `_preview`.
 

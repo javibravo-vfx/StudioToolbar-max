@@ -776,6 +776,69 @@ def hierarchy(root):
     print("PASS both clear orders, internal parents, protected external child and nonempty layer")
 
 
+def loose(root):
+    """A rig of a shot with a car, in a shot without it."""
+    nodes.clear()
+    props.clear()
+    rt.objects = nodes
+
+    def read():
+        return mix.SceneMix(L, root)
+
+    def linked(name, values):
+        publish(root, name, values)
+        path = Path(L.R.latest(root, name)[1])
+        data = json.loads(path.read_text())
+        for l in data["lights"][:2]:
+            l["parent"] = "chassis"
+            l["parent_chain"] = [{"name": "chassis", "local": l["transform"]}, {"name": "ambulance", "local": l["transform"]}]
+        path.write_text(json.dumps(data))
+
+    linked("Car", [1.0, 2.0, 3.0])
+    linked("Car2", [4.0, 5.0])
+    read().activate("Car")
+    m = read()
+    assert len(nodes) == 3 and all(n.parent is None for n in nodes)
+    assert [r["unlinked"] for r in m.managed()] == ["chassis", "chassis", None], [r["unlinked"] for r in m.managed()]
+    assert all(r["status"] == "OK" and not r.get("error") for r in m.managed()), [(r["status"], r.get("error"), r["keys"]) for r in m.managed()]
+    # placed by hand in this shot: it is not a difference, and Restore leaves it there but fixes the rest
+    car = nodes[0]
+    car.transform = L._tm([1, 0, 0, 0, 1, 0, 0, 0, 1, 50, 60, 70])
+    car.multiplier = 9.0
+    m = read()
+    row = next(r for r in m.managed() if r["here"]["_node"] is car)
+    assert row["keys"] and not set(row["keys"]) & mix.changes.GEOMETRY, row["keys"]
+    # publishing the new power keeps the link of the shots that have the car
+    new, _ = m.publication("Car", list(m.managed()), "2900")
+    pub = next(l for l in new["lights"] if l["id"] == row["rec"]["source"])
+    was = m.library("Car", 1)[row["rec"]["source"]]
+    assert pub["parent"] == "chassis" and pub["parent_chain"] == was["parent_chain"] and pub["transform"] == was["transform"]
+    assert 9.0 in pub["params"].values()
+    m.restore_active(m.restore_plan(1))
+    assert car.multiplier == 1.0 and L._matrix(car.transform)[9:] == [50, 60, 70]
+    # another version of the rig: same place
+    path = Path(L.R.latest(root, "Car")[1])
+    data = json.loads(path.read_text())
+    data["version"] = 2
+    next(iter(data["lights"]))["params"]["multiplier"] = 7.0
+    path.with_name(path.name.replace("v001", "v002")).write_text(json.dumps(data))
+    read().replace_version(2)
+    m = read()
+    row = next(r for r in m.managed() if r["rec"]["source"] == data["lights"][0]["id"])
+    assert row["version"] == 2 and row["here"]["_node"].multiplier == 7.0 and row["status"] == "OK"
+    assert row["here"]["transform"][9:] == [50, 60, 70], row["here"]["transform"]
+    # deleted by hand: Restore brings them back, and another rig can be chosen
+    del nodes[:]
+    assert all(r["status"] == "Missing" for r in read().managed())
+    m = read()
+    m.restore_active(m.restore_plan(1))
+    assert len(nodes) == 3
+    del nodes[:]
+    read().activate("Car2")
+    assert len(nodes) == 2 and all(n.parent is None for n in nodes)
+    print("PASS a rig whose parents aren't in the shot: import, switch, restore, publish")
+
+
 def copy_rigs(root):
     nodes.clear()
     props.clear()
@@ -919,5 +982,6 @@ if __name__ == "__main__":
         restore_and_clear(root)
         stray(root)
         hierarchy(root)
+        loose(root)
         copy_rigs(root)
         roundtrip(root)

@@ -106,6 +106,7 @@ class SceneMix:
                     row["update"] = self.latest(g["name"]) > rec["version"]
                     source = self.source(row)
                     row["source"] = source
+                    row["unlinked"] = self.unlinked(source)
                     if here:
                         expected = self.expected(row, source)
                         row["keys"] = S.placement_keys(source, self.logical(row), expected)
@@ -189,10 +190,28 @@ class SceneMix:
             raise ValueError("Light removed upstream. Keep it or make it local.")
         return self.bound_source(row["rec"], light)
 
+    def unlinked(self, source):
+        """Name of the object a light of the rig is linked to when it isn't in this scene (or there are several with
+        that name), nor any of the ones above it. Another shot can have the car done another way: the light comes in
+        anyway, without a parent."""
+        s = self.S
+        name = source.get("parent") or next((a["name"] for a in source.get("parent_chain") or []), None)
+        if not name:
+            return None
+        target = s.placed(source)
+        lost = target is None or (target.get("parent") and s._undef(s._unique(target["parent"])))
+        return name if lost else None
+
     def expected(self, row, source):
-        target = self.S.placed(source)
-        if target is None or (target.get("parent") and self.S._undef(self.S._unique(target["parent"]))):
-            raise ValueError("Missing or ambiguous parent for " + source["name"])
+        if self.unlinked(source):
+            # New: where it was published, loose. Already here: where this shot has it, since the published place
+            # belongs to an object of another shot.
+            target = dict(source, parent=None, parent_chain=[])
+            here = row.get("here")
+            if here:
+                target.update({k: here.get(k) for k in changes.GEOMETRY})
+        else:
+            target = self.S.placed(source)
         layer = rig_layer(row["rig"]) if row.get("rig") else row["rec"]["layer"]
         return dict(target, name=row["rec"]["alias"], layer=layer)
 
@@ -740,6 +759,12 @@ class SceneMix:
             if row and row["here"] and lid in lights and row["here"]["class"] == lights[lid]["class"]:
                 values = R.light_values(self.logical(row))
                 edits[lid] = {k: values[k] for k in row["keys"] if k in values and k not in (R.NAME, R.LAYER)}
+        for lid, row in old.items():
+            if (row["here"] and lid in lights and row["here"]["class"] == lights[lid]["class"]
+                    and self.unlinked(self.bound_source(row["rec"], lights[lid]))):
+                # its parent isn't in this scene: it stays where this shot has it
+                values = R.light_values(row["here"])
+                edits.setdefault(lid, {}).update({k: values[k] for k in changes.GEOMETRY if k in values})
         lists = s.light_lists()
         animate = getattr(s.pymxs, "animate", None)
         with (
@@ -925,8 +950,11 @@ class SceneMix:
                     raise ValueError("Light class changed for " + row["name"] + ". Relink it first.")
                 if not row["gid"] and row["name"] != source["name"]:
                     rec["alias"] = self.alias(source["name"])
-                target = self.expected({"rec": rec}, source)
-                self.write(node, target, R.light_values(target))
+                target = self.expected({"rec": rec, "here": row["here"]}, source)
+                values = R.light_values(target)
+                if self.unlinked(source):
+                    values = {k: v for k, v in values.items() if k not in changes.GEOMETRY}
+                self.write(node, target, values)
                 failed = s.placement_keys(source, s.read_light(node), target)
                 if failed:
                     raise ValueError(row["name"] + ": could not restore " + ", ".join(failed))
@@ -966,6 +994,11 @@ class SceneMix:
             source = dict(source, parent_chain=[])
         target = self.expected(row, source)
         vals = R.light_values(target)
+        lost = self.unlinked(source) if action != "root" else None
+        if lost:
+            if action == "pose":
+                raise ValueError(f"{row['name']} was linked to {lost}, which isn't in this scene. Its place here stays.")
+            vals = {k: v for k, v in vals.items() if k not in changes.GEOMETRY}
         colors = {
             k
             for k in source["params"]
@@ -1198,6 +1231,12 @@ class SceneMix:
                 raise ValueError("Cannot publish an empty rig.")
             new["lights"] = [R.strip_light(d) for d in picked]
         self.S.record_links(new, picked)
+        fresh = {d["id"]: d for d in new["lights"]}
+        for row in rows:
+            lid = mapped.get(row["uid"])
+            if row["rig"] == name and lid in old and lid in fresh and self.unlinked(self.bound_source(row["rec"], old[lid])):
+                # the shots that do have the object keep the light linked to it
+                changes.keep_published(fresh[lid], old[lid], changes.GEOMETRY)
         if picks is not None:
             by_id = {d["id"]: d for d in new["lights"]}
             for uid, keys in picks["keep"].items():

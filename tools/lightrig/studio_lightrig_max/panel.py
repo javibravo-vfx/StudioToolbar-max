@@ -1896,6 +1896,8 @@ def build(Base, Classic, S, presentation):
             if r["gid"] and m.groups[r["gid"]]["muted"]:
                 status += " · Off"
             details = r.get("error") or ", ".join(r["keys"])
+            if r.get("unlinked") and r["here"] and not r["here"].get("parent") and not r.get("error"):
+                details = "  ·  ".join(filter(None, [details, f"loose: {r['unlinked']} isn't in this scene"]))
             item.setText(3, status)
             item.setText(4, details)
             item.setToolTip(4, details)

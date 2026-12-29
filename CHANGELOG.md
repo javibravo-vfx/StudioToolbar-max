@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.19.2
+- Shot Rig › Lights: a rig comes in even when the objects its lights were linked to aren't in the shot. Those lights are placed where they were published, loose, and Differences says what they were linked to. Import, switch, Restore, Check updates and Clear all failed with "Missing or ambiguous parent".
+- In that shot, Restore, Check updates and changing the version don't move a light you already placed, and publishing keeps the links for the shots that do have the object.
+
 ## v4.19.1
 - PBR Material Builder: the window closes again, with the X, Close or Escape.
 

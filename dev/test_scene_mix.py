@@ -364,7 +364,7 @@ def interface(root):
     QtCore.QTimer.singleShot(15, accept)
     assert panel.choose(p, p.model)[:2] == ("A", 2)
     QtCore.QTimer.singleShot(15, accept)
-    assert panel.review(p, p.model, [r for r in p.model.rows.values() if r["update"]]) is not None
+    assert panel.ask_updates(p, p.model, [r for r in p.model.rows.values() if r["update"]])
     assert p.rigs.currentText() == "Scene mix"
     assert not hasattr(p, "classic")
     prior = [(n.handle, n.on, n.multiplier, n.isNodeHidden) for n in nodes]

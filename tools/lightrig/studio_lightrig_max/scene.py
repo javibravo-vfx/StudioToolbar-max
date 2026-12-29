@@ -1342,6 +1342,64 @@ def read_render():
             "renderer_class": str(rt.classOf(r)), "renderer": props, "passes": passes}
 
 
+# ── Light Selects: a light that is recreated drops out of their lists ────────
+def _node_list(value):
+    """[nodes] of a list property, None if it is something else."""
+    if _undef(value) or str(rt.classOf(value)) not in ("Array", "ArrayParameter"):
+        return None
+    items = [n for n in list(value) if not _undef(n)]
+    return items if all(rt.isValidNode(n) for n in items) else None
+
+
+def light_lists():
+    """[(element, its name, property, [(handle, node)])] of the render elements that list lights."""
+    out = []
+    try:
+        found = _elements()
+    except Exception:  # noqa: BLE001
+        return out
+    for el in found:
+        for p in _prop_names(el):
+            if p.lower() not in ("lights", "light_list", "lightlist"):
+                continue
+            items = _node_list(_get(el, p))
+            if items is not None:
+                out.append((el, _element_name(el), p, [(int(n.handle), n) for n in items]))
+    return out
+
+
+def relink_lists(before, swap):
+    """Puts the recreated lights (swap: old handle → new node) back in the lists they were in. Returns warnings."""
+    log = []
+    for el, name, prop, items in before:
+        if not items:
+            continue
+        want = [swap[h] if h in swap else n for h, n in items if h in swap or rt.isValidNode(n)]
+        now = _node_list(_get(el, prop)) or []
+        if [int(n.handle) for n in now] != [int(n.handle) for n in want]:
+            arr = rt.Array()
+            for n in want:
+                rt.append(arr, n)
+            _set(el, prop, arr)
+            now = _node_list(_get(el, prop)) or []
+        if {int(n.handle) for n in now} != {int(n.handle) for n in want}:
+            log.append("%s: check its lights by hand, the new ones could not be added" % name)
+        elif not want:
+            log.append("%s has no lights now" % name)
+        elif len(want) < len(items):
+            log.append("%s has %d light(s) less" % (name, len(items) - len(want)))
+    return log
+
+
+def unlisted_lights():
+    """Lights of the scene that no Light Select has. Empty when the scene doesn't use them."""
+    lists = [items for _el, _n, _p, items in light_lists() if items]
+    if not lists:
+        return []
+    have = {h for items in lists for h, _n in items}
+    return [str(n.name) for n in scene_light_nodes() if int(n.handle) not in have]
+
+
 def _light_nodes(j, log):
     arr = rt.Array()
     for lid in j.get("light_ids", []):

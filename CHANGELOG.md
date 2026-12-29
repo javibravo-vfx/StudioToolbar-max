@@ -1,5 +1,13 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.12.0
+- Light Rig: Publish shows what is new, what changed and what leaves the rig, light by light, with a tick on each. In another shot's rig it warns, leaves the values that differ unticked and offers a rig of its own. The render settings are an option.
+- Light Rig: publishing no longer asks to update first. What a newer version changed is marked and starts unticked. Keep mine publishes this scene's values.
+- Light Rig: Check updates also brings the lights the rig got, into the same instance. Lights taken out of the shot stay out, and the ones no longer in the rig stay until ticked.
+- Light Rig: changing version lists the lights and local changes the scene would lose, to keep any of them.
+- Light Rig: right click on Rig has Make latest, Retire and Bring back for its versions. Files are never deleted.
+- Light Rig: lights that are recreated go back to their Light Selects, and it tells which lights are in none.
+
 ## v4.11.0
 - Light Rig: choosing another version replaces the whole rig. When one of its lights had been published from this scene, only that light was replaced and the others stayed, repeated next to the new ones. Restore rig has the same fix. Second copies imported on purpose stay.
 

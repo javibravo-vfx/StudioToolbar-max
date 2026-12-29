@@ -7,7 +7,7 @@ try:
     from PySide6 import QtCore, QtGui, QtWidgets as W
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets as W
-from . import mix, snapshots, render_profiles as P
+from . import changes, mix, snapshots, versions, render_profiles as P
 from .profile_panel import ProfilePanel
 
 Qt = QtCore.Qt
@@ -237,49 +237,250 @@ def choose(parent, model, change=False):
         return names.currentText(), versions.currentData(), selected(), muted.isChecked()
 
 
-def review(parent, model, rows):
-    dlg = W.QDialog(parent)
-    dlg.setWindowTitle("Review rig updates")
-    box = W.QVBoxLayout(dlg)
-    box.addWidget(W.QLabel("Checked values come from the latest rig. Unchecked values remain local."))
-    view = tree(["Light", "Property", "Current", "Published", "Local edit"], [190, 150, 145, 145])
-    box.addWidget(view)
-    entries = []
-    for row in rows:
-        ver, target, values = model.review(row, "update")
-        current = model.S.R.light_values(model.logical(row))
-        for key, value in values.items():
-            override = key in row["keys"]
-            item = W.QTreeWidgetItem(
-                [row["name"], key, str(current.get(key)), str(value), "Yes" if override else ""]
-            )
-            for col in (2, 3):
-                item.setToolTip(col, item.text(col))
-            item.setCheckState(0, Qt.Unchecked if override else Qt.Checked)
-            view.addTopLevelItem(item)
-            entries.append((item, row["uid"], key, override))
-    for title, mode in (
-        ("Keep overrides", "keep"),
-        ("Take all", "all"),
-        ("Keep all current values", "none"),
-    ):
-        btn = W.QPushButton(title)
+class ChangesDialog(W.QDialog):
+    """The list of what is about to change, with a tick on each line.
+    sections: [(title, colour, [entries])]. entry: dict(name, checked, data, note, lines), lines (optional) =
+    [dict(text, old, new, checked, data, note)] when each value has its own tick."""
 
-        def check(_, mode=mode):
-            for item, uid, k, local in entries:
-                item.setCheckState(
-                    0, Qt.Checked if mode == "all" or (mode == "keep" and not local) else Qt.Unchecked
-                )
+    COLORS = dict(new="#82c693", changed="#59d3d4", removed="#f28378", idle="#a9a9a9")
 
-        btn.clicked.connect(check)
-        if mode == "keep":
-            controls = W.QHBoxLayout()
-            box.addLayout(controls)
-        controls.addWidget(btn)
-    buttons(dlg, box, "Advance %d lights" % len(rows))
-    dlg.resize(825, 460)
-    if run_dialog(dlg):
-        return {(uid, k) for item, uid, k, _ in entries if item.checkState(0) == Qt.Checked}
+    def __init__(self, parent, title, intro, columns, sections, ok_text, presets=(), banner="", extra=None, count=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.count_text = count or (lambda n: ok_text)
+        box = W.QVBoxLayout(self)
+        self.banner = W.QWidget()
+        self.banner.setObjectName("banner")
+        self.banner.setAttribute(Qt.WA_StyledBackground)
+        self.banner.setStyleSheet("#banner {background:#46381f; border:1px solid #8a6a2c; border-radius:4px;} "
+                                  "#banner QLabel {color:#ffd58a; background:transparent;}")
+        self.banner_row = W.QHBoxLayout(self.banner)
+        words = W.QLabel(banner)
+        words.setWordWrap(True)
+        self.banner_row.addWidget(words, 1)
+        self.banner.setVisible(bool(banner))
+        box.addWidget(self.banner)
+        if intro:
+            text = W.QLabel(intro)
+            text.setWordWrap(True)
+            box.addWidget(text)
+        self.view = tree(columns, [285, 190, 215])
+        self.view.setRootIsDecorated(True)
+        self.view.setStyleSheet(self.view.styleSheet() + """
+            QTreeWidget::indicator {width:12px; height:12px; border:1px solid #8c8c8c; border-radius:2px; background:#2b2d2f;}
+            QTreeWidget::indicator:checked {background:#4ec9c9; border-color:#4ec9c9;}
+            QTreeWidget::indicator:indeterminate {background:#2f6f73; border-color:#4ec9c9;}
+        """)
+        self.view.setSelectionMode(W.QAbstractItemView.NoSelection)
+        self.view.setFocusPolicy(Qt.NoFocus)
+        box.addWidget(self.view, 1)
+        self.leaves = []
+        bold = QtGui.QFont(self.font())
+        bold.setBold(True)
+        for name, color, entries in sections:
+            if not entries:
+                continue
+            head = W.QTreeWidgetItem([f"{name}  ({len(entries)})", "", "", ""])
+            head.setFont(0, bold)
+            head.setForeground(0, QtGui.QColor(self.COLORS[color]))
+            head.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
+            self.view.addTopLevelItem(head)
+            for e in entries:
+                item = self.leaf(head, e["name"], "", "", e.get("note", ""))
+                lines = e.get("lines")
+                if lines:
+                    item.setFlags(item.flags() | Qt.ItemIsAutoTristate)
+                    for ln in lines:
+                        sub = self.leaf(item, ln["text"], ln["old"], ln["new"], ln.get("note", ""))
+                        self.tick(sub, ln)
+                else:
+                    self.tick(item, e)
+                item.setExpanded(True)
+            head.setExpanded(True)
+        self.presets = W.QHBoxLayout()
+        self.presets.addStretch()
+        box.addLayout(self.presets)
+        for text, rule in presets:
+            self.add_preset(text, rule)
+        self.extra = None
+        if extra:
+            self.extra = W.QCheckBox(extra[0])
+            self.extra.setChecked(extra[1])
+            self.extra.toggled.connect(self.tally)
+            box.addWidget(self.extra)
+        self.need = True
+        self.ok = buttons(self, box, ok_text)
+        self.view.itemChanged.connect(self.tally)
+        self.tally()
+        self.resize(880, 560)
+
+    def leaf(self, parent, *text):
+        item = W.QTreeWidgetItem(list(text))
+        item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+        for col in range(4):
+            item.setToolTip(col, item.text(col))
+        item.setForeground(3, QtGui.QColor("#e9b46a"))
+        parent.addChild(item)
+        return item
+
+    def add_preset(self, text, rule):
+        btn = W.QPushButton(text)
+        btn.clicked.connect(lambda _=False: self.preset(rule))
+        self.presets.insertWidget(self.presets.count() - 1, btn)
+
+    def tick(self, item, entry):
+        item.setCheckState(0, Qt.Checked if entry["checked"] else Qt.Unchecked)
+        self.leaves.append((item, entry))
+
+    def preset(self, rule):
+        self.view.blockSignals(True)
+        for item, entry in self.leaves:
+            item.setCheckState(0, Qt.Checked if rule(entry) else Qt.Unchecked)
+        self.view.blockSignals(False)
+        self.view.viewport().update()
+        self.tally()
+
+    def ticked(self, on=True):
+        return [e["data"] for i, e in self.leaves if (i.checkState(0) == Qt.Checked) == on]
+
+    def tally(self, *_):
+        n = len(self.ticked())
+        self.ok.setText(self.count_text(n))
+        self.ok.setEnabled(not self.need or bool(n) or bool(self.extra and self.extra.isChecked()))
+
+
+def value_line(key, old, new, checked, data, note=""):
+    old, new = changes.pair(key, old, new)
+    return dict(text=changes.label(key), old=old, new=new, checked=checked, data=data, note=note)
+
+
+def ask_publish(parent, model, name, rows, full, shot, can_render, new_rig=None):
+    """What goes into the next version. None: cancelled. "new": make a rig for this shot instead.
+    Else (picks for mix.publication, publish the render settings too)."""
+    version, plan = changes.publish_plan(model, name, rows, full)
+    number = versions.next_version(model.S.R, model.root, name)
+    owner = changes.owner(model, name)
+    foreign = bool(owner and shot and owner.casefold() != shot.casefold())
+    new, changed, removed = [], [], []
+    for e in plan:
+        if e["kind"] == "new":
+            new.append(dict(name=e["name"], note="", checked=True, data=("new", e["uid"], None)))
+        elif e["kind"] == "removed":
+            removed.append(dict(name=e["name"], checked=not foreign, data=("removed", e["lid"], None),
+                                note="Not in this scene"))
+        else:
+            lines = [value_line(k, a, b, not foreign and not theirs, ("changed", e["uid"], k),
+                                f"Changed in v{version:03d}, not here" if theirs else "")
+                     for k, (a, b, theirs) in e["keys"].items()]
+            changed.append(dict(name=e["name"], lines=lines))
+    banner = (f"This rig was made in {owner}, and you are in {shot}. What you tick also changes it for the other shot, "
+              "so the values that differ start unticked.") if foreign else ""
+    dlg = ChangesDialog(
+        parent, f"Publish  {name}  →  v{number:03d}",
+        f"Compared with v{version:03d}. Ticked: goes into the new version. Unticked: the rig stays as it is, and this "
+        "scene keeps its own value." if plan else f"The lights are the same as in v{version:03d}.",
+        ["Light", f"In the rig (v{version:03d})", "In this scene", ""],
+        [("New lights", "new", new), ("Changed", "changed", changed), ("Taken out of the rig", "removed", removed)],
+        "Publish", [("Tick all", lambda e: True), ("Untick all", lambda e: False),
+                    ("Only new lights", lambda e: e["data"][0] == "new")] if plan else (),
+        banner, ("Also publish the render settings of this scene", can_render and not foreign) if can_render else None,
+        lambda n: f"Publish v{number:03d}  ·  {n} change{'' if n == 1 else 's'}")
+    result = {}
+    if any(theirs for e in plan if e["kind"] == "changed" for _a, _b, theirs in e["keys"].values()):
+        dlg.add_preset("Keep mine", lambda e: e["data"][0] != "removed")
+    if foreign and new_rig:
+        btn = W.QPushButton("Save as new rig…")
+        btn.setToolTip("A rig of its own for " + shot)
+        btn.clicked.connect(lambda: (result.update(new=True), dlg.reject()))
+        dlg.banner_row.addWidget(btn)
+    parent.changes = dlg
+    if not run_dialog(dlg):
+        return "new" if result else None
+    off = dlg.ticked(False)
+    keep = {}
+    for kind, uid, key in off:
+        if kind == "changed":
+            keep.setdefault(uid, set()).add(key)
+    picks = dict(skip={u for k, u, _ in off if k == "new"}, keep=keep, retain=[u for k, u, _ in off if k == "removed"])
+    return picks, bool(dlg.extra and dlg.extra.isChecked())
+
+
+def ask_updates(parent, model, rows=None):
+    """What to take from the latest versions. None: cancelled. "": nothing to take.
+    Else (rows, {(uid, key)}, ids of new lights, rows to remove)."""
+    plan = changes.update_plan(model, rows)
+    if not plan:
+        return ""
+    new, changed, gone, known, advance = [], [], [], [], []
+    for e in plan:
+        if e["kind"] == "new":
+            (known if e["known"] else new).append(
+                dict(name=e["name"], checked=not e["known"], data=("new", e["lid"], None),
+                     note="Taken out of this shot before" if e["known"] else ""))
+        elif e["kind"] == "gone":
+            gone.append(dict(name=e["name"], checked=False, data=("gone", e["row"]["uid"], None),
+                             note="Tick to remove it here too"))
+        else:
+            advance.append(e["row"])
+            if e["keys"]:
+                changed.append(dict(name=e["name"], lines=[
+                    value_line(k, now, v, not mine, ("take", e["row"]["uid"], k, mine), "Edited in this shot" if mine else "")
+                    for k, (now, v, mine) in e["keys"].items()]))
+    tops = sorted({e["version"] for e in plan})
+    same = len(advance) - len(changed)
+    dlg = ChangesDialog(
+        parent, "Updates from the rig",
+        "Ticked: this scene takes it. Unticked: this scene stays as it is."
+        + (f"  {same} more light(s) have the same values and only move to the new version." if same else ""),
+        ["Light", "Now", "In the rig (" + ", ".join("v%03d" % v for v in tops) + ")", ""],
+        [("New lights", "new", new), ("Changed in the rig", "changed", changed), ("No longer in the rig", "removed", gone),
+         ("In the rig, not in this shot", "idle", known)],
+        "Update",
+        [("Keep overrides", lambda e: e["data"][0] == "take" and not e["data"][3] or e in new),
+         ("Take all", lambda e: e["data"][0] != "gone" and e not in known),
+         ("Keep all current values", lambda e: e in new)],
+        count=lambda n: f"Update  ·  {n} change{'' if n == 1 else 's'}" if n else "Update without changes")
+    dlg.need = False
+    dlg.tally()
+    parent.changes = dlg
+    if not run_dialog(dlg):
+        return None
+    got = dlg.ticked()
+    ids = {d[1] for d in got if d[0] == "gone"}
+    return (advance, {(d[1], d[2]) for d in got if d[0] == "take"}, [d[1] for d in got if d[0] == "new"],
+            [e["row"] for e in plan if e["kind"] == "gone" and e["row"]["uid"] in ids])
+
+
+def ask_switch(parent, model, version):
+    """What to keep when the active rig goes to another version. None: cancelled. Else (lights, edits) to keep."""
+    plan = changes.switch_plan(model, version)
+    if not plan:
+        return (), ()
+    name = f"v{version:03d}"
+    gone = [dict(name=e["name"], checked=False, data=("light", e["lid"]), note="Tick to keep it as Local")
+            for e in plan if e["kind"] == "gone"]
+    edits = [dict(name=e["name"], checked=False, data=("edit", e["lid"]),
+                  note=", ".join(changes.label(k) for k in e["keys"]) + "  ·  tick to keep")
+             for e in plan if e["kind"] == "edit"]
+    dlg = ChangesDialog(
+        parent, f"{model.active_name()}  →  {name}",
+        f"With {name} this scene loses what is listed here. Tick what you want to keep.",
+        ["Light", "", "", ""],
+        [(f"Lights that {name} doesn't have", "removed", gone), ("Changes made in this shot", "changed", edits)],
+        f"Load {name}", [("Keep everything", lambda e: True), ("Keep nothing", lambda e: False)],
+        count=lambda n: f"Load {name}" + (f"  ·  keep {n}" if n else ""))
+    dlg.need = False
+    dlg.view.setColumnWidth(1, 0)
+    dlg.view.setColumnWidth(2, 0)
+    dlg.view.setColumnHidden(1, True)
+    dlg.view.setColumnHidden(2, True)
+    dlg.tally()
+    dlg.resize(680, 440)
+    parent.changes = dlg
+    if not run_dialog(dlg):
+        return None
+    got = dlg.ticked()
+    return [i for k, i in got if k == "light"], [i for k, i in got if k == "edit"]
 
 
 def build(Base, Classic, S, presentation):
@@ -712,17 +913,23 @@ def build(Base, Classic, S, presentation):
             box.clear()
             m = self.model
             name = m.active_name()
+            top = None
             if name and self.cb_rig.findText(name) >= 0:
-                versions = self.R.list_versions(self.root, name)
+                found = self.R.list_versions(self.root, name)
+                top = found[-1][0] if found else None
                 pinned = {int(r["version"]) for r in m.primary()[1] if str(r["version"]).isdigit()}
-                for v, _ in reversed(versions):
-                    tags = ["latest"] if v == versions[-1][0] else []
+                for v, _ in reversed(found):
+                    tags = ["latest"] if v == top else []
                     if pinned == {v}:
                         tags.append("pinned")
                     suffix = f"  ({', '.join(tags)})" if tags else ""
                     box.addItem(f"v{v:03d}" + suffix, v)
                 if pinned:
-                    idx = box.findData(next(iter(pinned))) if len(pinned) == 1 else -1
+                    one = next(iter(pinned)) if len(pinned) == 1 else None
+                    idx = box.findData(one) if one else -1
+                    if idx < 0 and one and one in versions.retired(self.root, name):
+                        box.insertItem(0, f"v{one:03d}  (retired, pinned)", one)
+                        idx = 0
                     if idx < 0:
                         box.insertItem(0, "Mixed" if len(pinned) > 1 else "Unavailable", None)
                         idx = 0
@@ -731,10 +938,12 @@ def build(Base, Classic, S, presentation):
                 box.addItem("—", None)
             box.setEnabled(box.count() > 1)
             current = box.currentData()
-            latest = box.itemData(0)
-            self.available.setText(
-                f"v{latest:03d} available" if current and latest and latest > current else ""
-            )
+            if current and top and top > current:
+                self.available.setText(f"v{top:03d} available")
+            elif current and top and current > top:
+                self.available.setText(f"v{current:03d} was retired")
+            else:
+                self.available.setText("")
             self.available.setVisible(bool(self.available.text()))
 
         def switch_version(self, index):
@@ -743,19 +952,42 @@ def build(Base, Classic, S, presentation):
             version = self.versions.itemData(index)
             if not version or {r["version"] for r in self.model.primary()[1]} == {version}:
                 return
+            self.load_version(version)
+
+        def load_version(self, version):
+            """Puts the active rig in another version, after showing what this scene would lose."""
             name = self.model.active_name()
 
             def go():
                 fresh = mix.SceneMix(S, self.root)
                 if fresh.data != self.model.data or fresh.active_name() != name:
                     raise ValueError("Lighting changed. Refresh before switching versions.")
-                fresh.replace_version(version)
-                return True
+                keep = ask_switch(self, fresh, version)
+                if keep is None or not self.valid():
+                    return "cancelled"
+                return fresh.replace_version(version, *keep)
 
-            ok = self._run("Switch version", go)
+            log = self._run("Switch version", go)
             msg = self.sum_lbl.text()
             self.refresh()
-            self.sum_lbl.setText(f"Loaded {name} v{version:03d}. Save the scene to keep it." if ok else msg)
+            if log is None:
+                self.sum_lbl.setText(msg)
+            elif log == "cancelled":
+                self.sum_lbl.setText("Version not changed.")
+            else:
+                self.sum_lbl.setText(f"Loaded {name} v{version:03d}. Save the scene to keep it.")
+                self.check_lists(log)
+
+        def check_lists(self, log):
+            """After lights were recreated, removed or added: tells what the Light Selects need."""
+            missing = S.unlisted_lights()
+            if missing:
+                self.sum_lbl.setText(self.sum_lbl.text() + "   In no Light Select: " + ", ".join(missing[:4])
+                                     + (f" +{len(missing) - 4}" if len(missing) > 4 else ""))
+                print("[Light Rig] In no Light Select: " + ", ".join(missing))
+            if log:
+                print("[Light Rig] Light Selects\n  " + "\n  ".join(log))
+                W.QMessageBox.information(self, "Light Selects", "Check these render elements:\n\n" + "\n".join(log[:12]))
 
         def closeEvent(self, event):
             self.stop_watch()
@@ -1228,6 +1460,25 @@ def build(Base, Classic, S, presentation):
             if not self.valid():
                 return
             menu = W.QMenu(self)
+            name, v = self.model.active_name(), self.versions.currentData()
+            if name and v and self.cb_rig.findText(name) >= 0:
+                shown = [n for n, _ in self.R.list_versions(self.root, name)]
+                hidden = sorted(versions.retired(self.root, name), reverse=True)
+                if v in shown:
+                    item = menu.addAction(f"Make v{v:03d} the latest…")
+                    item.setEnabled(v != shown[-1])
+                    item.triggered.connect(lambda: self.make_latest(name, v))
+                    item = menu.addAction(f"Retire v{v:03d}…")
+                    item.setEnabled(len(shown) > 1)
+                    item.triggered.connect(lambda: self.retire(name, v))
+                    if v != shown[-1]:
+                        menu.addAction(f"Retire v{shown[-1]:03d}  (latest)…").triggered.connect(
+                            lambda: self.retire(name, shown[-1]))
+                if hidden:
+                    sub = menu.addMenu("Bring back")
+                    for h in hidden:
+                        sub.addAction(f"v{h:03d}").triggered.connect(lambda _=False, h=h: self.bring_back(name, h))
+                menu.addSeparator()
             for title, key in [
                 ("Open rig folder", "_open_folder"),
                 ("Relink scene lights…", "_relink"),
@@ -1237,6 +1488,51 @@ def build(Base, Classic, S, presentation):
             ]:
                 menu.addAction(title).triggered.connect(lambda _, k=key: self.manage(k))
             (menu.exec if hasattr(menu, "exec") else menu.exec_)(self.rigs.mapToGlobal(pos))
+
+        def confirm(self, title, text, yes):
+            box = W.QMessageBox(W.QMessageBox.Question, title, text, W.QMessageBox.Cancel, self)
+            ok = box.addButton(yes, W.QMessageBox.AcceptRole)
+            run_dialog(box)
+            return box.clickedButton() is ok
+
+        def make_latest(self, name, v):
+            if not self.valid():
+                return
+            number = versions.next_version(self.R, self.root, name)
+            if not self.confirm("Make latest", f"{name}: publish a copy of v{v:03d} as v{number:03d}?\n\nIt becomes the "
+                                "latest version for every shot. The others stay in the list, and no scene changes by itself.",
+                                f"Publish v{number:03d}"):
+                return
+            done = self._run("Make latest", lambda: versions.make_latest(self.R, self.root, name, v, (self.ctx or {}).get("shot", "")))
+            msg = self.sum_lbl.text()
+            self.refresh()
+            self.sum_lbl.setText(f"{name} v{done:03d} is a copy of v{v:03d}, and the latest." if done else msg)
+            if done and self.model and self.model.active_name() == name:
+                self.offer(name, done)
+
+        def retire(self, name, v):
+            if not self.valid():
+                return
+            if not self.confirm("Retire version", f"Take {name} v{v:03d} out of the list?\n\nNobody is offered it any more. "
+                                "Shots that already use it keep working. Bring back undoes it.", f"Retire v{v:03d}"):
+                return
+            top = self._run("Retire", lambda: versions.retire(self.R, self.root, name, v))
+            msg = self.sum_lbl.text()
+            self.refresh()
+            self.sum_lbl.setText(f"{name} v{v:03d} retired. The latest is v{top:03d}." if top else msg)
+            if top and self.model and any(r["version"] == v for r in self.model.primary()[1]):
+                self.offer(name, top)
+
+        def offer(self, name, v):
+            if self.confirm("Light Rig", f"Load {name} v{v:03d} in this scene now?", f"Load v{v:03d}"):
+                self.load_version(v)
+
+        def bring_back(self, name, v):
+            if not self.valid():
+                return
+            self._run("Bring back", lambda: versions.bring_back(self.R, self.root, name, v))
+            self.refresh()
+            self.sum_lbl.setText(f"{name} v{v:03d} is in the list again.")
 
         def manage(self, key):
             if not self.valid():
@@ -1291,41 +1587,37 @@ def build(Base, Classic, S, presentation):
                     render = self._as_final(
                         lambda: self.RR.rig_render_from_scene(S.read_render(), self.project)
                     )
-                new, mapping = model.publication(name, rows, self.ctx["shot"], render, full)
-                summary = (
-                    ("Replace the published light list" if render is None else "Replace the published light list and render settings with the active scene")
-                    if full
-                    else "Update selected entries only"
-                )
-                removed = (
-                    [
-                        d["name"]
-                        for d in model.library(name, new["version"]).values()
-                        if d["id"] not in mapping.values()
-                    ]
-                    if full
-                    else []
-                )
-                if removed:
-                    summary += "\nRemoved from this version: " + ", ".join(removed)
-                if (
-                    W.QMessageBox.question(
-                        self,
-                        "Publish version",
-                        f"{name}   →   v{new['version'] + 1:03d}\n{summary}\n{len(rows)} lights · {len(keys or [])} selected settings\nEarlier versions stay available.",
-                        W.QMessageBox.Yes | W.QMessageBox.Cancel,
-                        W.QMessageBox.Cancel,
-                    )
-                    != W.QMessageBox.Yes
-                    or not self.valid()
-                ):
-                    return
+                if keys:
+                    new, mapping = model.publication(name, rows, self.ctx["shot"], render, full)
+                    if (
+                        W.QMessageBox.question(
+                            self,
+                            "Publish version",
+                            f"{name}   →   v{versions.next_version(self.R, self.root, name):03d}\nUpdate selected settings only\n"
+                            f"{len(keys)} selected settings\nEarlier versions stay available.",
+                            W.QMessageBox.Yes | W.QMessageBox.Cancel,
+                            W.QMessageBox.Cancel,
+                        )
+                        != W.QMessageBox.Yes
+                        or not self.valid()
+                    ):
+                        return
+                else:
+                    answer = ask_publish(self, model, name, rows, full, self.ctx["shot"], render is not None, True)
+                    if answer == "new":
+                        return "new"
+                    if not answer or not self.valid():
+                        return
+                    picks, with_render = answer
+                    new, mapping = model.publication(
+                        name, rows, self.ctx["shot"], render if with_render else None, full, picks)
                 new, log = self._collect_data(new)
                 version, _ = model.commit_publication(new, mapping)
                 self.refresh()
                 self._report([f"Published {name} v{version:03d}. Save the scene to keep the links."] + log)
 
-            self._run("Publish", go)
+            if self._run("Publish", go) == "new":
+                self.save_new()
 
         def _rig_changed(self, name):
             self.refresh()
@@ -1764,7 +2056,7 @@ def build(Base, Classic, S, presentation):
         def updates(self):
             self.refresh()
             if self.valid():
-                self.act("update", list(self.model.rows.values()))
+                self.act("update")
 
         def act(self, action, rows=None):
             if not self.valid():
@@ -1832,14 +2124,13 @@ def build(Base, Classic, S, presentation):
                     else:
                         model.detach(rows, "remove" if action == "remove" else "local")
                 elif action == "update":
-                    pending = [r for r in rows if r["update"] and r["here"] and not r.get("error")]
-                    if not pending:
+                    answer = ask_updates(self, model, rows or None)
+                    if answer == "":
                         self.sum_lbl.setText("No updates for available linked lights.")
                         return False
-                    take = review(self, model, pending)
-                    if take is None or not self.valid():
+                    if answer is None or not self.valid():
                         return False
-                    model.apply(pending, "update", take)
+                    return dict(lists=model.take_updates(*answer))
                 else:
                     model.apply(rows, action)
                 return True
@@ -1852,5 +2143,7 @@ def build(Base, Classic, S, presentation):
             elif result:
                 self.refresh()
                 self.sum_lbl.setText("Applied to this scene. Save the .max file to keep changes.")
+                if isinstance(result, dict):
+                    self.check_lists(result["lists"])
 
     return Panel

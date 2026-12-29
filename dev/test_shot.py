@@ -243,6 +243,10 @@ for name in d.PAGES:
 check("bottom buttons: one height", {h for v in feet.values() for _, h in v} == {30}, feet)
 check("bottom buttons: the lights' only in Lights", [t for t, _ in feet["Lights"]] == ["Rename lights…", "Backup ▾", "Refresh", "Publish version…", "Check updates…"] and [t.strip("● ") for t, _ in feet["Render"]] == ["Revert selected…", "Refresh", "Sync render…"], feet)
 
+d.light._mark_render_sync(True); d.go("Render"); pump(); grab(d, "foot_pending")
+check("Sync render: pending is a dot, same look as Sync", d.light.sync_render_button.text().startswith("●") and d.light.sync_render_button.styleSheet() == d.shading.b_main.styleSheet())
+d.light._mark_render_sync(False)
+
 # ── Rename lights: a button of Lights ──
 d.go("Lights"); pump(); grab(d, "rename_button")
 said = []

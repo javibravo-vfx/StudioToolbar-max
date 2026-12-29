@@ -912,7 +912,6 @@ def build(Base, Classic, S, presentation):
             self._show_buttons(0)
             if self.foot.parentWidget() is not None:
                 presentation.foot_buttons(self.foot.parentWidget())
-            self._normal_sync_style = self.sync_render_button.styleSheet()
             self._build_pages()
             self.setMinimumSize(670, 450)
             presentation.fit(self, 920, self.cfg.get("mix_size"))
@@ -1329,10 +1328,6 @@ def build(Base, Classic, S, presentation):
             button.setText("●  Sync render…" if pending else "Sync render…")
             button.setToolTip("Render settings differ. Sync keeps shot overrides." if pending else
                               "Sync settings from the project and selected rig.")
-            button.setStyleSheet(presentation.FOOT_BUTTON + """
-                QPushButton { color:#ffb454; background:#46381f; border-color:#b98a3a; font-weight:600; min-width:76px; }
-                QPushButton:hover { background:#5a4828; }
-            """ if pending else self._normal_sync_style)
 
         ROW_ICONS = getattr(Classic, "ROW_ICONS", {})
         rig_ui = presentation

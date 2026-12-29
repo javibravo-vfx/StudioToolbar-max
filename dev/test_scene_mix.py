@@ -292,7 +292,7 @@ def interface(root):
     p.tabs.setCurrentIndex(1)
     scene["resolution"] = [1280, 720, 1.0]
     p._refresh_render()
-    assert "●" in p.sync_render_button.text() and "#ffb454" in p.sync_render_button.styleSheet()
+    assert "●" in p.sync_render_button.text()
     p._test_confirm = "cancel"
     p._apply_render(False)
     assert scene["resolution"][:2] == [1280, 720]

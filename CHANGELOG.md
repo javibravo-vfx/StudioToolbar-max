@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.18.1
+- Shot Rig: Sync render… always looks like Sync in Shading. When something is pending it only gets a dot.
+
 ## v4.18.0
 - TOOLS ▾: Light Rig, Lookdev Rig and Cache Rig are no longer listed on their own: they are the Lights, Shading and Caches tabs of Shot Rig. A button on the bar for any of them now opens Shot Rig.
 - TOOLS ▾: Shot Rig, Render Passes and Preflight are together in Shot.

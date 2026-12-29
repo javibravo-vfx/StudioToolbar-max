@@ -107,12 +107,12 @@ dev/                     ← offline test harness (not needed on the studio driv
 
 | Section | Tools |
 |---|---|
-| Camera | Overscan · Bake Camera · Remove Background |
-| Lighting | Lookdev Rig · Light Rig · Render Passes |
+| Shot | Shot Rig (lights, shading, caches and render settings of the shot) · Render Passes · Preflight |
+| Lookdev | HDRI Library · Turntable · PBR Material Builder · Show Textures |
+| Camera | Overscan · Bake Camera · Image Plane · Remove Background |
+| Exchange | Paste From · Send To |
 | Rigging | Magic Tools · Super Attach |
 | Animation | Studio Library |
-| Scene | Cache Rig · Preflight |
-| Viewport | Show Textures |
 | Add-ons | every folder in `addons\` with an `addon.json` (only what is installed) |
 | Scripts | `scripts\` (and, until Studio Installer moves them, your scripts left in `max\tools` from before 3.0) |
 

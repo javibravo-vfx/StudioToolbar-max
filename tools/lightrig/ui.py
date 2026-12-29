@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Light Rig — window of the Studio Toolbar for 3ds Max (TOOLS ▾ › Light Rig).
+Light Rig — window of the Studio Toolbar for 3ds Max (tab Lights of Shot Rig).
 
 Loaded by StudioToolbar-max.py when it starts: this file runs in the toolbar's namespace, so it uses
 the toolbar's widgets, colours and glyphs (StmToolDialog, IC_ACCENT, menu_icon, rt…) without importing

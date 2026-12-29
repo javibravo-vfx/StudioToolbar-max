@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.18.0
+- TOOLS ▾: Light Rig, Lookdev Rig and Cache Rig are no longer listed on their own: they are the Lights, Shading and Caches tabs of Shot Rig. A button on the bar for any of them now opens Shot Rig.
+- TOOLS ▾: Shot Rig, Render Passes and Preflight are together in Shot.
+- Preflight opens the caches in Shot Rig.
+
 ## v4.17.0
 - Shot Rig remembers the width of the columns of every list, and which folders were left open or closed.
 - Shot Rig, Light Rig: the Render tab is a list like the first page. The Preview and Final profiles are on top, each with its version, who published it and its buttons. Then the size, the quality settings (subdivs, noise, light cache, motion blur and its samples, firefly removal…), what differs from the profile and the render elements, with the value in this shot next to the one in the profile. The settings that are the same are folded in one row.

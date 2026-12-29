@@ -242,7 +242,7 @@ sa_open = []
 mgr._open_superattach = lambda: sa_open.append(1)
 m4 = stm.styled_menu(mgr); mgr._add_builtin_tools(m4)
 names = [a.text() for a in m4.actions() if a.text()]
-for t in ("Overscan", "Bake Camera", "Remove Background", "PBR Material Builder", "Lookdev Rig", "HDRI Library", "Turntable", "Shot Rig", "Light Rig", "Cache Rig", "Render Passes", "Preflight", "Magic Tools", "Super Attach",
+for t in ("Overscan", "Bake Camera", "Remove Background", "PBR Material Builder", "HDRI Library", "Turntable", "Shot Rig", "Render Passes", "Preflight", "Magic Tools", "Super Attach",
           "Studio Library", "Show Textures (toggle)"):
     check(f"TOOLS ▾ lists {t}", t in names, str(names))
 for a in m4.actions():
@@ -336,8 +336,9 @@ check("TOOLS ▾: Image Plane, Paste From, Send To, Shortcuts…; no scripts the
 check("TOOLS ▾: plugins by task — Max2ALL in Exchange (after Send To), DrivingLab in Rigging",
       tt.index("EXCHANGE") < tt.index("Send To") < tt.index("Max2ALL") < tt.index("RIGGING") < tt.index("DrivingLab"), tt)
 check("TOOLS ▾: the shot first, then render and lookdev",
-      tt[0] == "SHOT" and tt.index("Shot Rig") < tt.index("Cache Rig") < tt.index("RENDER") < tt.index("Render Passes") < tt.index("Preflight")
+      tt[0] == "SHOT" and tt.index("Shot Rig") < tt.index("Render Passes") < tt.index("Preflight")
       < tt.index("LOOKDEV") < tt.index("HDRI Library") < tt.index("Turntable") < tt.index("CAMERA"), tt)
+check("TOOLS ▾: the tabs of Shot Rig aren't listed again", not {"Light Rig", "Lookdev Rig", "Cache Rig", "RENDER"} & set(tt), tt)
 mt = os.path.join(root, "max", "tools"); os.makedirs(os.path.join(mt, "StudioOutliner"), exist_ok=True)
 json.dump({"name": "Studio Outliner", "version": "0.3.1", "command": "x"}, open(os.path.join(mt, "StudioOutliner", "addon.json"), "w"))
 stm.ADDONS_DIR, stm.TOOLS_DIR = mt, mt

@@ -210,12 +210,14 @@ check("Overscan in right-click menu", len(ran) == 6 and ran[-1] == stm.PATH_OVER
 check("Overscan off the bar", not hasattr(mgr2, "btn_overscan"))
 # shortcuts: Paste From + Send To by default, up to 4, any tool or plugin
 check("shortcuts: Paste From and Send To by default", list(mgr2._sc_buttons) == ["paste_from", "send_to"], list(mgr2._sc_buttons))
-mgr2._test_shortcuts = ["paste_from", "send_to", "lookdev", "light_rig", "overscan"]
+mgr2._test_shortcuts = ["paste_from", "send_to", "pbr_builder", "show_textures", "overscan"]
 mgr2._edit_shortcuts()
-check("shortcuts: at most 4, in order", list(mgr2._sc_buttons) == ["paste_from", "send_to", "lookdev", "light_rig"], list(mgr2._sc_buttons))
-check("shortcuts: saved", json.loads(stm.load_pipeline_cfg()["max_shortcuts"]) == ["paste_from", "send_to", "lookdev", "light_rig"])
-mgr2._sc_buttons["lookdev"].click()
-check("Lookdev button runs tools/lookdev/lookdev.py", ran[-1] == stm.PATH_LOOKDEV and ran[-1].replace("\\", "/").endswith("tools/lookdev/lookdev.py"))
+check("shortcuts: at most 4, in order", list(mgr2._sc_buttons) == ["paste_from", "send_to", "pbr_builder", "show_textures"], list(mgr2._sc_buttons))
+check("shortcuts: saved", json.loads(stm.load_pipeline_cfg()["max_shortcuts"]) == ["paste_from", "send_to", "pbr_builder", "show_textures"])
+mgr2._sc_buttons["pbr_builder"].click()
+check("a button runs its tool", ran[-1] == stm.PATH_PBR)
+mgr2._set_shortcuts(["light_rig", "send_to", "lookdev", "cache_rig"])
+check("shortcuts: the old Light / Lookdev / Cache Rig buttons are one Shot Rig", list(mgr2._sc_buttons) == ["shot", "send_to"], list(mgr2._sc_buttons))
 mgr2._set_shortcuts(stm.DEFAULT_SHORTCUTS)
 check("shortcuts: back to the defaults", list(mgr2._sc_buttons) == ["paste_from", "send_to"])
 REPO_DIR = os.path.dirname(os.path.abspath(sys.argv[1]))

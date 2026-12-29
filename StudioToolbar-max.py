@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.17.0"
+VERSION = "4.18.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -51,6 +51,7 @@ LEGACY_ADDONS_DIR = os.path.join(STUDIO_ROOT, "addons")      # 3.0 (and scripts\
 DCC_SCRIPT_DIRS = ("max", "blender", "houdini", "maya", "nuke")
 MAX_SHORTCUTS = 4
 DEFAULT_SHORTCUTS = ["paste_from", "send_to"]
+OLD_SHORTCUTS = {"light_rig": "shot", "lookdev": "shot", "cache_rig": "shot"}    # tools that are now tabs of Shot Rig
 
 def _tool(folder, name):
     return os.path.join(TOOLS_DIR, folder, name)
@@ -2722,29 +2723,22 @@ class StudioToolbar(QtWidgets.QWidget):
 
     # sections of TOOLS ▾, in order; a plugin goes in its addon.json › "category" (another name: a section of its own
     # after these; none: "Plugins", at the end)
-    TOOL_SECTIONS = ["Shot", "Render", "Lookdev", "Camera", "Exchange", "Rigging", "Animation", "Scene"]
-    # sections until 4.15 that a plugin's addon.json can still name
-    OLD_SECTIONS = {"shading": "Lookdev", "lighting": "Lookdev", "viewport": "Scene"}
+    TOOL_SECTIONS = ["Shot", "Lookdev", "Camera", "Exchange", "Rigging", "Animation", "Scene"]
+    # sections of older versions that a plugin's addon.json can still name
+    OLD_SECTIONS = {"shading": "Lookdev", "lighting": "Lookdev", "viewport": "Scene", "render": "Shot"}
     # plugins whose addon.json predates "category"
     PLUGIN_CATEGORIES = {"max2all": "Exchange", "drivinglab": "Rigging", "studio outliner": "Scene", "studiooutliner": "Scene"}
 
     def _builtin_tool_items(self):
-        """The toolbar's own tools: [(section, label, glyph, tip, slot)]."""
+        """The toolbar's own tools: [(section, label, glyph, tip, slot)]. Light Rig, Lookdev Rig and Cache Rig are the
+        Lights, Shading and Caches tabs of Shot Rig."""
         return [
             ("Shot", "Shot Rig", G_SHOT,
              "What this shot uses and what is newer: lights, shading, caches and render settings in one window", self._open_shot),
-            ("Shot", "Light Rig", G_LIGHTRIG,
-             "Publishes the sequence's lighting from its master shot (…_0000) and syncs it into every shot, keeping each shot's overrides",
-             self._open_lightrig),
-            ("Shot", "Lookdev Rig", _svg_lookdev,
-             "Publishes the materials of an asset and syncs them into every shot, keeping each shot's overrides",
-             lambda: self._run_smart_script(PATH_LOOKDEV)),
-            ("Shot", "Cache Rig", G_CACHE,
-             "The scene's Alembic / VDB caches, their versions and the ones published after them", self._open_cacherig),
-            ("Render", "Render Passes", G_PASSES,
+            ("Shot", "Render Passes", G_PASSES,
              "Several renders of the same scene from a dropdown: which layers are visible, matte or off, light multipliers, "
              "render elements and output folder of each pass", self._open_render_passes),
-            ("Render", "Preflight", G_PREFLIGHT,
+            ("Shot", "Preflight", G_PREFLIGHT,
              "Checks the scene before a render: frames, size, output, missing files, caches, motion blur", self._open_preflight),
             ("Lookdev", "HDRI Library", G_HDRI,
              "HDRIs and light textures with previews: drag them, or put them on the selected lights", lambda: self._open_lookdev("library")),
@@ -2938,8 +2932,12 @@ class StudioToolbar(QtWidgets.QWidget):
         icons = {k: menu_icon(g).pixmap(30, 30) for k, g in (("shading", _svg_lookdev), ("library", G_HDRI), ("turntable", G_TURNTABLE))}
         self._run_smart_script(PATH_LOOKDEV, dict(LOOKDEV_VIEW=view, LOOKDEV_ICONS=icons))
 
-    def _open_shot(self):
-        return self._open_tool_window("_shot_win", "ShotDialog")
+    def _open_shot(self, page=None):
+        """page: "Lights", "Shading", "Caches" or "Render"; None leaves it where it is."""
+        w = self._open_tool_window("_shot_win", "ShotDialog")
+        if w is not None and page:
+            w.go(page)
+        return w
 
     def _open_preflight(self):
         return self._open_tool_window("_preflight_win", "PreflightDialog")
@@ -3043,18 +3041,14 @@ class StudioToolbar(QtWidgets.QWidget):
             "bake_camera": ("Bake Camera", G_BAKECAM, self._open_bake_camera, "Bake Camera\nBakes any camera into a native one"),
             "pbr_builder": ("PBR Material Builder", _svg_pbr, lambda: self._run_smart_script(PATH_PBR),
                             "PBR Material Builder\\nBuild a material in Slate from a texture folder"),
-            "lookdev": ("Lookdev Rig", _svg_lookdev, lambda: self._run_smart_script(PATH_LOOKDEV),
-                        "Lookdev Rig\nThe materials of an asset, published for every shot"),
             "hdri_library": ("HDRI Library", G_HDRI, lambda: self._open_lookdev("library"),
                              "HDRI Library\nHDRIs and light textures: browse, drag, put on lights"),
             "turntable": ("Turntable", G_TURNTABLE, lambda: self._open_lookdev("turntable"),
                           "Turntable\nCamera, balls, chart and dome around the selected asset"),
-            "light_rig": ("Light Rig", G_LIGHTRIG, self._open_lightrig, "Light Rig\nThe sequence's lighting, synced into every shot"),
             "render_passes": ("Render Passes", G_PASSES, self._open_render_passes,
                               "Render Passes\nSeveral renders of the same scene: visible / matte / off, lights and output per pass"),
             "magic_tools": ("Magic Tools", G_MAGIC, self._open_magictools, "Magic Tools\nDummy ⇄ Point, Fit Box, Pivot, Match, Bake…"),
             "shot": ("Shot Rig", G_SHOT, self._open_shot, "Shot Rig\nLights, shading, caches and render settings of this shot, and what is newer"),
-            "cache_rig": ("Cache Rig", G_CACHE, self._open_cacherig, "Cache Rig\nVersions of the scene's caches"),
             "preflight": ("Preflight", G_PREFLIGHT, self._open_preflight, "Preflight\nChecks the scene before a render"),
             "super_attach": ("Super Attach", G_ATTACH, self._open_superattach, "Super Attach\nAttaches many objects at once"),
             "studio_library": ("Studio Library", _svg_library, lambda: self._run_smart_script(PATH_LIBRARY),
@@ -3074,7 +3068,8 @@ class StudioToolbar(QtWidgets.QWidget):
             keys = json.loads(load_pipeline_cfg().get("max_shortcuts") or "null")
         except Exception:
             keys = None
-        return list(keys if isinstance(keys, list) else DEFAULT_SHORTCUTS)[:MAX_SHORTCUTS]
+        keys = keys if isinstance(keys, list) else DEFAULT_SHORTCUTS
+        return list(dict.fromkeys(OLD_SHORTCUTS.get(k, k) for k in keys))[:MAX_SHORTCUTS]
 
     def _build_shortcuts(self):
         while self._sc_layout.count():

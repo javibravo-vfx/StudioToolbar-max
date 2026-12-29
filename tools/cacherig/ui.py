@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Cache Rig — window of the Studio Toolbar for 3ds Max (TOOLS ▾ › Cache Rig).
+Cache Rig — window of the Studio Toolbar for 3ds Max (tab Caches of Shot Rig).
 
 The caches of the scene (Alembic, VDB, V-Ray proxy…) with the version each one uses and the ones published after it;
 changes version by changing the path only. Its engine is cacherig.ms.

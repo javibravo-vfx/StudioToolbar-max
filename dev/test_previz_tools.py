@@ -176,7 +176,7 @@ real = stm._passes_module; stm._passes_module = lambda fresh=False: fake
 r = run(); check("preflight: a pass that isn't followed", r["Render passes"][0] == "warn" and "BTY" in r["Render passes"][1], str(r.get("Render passes")))
 stm._passes_module = real
 m = stm.styled_menu(mgr); mgr._add_builtin_tools(m); names = [a.text() for a in m.actions()]
-check("TOOLS ▾ lists both, and no Camera Monitor", all(t in names for t in ("Cache Rig", "Preflight")) and "Camera Monitor" not in names, str(names))
+check("TOOLS ▾ lists both, and no Camera Monitor", "Preflight" in names and "Camera Monitor" not in names, str(names))
 mgr._shortcut_keys = lambda: ["camera_monitor", "send_to"]; mgr._build_shortcuts()
 check("a saved button of a tool that is gone is skipped", list(mgr._sc_buttons) == ["send_to"], str(list(mgr._sc_buttons)))
 print("\n%d failures" % len(fails), fails)

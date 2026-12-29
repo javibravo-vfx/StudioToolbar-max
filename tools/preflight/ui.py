@@ -223,7 +223,7 @@ class Preflight:
         rows = cr_rows(cr_scan())
         miss = [r["name"] for r in rows if r["state"] == "missing"]
         old = [f"{r['name']} (there is v{r['latest']:03d})" for r in rows if r["state"] == "update"]
-        go = ("Open Cache Rig", self.tb._open_cacherig)
+        go = ("Open in Shot Rig", lambda: self.tb._open_shot("Caches"))
         if miss: self.add("fail", "Caches", f"{len(miss)} missing: {pf_names(miss)}", go)
         if old: self.add("warn", "Caches", f"{len(old)} with a newer version: {', '.join(old[:3])}" + (f" and {len(old) - 3} more" if len(old) > 3 else ""), go)
         odd = [f"{r['name']} (XRef on v{r['other']:03d})" for r in rows if r["state"] == "mismatch"]

@@ -174,6 +174,7 @@ class ShotDialog(StmToolDialog):
                 w = self._shading_tab(); w.compact()
                 for b in w.findChildren(QtWidgets.QPushButton):
                     if b.text() == "Close": b.hide()
+            for f in w.findChildren(QtWidgets.QWidget, "footer"): stm_rig_ui.foot_buttons(f)
             self.stack.addWidget(w)
             setattr(self, which, w)
         except Exception as e:
@@ -222,7 +223,9 @@ class ShotDialog(StmToolDialog):
 
     # ── first page ──
     def _overview(self):
-        page = QtWidgets.QWidget(); page.setObjectName("shot_page"); v = QtWidgets.QVBoxLayout(page); v.setContentsMargins(16, 14, 16, 12); v.setSpacing(10)
+        page = QtWidgets.QWidget(); page.setObjectName("shot_page")
+        whole = QtWidgets.QVBoxLayout(page); whole.setContentsMargins(0, 0, 0, 0); whole.setSpacing(0)
+        v = QtWidgets.QVBoxLayout(); v.setContentsMargins(16, 14, 16, 10); v.setSpacing(10); whole.addLayout(v, 1)
         self.pass_bar = QtWidgets.QFrame(); self.pass_bar.setObjectName("pass_bar")
         h = QtWidgets.QHBoxLayout(self.pass_bar); h.setContentsMargins(12, 7, 8, 7)
         self.pass_lbl = QtWidgets.QLabel(""); h.addWidget(self.pass_lbl, 1)
@@ -232,11 +235,13 @@ class ShotDialog(StmToolDialog):
         self.view = stm_rig_ui.RigTree(["In this shot", "Version", "Status", "Contents", "Published", ""], (330, 78, 170, 190, 0, 100), stretch=(4,))
         self.view.setFocusPolicy(QtCore.Qt.NoFocus); self.view.setStyleSheet(self.view.styleSheet() + stm_rig_ui.ROW_BUTTONS); c.addWidget(self.view, 1)
         self.view.itemDoubleClicked.connect(lambda it, _c: self.open_row(it.data(0, QtCore.Qt.UserRole)))
-        row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
+        foot = QtWidgets.QWidget(); foot.setObjectName("footer")
+        row = QtWidgets.QHBoxLayout(foot); row.setContentsMargins(16, 10, 16, 12); row.setSpacing(8)
         self.info = self.label("", "result"); self.info.setWordWrap(True); row.addWidget(self.info, 1)
         row.addWidget(self.flat_button("Refresh", lambda: self.refresh(), "Reads the scene and the published versions again"))
         self.btn_all = self.main_button("Update all", lambda: self.update_all()); row.addWidget(self.btn_all)
-        v.addLayout(row)
+        stm_rig_ui.foot_buttons(foot)
+        whole.addWidget(foot)
         return page
 
     def _read(self, name, fn):

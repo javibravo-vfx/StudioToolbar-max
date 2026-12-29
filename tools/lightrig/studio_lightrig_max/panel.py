@@ -823,7 +823,6 @@ def build(Base, Classic, S, presentation):
             self.available.setStyleSheet("color:#efb75a;font-weight:bold")
             self.available.setToolTip("Check updates to review the newer rig before applying changes.")
             top.addWidget(self.available)
-            top.addWidget(self.flat_button("Publish version…", lambda: self.publish()))
             top.addWidget(self.flat_button("Save as new rig…", self.save_new))
             body.addLayout(top)
             self.inbox_box = W.QWidget()
@@ -842,7 +841,6 @@ def build(Base, Classic, S, presentation):
             line(
                 body,
                 self.main_button("+ Import rig…", lambda: self.act("import")),
-                self.flat_button("Check updates…", self.updates),
                 self.btn_restore,
                 self.btn_clear,
                 None,
@@ -889,18 +887,32 @@ def build(Base, Classic, S, presentation):
             self.sum_lbl = self.label("", "result")
             self.sum_lbl.setWordWrap(True)
             self.foot.addWidget(self.sum_lbl, 1)
-            save = self.flat_button("Save shot lighting", self.save_lighting)
-            save.setToolTip(
-                "Save evaluated light values, rigs and render settings in a new version. Animation curves stay in the .max."
-            )
             names = self.flat_button("Rename lights…", self.clean_names)
             names.setToolTip("One name and one layer for every light, from its role: LGT_key_window, LGT_fill_room…\n"
                              "It shows the new names first, and nothing changes until Apply.")
             self.foot.addWidget(names)
-            self.foot.addWidget(save)
-            self.foot.addWidget(self.flat_button("Load shot lighting…", self.load_lighting))
-            self.foot.addWidget(self.flat_button("Refresh", self.refresh))
+            backup = self.flat_button("Backup ▾", self.backup_menu)
+            backup.setToolTip("A copy of all the lights of this shot, apart from the rig versions: save one, or go back to it")
+            self.foot.addWidget(backup)
+            revert = self.flat_button("Revert selected…", lambda: self._apply_render(True))
+            self.foot.addWidget(revert)
             self.foot.addWidget(self.flat_button("Close", self.close))
+            self.foot.addWidget(self.flat_button("Refresh", self.refresh))
+            publish = self.flat_button("Publish version…", lambda: self.publish())
+            publish.setObjectName("publishVersion")
+            publish.setToolTip("A new version of the rig with the lights of this shot. It lists the changes first")
+            self.foot.addWidget(publish)
+            updates = self.main_button("Check updates…", lambda: self.updates())
+            updates.setToolTip("What newer versions of the rigs in this scene bring. It lists the changes first")
+            self.foot.addWidget(updates)
+            self.sync_render_button = self.main_button("Sync render…", lambda: self._apply_render(False))
+            self.foot.addWidget(self.sync_render_button)
+            self.backup_button = backup
+            self._page_buttons = {0: (names, backup, publish, updates), 1: (revert, self.sync_render_button)}
+            self._show_buttons(0)
+            if self.foot.parentWidget() is not None:
+                presentation.foot_buttons(self.foot.parentWidget())
+            self._normal_sync_style = self.sync_render_button.styleSheet()
             self._build_pages()
             self.setMinimumSize(670, 450)
             presentation.fit(self, 920, self.cfg.get("mix_size"))
@@ -1308,10 +1320,6 @@ def build(Base, Classic, S, presentation):
             self.render_source = W.QComboBox()
             row.addWidget(self.render_source, 1)
             self.render_source.currentIndexChanged.connect(self._source_changed)
-            row.addWidget(self.flat_button("Revert selected…", lambda: self._apply_render(True)))
-            self.sync_render_button = self.main_button("Sync render…", lambda: self._apply_render(False))
-            self._normal_sync_style = self.sync_render_button.styleSheet()
-            row.addWidget(self.sync_render_button)
             self.tabs.widget(1).layout().insertLayout(0, row)
             self.build_profiles()
             self.tabs.currentChanged.connect(self._page_changed)
@@ -1321,11 +1329,9 @@ def build(Base, Classic, S, presentation):
             button.setText("●  Sync render…" if pending else "Sync render…")
             button.setToolTip("Render settings differ. Sync keeps shot overrides." if pending else
                               "Sync settings from the project and selected rig.")
-            button.setStyleSheet("""
-                QPushButton { background:#ffb454; color:#251808; border:1px solid #ffd291;
-                              border-radius:3px; font-weight:700; padding:4px 12px; }
-                QPushButton:hover { background:#ffcc85; }
-                QPushButton:pressed { background:#dd9438; }
+            button.setStyleSheet(presentation.FOOT_BUTTON + """
+                QPushButton { color:#ffb454; background:#46381f; border-color:#b98a3a; font-weight:600; min-width:76px; }
+                QPushButton:hover { background:#5a4828; }
             """ if pending else self._normal_sync_style)
 
         ROW_ICONS = getattr(Classic, "ROW_ICONS", {})
@@ -1349,7 +1355,26 @@ def build(Base, Classic, S, presentation):
                     self.rrows=[]
                     self._mark_render_sync(0)
 
+        def backup_menu(self):
+            if not self.valid():
+                return
+            menu = W.QMenu(self)
+            menu.setToolTipsVisible(True)
+            save = menu.addAction("Save shot lighting")
+            save.setToolTip("Light values, rigs and render settings in a new version, next to the shot. Animation curves stay in the .max.")
+            save.triggered.connect(lambda *_: self.save_lighting())
+            menu.addAction("Load shot lighting…").triggered.connect(lambda *_: self.load_lighting())
+            b = self.backup_button
+            (menu.exec if hasattr(menu, "exec") else menu.exec_)(b.mapToGlobal(QtCore.QPoint(0, b.height())))
+
+        def _show_buttons(self, index):
+            """At the bottom, the buttons of the page in view: lights, render, or none for Project."""
+            for page, buttons in self._page_buttons.items():
+                for b in buttons:
+                    b.setVisible(index == page)
+
         def _page_changed(self, index):
+            self._show_buttons(index)
             if index == 0:
                 self.refresh_lights()
                 self.watch()

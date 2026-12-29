@@ -112,12 +112,8 @@ class ShadingTab(QtWidgets.QWidget):
             QFrame#card QPushButton#publishVersion:disabled, QWidget#footer QPushButton#publishVersion:disabled, QWidget#footer QPushButton#ok_btn:disabled {
                 color:#888; background:#303030; border-color:#444;
             }
-            QWidget#footer QPushButton#ok_btn { min-width:116px; }
             QFrame#card QTabBar, QFrame#card QStackedWidget, QFrame#card QStackedWidget > QWidget { background:#313131; }
             QLabel#badge { color:#4ec9c9; border:1px solid #2f6f78; border-radius:2px; padding:1px 6px; background:#263437; }
-            QWidget#footer QPushButton#publishVersion, QWidget#footer QPushButton#ok_btn {
-                font-size:10pt; font-weight:600;
-            }
         """)
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0,0,0,0)
@@ -310,12 +306,10 @@ class ShadingTab(QtWidgets.QWidget):
         foot.addWidget(close)
         b = QtWidgets.QPushButton("Refresh"); b.clicked.connect(self.refresh); foot.addWidget(b)
         self.b_main = QtWidgets.QPushButton("Sync"); self.b_main.setObjectName("ok_btn"); self.b_main.clicked.connect(lambda:self._sync())
-        foot.addSpacing(8)
         self.b_publish = self._publish_button()
-        self.b_publish.setMinimumSize(164, 40)
-        self.b_main.setMinimumSize(134, 40)
         foot.addWidget(self.b_publish)
         foot.addWidget(self.b_main)
+        presentation.foot_buttons(footer)
 
 
     def compact(self):

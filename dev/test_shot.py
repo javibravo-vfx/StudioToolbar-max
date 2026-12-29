@@ -234,6 +234,15 @@ check("columns as they were left", (d.view.columnWidth(0), d.light.list.columnWi
 check("folders as they were left", not heads()[2].isExpanded() and heads()[0].isExpanded()); d.go("Render"); pump(); check("also in Render", not tops()["Size"].isExpanded())
 d.go("Shot"); heads()[2].setExpanded(True); pump()
 
+# ── the buttons at the bottom ──
+feet = {}
+for name in d.PAGES:
+    d.go(name); pump(); grab(d, "foot_" + name)
+    f = next(w for w in d.findChildren(QtWidgets.QWidget, "footer") if w.isVisible())
+    feet[name] = [(b.text(), b.height()) for b in f.findChildren(QtWidgets.QPushButton) if b.isVisible()]
+check("bottom buttons: one height", {h for v in feet.values() for _, h in v} == {30}, feet)
+check("bottom buttons: the lights' only in Lights", [t for t, _ in feet["Lights"]] == ["Rename lights…", "Backup ▾", "Refresh", "Publish version…", "Check updates…"] and [t.strip("● ") for t, _ in feet["Render"]] == ["Revert selected…", "Refresh", "Sync render…"], feet)
+
 # ── Rename lights: a button of Lights ──
 d.go("Lights"); pump(); grab(d, "rename_button")
 said = []

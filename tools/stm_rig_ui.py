@@ -208,6 +208,32 @@ def set_widths(tree, saved):
 
 
 # buttons inside those lists
+FOOT_BUTTON = """
+    QPushButton {color:#d0d0d0; background:#2a2a2a; border:1px solid #444; border-radius:3px; padding:0 12px; font-size:9pt; font-weight:400; min-width:0;}
+    QPushButton:hover {background:#414141;}
+    QPushButton:disabled {color:#5c5c5c; background:#262626; border-color:#333;}
+    QPushButton::menu-indicator {width:0;}
+"""
+FOOT_SECOND = FOOT_BUTTON + """
+    QPushButton {color:#b4f4f1; background:#213c40; border-color:#459fa4; font-weight:600; min-width:76px;}
+    QPushButton:hover {background:#2e5459;}
+    QPushButton:disabled {color:#5c5c5c; background:#262626; border-color:#333;}
+"""
+FOOT_MAIN = FOOT_BUTTON + """
+    QPushButton {color:#fff; background:#277d8a; border-color:#4ec9c9; font-weight:600; min-width:76px;}
+    QPushButton:hover {background:#308b98;}
+    QPushButton:disabled {color:#5c5c5c; background:#262626; border-color:#333;}
+"""
+
+
+def foot_buttons(footer):
+    """The buttons at the bottom of a window or page: one height and one type size; the colour says which is the main one."""
+    for b in footer.findChildren(W.QPushButton):
+        b.setMinimumWidth(0)
+        b.setFixedHeight(30)
+        b.setStyleSheet({"ok_btn": FOOT_MAIN, "publishVersion": FOOT_SECOND}.get(b.objectName(), FOOT_BUTTON))
+
+
 ROW_BUTTONS = """
     QWidget#row_cell {background:transparent;}
     QPushButton#row_update, QPushButton#row_button {background:#2a2a2a; padding:2px 11px; font-size:8.5pt; border-radius:3px;}

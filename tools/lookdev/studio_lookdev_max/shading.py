@@ -18,6 +18,7 @@ import traceback
 import os
 import tempfile
 from .texture_publish import Collector, TOKEN, texture_param
+from . import match
 
 import pymxs
 from pymxs import runtime as rt
@@ -25,6 +26,7 @@ from pymxs import runtime as rt
 from studio_shading import rig as R
 
 UP_ASSET, UP_ID = "lookrig_asset", "lookrig_id"
+UP_LOCAL = "lookrig_local"          # an object only this shot has: it wears the asset's materials, and isn't published with it
 SKIP_PROPS = {"name", "bitmap", "showinviewport", "viewportmtl", "realworldscale", "mapchannelnames",
               "coords", "output", "renderelements", "nodes", "instancemgr"}
 MAX_DEPTH = 8
@@ -114,7 +116,7 @@ def clear_tags(node):
     except Exception:  # noqa: BLE001
         return
     keep = [l for l in buf.replace("\r\n", "\n").split("\n")
-            if l.split("=")[0].strip().lower() not in (UP_ASSET, UP_ID)]
+            if l.split("=")[0].strip().lower() not in (UP_ASSET, UP_ID, UP_LOCAL)]
     rt.setUserPropBuffer(node, "\r\n".join(keep))
 
 
@@ -292,7 +294,123 @@ def selected_ids(asset):
     return out
 
 
-def edit_material(asset, name):
+_BROUGHT = {}
+
+
+def published_material(rig, json_path, name):
+    """A material of the version, from its .mat. The same one every time, so what is open in the Material Editor and
+    what is applied to an object are one material."""
+    key = (str(rt.maxFilePath), str(rt.maxFileName), str(json_path), name)
+    held = _BROUGHT.get(key)
+    if held:
+        try:
+            if str(held[0].name) == name:
+                return held[0]
+        except Exception:  # noqa: BLE001  (the scene was reset)
+            pass
+    lib = material_library(rig, json_path, [name])
+    m = lib.get(name)
+    if m is not None:
+        _BROUGHT[key] = (m, lib)
+    return m
+
+
+def local_nodes(asset, rig=None):
+    """Objects only this shot has. rig: the ones that wear a material of it."""
+    ids = {o["id"] for o in (rig or {}).get("objects", [])}
+    out = []
+    for o in asset_nodes(asset):
+        if get_tag(o, UP_LOCAL) and get_tag(o, UP_ID) not in ids:
+            m = _get(o, "material")
+            if rig is None or (not _undef(m) and str(m.name) in rig["materials"]):
+                out.append(o)
+    return out
+
+
+def match_plan(rig, nodes):
+    """[(node, material or None, why, sure)] of the objects that don't have the asset's material yet."""
+    asset = R.safe_name(rig["name"]).casefold()
+    want = {o["id"]: o.get("material") for o in rig["objects"]}
+    todo = []
+    for n in nodes:
+        try:
+            if rt.superClassOf(n) not in (rt.GeometryClass, rt.shape):
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        if get_tag(n, UP_ASSET).casefold() == asset:
+            m = _get(n, "material")
+            have = "" if _undef(m) else str(m.name)
+            uid = get_tag(n, UP_ID)
+            if have in rig["materials"] and (have == want.get(uid) or uid not in want or uid in get_overrides(rig["name"])["assign"]):
+                continue
+        todo.append(n)
+    found = match.plan([(o["name"], o.get("material")) for o in rig["objects"]], list(rig["materials"]), [str(n.name) for n in todo])
+    return [(n,) + f for n, f in zip(todo, found)]
+
+
+def apply_materials(rig, json_path, wanted):
+    """wanted: [(node, material name)]. The published material goes on any object, whatever its name. An object the
+    asset knows by name is linked to it; the others join the asset as this shot's own. Returns the log."""
+    asset = R.safe_name(rig["name"])
+    rows = {o["id"]: o for o in rig["objects"]}
+    have = {k: m for k, m in scene_materials(read_objects(asset)).items() if not is_xref_mtl(m)}
+    for name in dict.fromkeys(name for _, name in wanted):
+        if name not in have:
+            m = published_material(rig, json_path, name)
+            if m is None:
+                raise ValueError(name + " isn't in the published .mat")
+            have[name] = m
+    named = {}
+    for o in rig["objects"]:
+        named.setdefault(o["name"].casefold(), []).append(o["id"])
+    linked = {get_tag(o, UP_ID) for o in asset_nodes(asset)}
+    ovr = get_overrides(asset)
+    mine = set(ovr["assign"])
+    saved, failure, own, done = [], None, 0, 0
+    with pymxs.undo(True, "Lookdev Rig · Apply materials"):
+        try:
+            for node, name in wanted:
+                if rt.superClassOf(node) not in (rt.GeometryClass, rt.shape):
+                    continue
+                uid = get_tag(node, UP_ID)
+                if get_tag(node, UP_ASSET).casefold() != asset.casefold() or not uid:
+                    buf = rt.getUserPropBuffer(node)
+                    saved.append((node, "" if _undef(buf) else str(buf)))
+                    known = named.get(str(node.name).casefold(), [])
+                    known = known[0] if len(known) == 1 and known[0] not in linked else None
+                    uid = known or new_id()
+                    set_tag(node, UP_ASSET, asset)
+                    set_tag(node, UP_ID, uid)
+                    if not known:
+                        set_tag(node, UP_LOCAL, 1)
+                    linked.add(uid)
+                _assign(node, have[name], str(node.name), name)
+                done += 1
+                if uid not in rows:
+                    own += 1
+                elif rows[uid]["material"] == name:
+                    mine.discard(uid)
+                else:
+                    mine.add(uid)
+            set_overrides(asset, dict(ovr, assign=sorted(mine)))
+        except Exception as exc:  # noqa: BLE001  (Max swallows it at the end of the undo block)
+            failure = str(exc)
+            for node, buf in reversed(saved):
+                try:
+                    rt.setUserPropBuffer(node, buf)
+                except Exception:  # noqa: BLE001
+                    pass
+            raise
+    if failure is not None:
+        raise RuntimeError(failure)
+    if not done:
+        raise ValueError("Select objects with geometry.")
+    return ["%d material(s) on %d object(s)" % (len({n for _, n in wanted}), done)
+            + (" · %d only in this shot" % own if own else "")]
+
+
+def edit_material(asset, name, rig=None, json_path=None):
     """Opens a material of the asset in the Material Editor the user works with: Slate (a node in the active view,
     shown in its parameter editor) or Compact (the active slot)."""
     nodes = nodes_with_material(asset, [name])
@@ -302,6 +420,8 @@ def edit_material(asset, name):
             m = next((x for x in rt.sceneMaterials if str(x.name) == name), None)
         except Exception:  # noqa: BLE001
             m = None
+    if _undef(m) and rig is not None:
+        m = published_material(rig, json_path, name)
     if _undef(m):
         return False
     slate = True
@@ -691,7 +811,8 @@ def publish(root, asset, scope=R.PROJECT, note="", shot="", texture_root=None, e
         raise ValueError("Another version was published. Refresh before publishing.")
     base = R.load_rig(latest[1]) if latest else {}
     removed = set(base.get("removed_ids", []))
-    objs = [o for o in read_objects(asset) if o["id"] not in removed]
+    known = {o["id"] for o in base.get("objects", [])}
+    objs = [o for o in read_objects(asset) if o["id"] not in removed and (o["id"] in known or not get_tag(o["_node"], UP_LOCAL))]
     if not objs:
         raise ValueError("No publishable objects of %s in this scene" % asset)
     mats = scene_materials(objs)
@@ -812,7 +933,8 @@ def recovery_plan(rig):
             skipped.append(row["name"])
             continue
         node, owner, old = candidates[0]
-        if (owner and owner != asset) or old or is_xref_mtl(_get(node, "material")) or _xref_node(node):
+        # An XRef Object is fine: its material is assigned in this scene, the .max it comes from stays as it is.
+        if (owner and owner != asset) or old:
             skipped.append(row["name"])
             continue
         matches[uid] = node
@@ -1174,7 +1296,7 @@ def sync(rig, json_path, materials=None, objects=None, revert=False, shot=None, 
     lib = None
     if not recover:
         ids = {row["id"] for row in rig["objects"]}
-        if not any(get_tag(o, UP_ID) in ids for o in asset_nodes(asset)):
+        if not any(get_tag(o, UP_ID) in ids for o in asset_nodes(asset)) and not local_nodes(asset, rig):
             raise ValueError("No matching Lookdev IDs. Clear row selection and use Sync to check the object names.")
     # Deserialize known replacements before opening the scene undo record.
     if preload or recover or rig.get("_libraries"):
@@ -1241,7 +1363,7 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
             log.append("  restored this shot's overrides from the shot file")
     objs = read_objects(asset)
     by_id = {o["id"]: o for o in objs}
-    if not any(row["id"] in by_id for row in rig["objects"]):
+    if not any(row["id"] in by_id for row in rig["objects"]) and not local_nodes(asset, rig):
         raise ValueError("No linked objects found. Check the shot, object names and asset before syncing.")
     # Ignore unrelated scene materials, including identically named materials on other assets.
     have = scene_materials([o for o in objs if not recover or o["id"] not in recover])

@@ -4,7 +4,7 @@ try:
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets as W
 
-VERSION = "4.19.2"
+VERSION = "4.20.0"
 
 STYLE = """
 QWidget#rigPage, QWidget#page, QWidget#rigArea, QWidget#footer {background:#282828; color:#dedede;}
@@ -210,7 +210,7 @@ def set_widths(tree, saved):
 
 # buttons inside those lists
 FOOT_BUTTON = """
-    QPushButton {color:#d0d0d0; background:#2a2a2a; border:1px solid #444; border-radius:3px; padding:0 12px; font-size:9pt; font-weight:400; min-width:0;}
+    QPushButton {color:#d0d0d0; background:#2a2a2a; border:1px solid #444; border-radius:3px; padding:0 12px; font-size:9pt; font-weight:400; min-width:0; min-height:28px; max-height:28px;}
     QPushButton:hover {background:#414141;}
     QPushButton:disabled {color:#5c5c5c; background:#262626; border-color:#333;}
     QPushButton::menu-indicator {width:0;}

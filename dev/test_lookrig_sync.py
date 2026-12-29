@@ -20,6 +20,7 @@ try:
 except ImportError:
     R=NS(safe_name=str, matlib_path=str, mat_changes=lambda a,b:([],a!=b),plan_values=lambda *a:{})
 sys.modules["studio_shading"] = NS(rig=R)
+rt.maxFilePath=rt.maxFileName=""
 from standin import shading as S
 S.get_overrides=lambda a:dict(assign=[],mats={})
 S.read_material=lambda m:{"class":m.kind,"params":{}}
@@ -70,7 +71,7 @@ def test(base, shot):
     assert not S.recovery_plan(rig)[0]
     rt.objects.pop()
     rt.objects[0].kind="XRefObject"
-    assert not S.recovery_plan(rig)[0]
+    assert len(S.recovery_plan(rig)[0])==1          # assigned here, the source .max stays
     rt.objects[0].kind="Mesh"
     rt.objects[0].props['lookrig_asset']='foreign'
     assert not S.recovery_plan(rig)[0]

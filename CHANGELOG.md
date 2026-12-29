@@ -1,5 +1,12 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.20.0
+- Shot Rig › Shading: Sync works on XRef Objects. The material is assigned in this scene and the .max they come from doesn't change. It used to leave them out as "protected".
+- Shading: **Apply to the selection**, in the right click of a material, puts a published material on any object, whatever its name.
+- Shading: **Match by name…** for another build of the same asset: it proposes the material of each selected object from its name (AMB_crossPanel_GEO, AMB_crossPanel_MAP), and you review the list before applying.
+- Shading: a published material that isn't in the scene can be opened in the Material Editor or dragged to it.
+- Objects that only this shot has wear the asset's materials and get their updates, and aren't added to the asset when you publish.
+
 ## v4.19.2
 - Shot Rig › Lights: a rig comes in even when the objects its lights were linked to aren't in the shot. Those lights are placed where they were published, loose, and Differences says what they were linked to. Import, switch, Restore, Check updates and Clear all failed with "Missing or ambiguous parent".
 - In that shot, Restore, Check updates and changing the version don't move a light you already placed, and publishing keeps the links for the shots that do have the object.

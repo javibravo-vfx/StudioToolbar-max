@@ -82,6 +82,86 @@ class _MatTree(QtWidgets.QTreeWidget):
             self.dropped_outside.emit(names)
 
 
+class MatchDialog(QtWidgets.QDialog):
+    """Objects and the material their name says. Ticked: the sure ones. Any row can get another material."""
+    def __init__(self, parent, rig, plan):
+        super().__init__(parent)
+        self.setWindowTitle("Match by name")
+        self.setObjectName("matchDialog")
+        self.setStyleSheet(presentation.STYLE + """
+            QDialog#matchDialog {background:#2b2b2b;}
+            QTreeWidget {background:#1f2123; alternate-background-color:#1f2123; color:#dedede; border:1px solid #414141; outline:0;}
+            QTreeWidget::item {height:24px;} QTreeWidget::item:selected {background:#2f5560; color:#fff;}
+            QHeaderView::section {background:#292b2d; color:#bdbdbd; border:0; border-bottom:1px solid #414141; padding:5px 4px;}
+            QTreeWidget::indicator {width:12px; height:12px; border:1px solid #8c8c8c; border-radius:2px; background:#2b2d2f;}
+            QTreeWidget::indicator:checked {background:#4ec9c9; border-color:#4ec9c9;}
+        """)
+        self.plan = plan
+        v = QtWidgets.QVBoxLayout(self); v.setContentsMargins(16, 14, 16, 14); v.setSpacing(10)
+        v.addWidget(_label(f"{rig['name']} v{int(rig.get('version', 0)):03d} on {len(plan)} selected objects. The ticked ones get "
+                           "their material. The amber ones are a guess: check them, or choose another material below.", None, True))
+        self.find = QtWidgets.QLineEdit(); self.find.setPlaceholderText("Find objects or materials…"); self.find.setClearButtonEnabled(True)
+        v.addWidget(self.find)
+        self.view = QtWidgets.QTreeWidget(); self.view.setRootIsDecorated(False); self.view.setUniformRowHeights(True)
+        self.view.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        self.view.setHeaderLabels(["Object", "Material", "Why"])
+        self.view.setColumnWidth(0, 270); self.view.setColumnWidth(1, 230)
+        for i, (node, material, why, sure) in sorted(enumerate(plan), key=lambda x: (x[1][3], x[1][1] is not None, str(x[1][0].name).lower())):
+            it = QtWidgets.QTreeWidgetItem([str(node.name), material or "—", why])
+            it.setData(0, QtCore.Qt.UserRole, i)
+            it.setFlags(it.flags() | QtCore.Qt.ItemIsUserCheckable)
+            it.setCheckState(0, QtCore.Qt.Checked if sure else QtCore.Qt.Unchecked)
+            it.setForeground(2, QtGui.QColor("#82c693" if sure else C_WARN if material else C_DIM))
+            self.view.addTopLevelItem(it)
+        v.addWidget(self.view, 1)
+        row = QtWidgets.QHBoxLayout()
+        self.pick = QtWidgets.QComboBox(); self.pick.addItems(sorted(rig["materials"], key=str.lower))
+        self.pick.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        self.b_set = QtWidgets.QPushButton("Set on the selected rows"); self.b_set.clicked.connect(self._set)
+        self.b_tick = QtWidgets.QPushButton("Tick them"); self.b_tick.clicked.connect(self._tick)
+        self.b_tick.setToolTip("Accept the material the selected rows have")
+        row.addWidget(self.pick, 1); row.addWidget(self.b_set); row.addWidget(self.b_tick); v.addLayout(row)
+        foot = QtWidgets.QWidget(); row = QtWidgets.QHBoxLayout(foot); row.setContentsMargins(0, 0, 0, 0); row.addStretch()
+        b = QtWidgets.QPushButton("Cancel"); b.clicked.connect(self.reject); row.addWidget(b)
+        self.ok = QtWidgets.QPushButton(); self.ok.setObjectName("ok_btn"); self.ok.setDefault(True); self.ok.clicked.connect(self.accept)
+        row.addWidget(self.ok); presentation.foot_buttons(foot); v.addWidget(foot)
+        self.find.textChanged.connect(self._filter)
+        self.view.itemChanged.connect(lambda *_: self._count())
+        self.view.itemSelectionChanged.connect(self._count)
+        self._count()
+        self.resize(780, 600)
+
+    def _items(self):
+        return [self.view.topLevelItem(i) for i in range(self.view.topLevelItemCount())]
+
+    def _filter(self, text):
+        words = text.lower().split()
+        for it in self._items():
+            line = (it.text(0) + " " + it.text(1)).lower()
+            it.setHidden(not all(w in line for w in words))
+
+    def _set(self):
+        for it in self.view.selectedItems():
+            if not it.isHidden():
+                it.setText(1, self.pick.currentText()); it.setText(2, "chosen here")
+                it.setForeground(2, QtGui.QColor("#82c693")); it.setCheckState(0, QtCore.Qt.Checked)
+
+    def _tick(self):
+        for it in self.view.selectedItems():
+            if not it.isHidden() and it.text(1) != "—":
+                it.setCheckState(0, QtCore.Qt.Checked)
+
+    def _count(self):
+        n = len(self.chosen())
+        self.ok.setText(f"Apply to {n} object{'s' if n != 1 else ''}"); self.ok.setEnabled(bool(n))
+        some = bool(self.view.selectedItems())
+        self.b_set.setEnabled(some); self.b_tick.setEnabled(some)
+
+    def chosen(self):
+        return [(self.plan[it.data(0, QtCore.Qt.UserRole)][0], it.text(1)) for it in self._items()
+                if it.checkState(0) == QtCore.Qt.Checked and it.text(1) != "—"]
+
+
 class ShadingTab(QtWidgets.QWidget):
     def __init__(self, dialog, lazy=False):
         """lazy: reads the scene the first time it is shown."""
@@ -163,7 +243,9 @@ class ShadingTab(QtWidgets.QWidget):
         for text, fn, tip in (("New from selection…", self._new_asset, "The selected objects become an asset (a car: all its parts)"),
                               ("Add selection", self._add_sel, "The selected objects join the asset"),
                               ("Remove selection", self._remove_sel, "The selected objects leave the asset"),
-                              ("Select parts", self._select_parts, "Selects the asset's objects in the viewport")):
+                              ("Select parts", self._select_parts, "Selects the asset's objects in the viewport"),
+                              ("Match by name…", self._match, "Another build of the asset, with other names: finds the material of each\n"
+                                                              "selected object by its name, and you review the list before applying")):
             b = QtWidgets.QPushButton(text); b.setToolTip(tip); b.clicked.connect(fn); row.addWidget(b)
         row.addStretch()
         self.b_more = QtWidgets.QToolButton(); self.b_more.setText("Asset")
@@ -854,6 +936,7 @@ class ShadingTab(QtWidgets.QWidget):
                 self.d = R.diff(self.rig, objs, flat, ovr)
                 self._save_shot()
         absent = S.absent_materials(self.rig, {o["id"] for o in objs})
+        own = {o["id"] for o in objs if S.get_tag(o["_node"], S.UP_LOCAL)}
         absent_count = 0
         order = {"changed": 0, "rebuild": 1, "missing": 2, "override": 3, "new": 4, "ok": 5}
         for tree, rows, kind in ((self.t_mat, self.d["materials"], "m"), (self.t_obj, self.d["objects"], "o")):
@@ -876,6 +959,8 @@ class ShadingTab(QtWidgets.QWidget):
                     det="Kept in the master for other shots."
                     if kind=="m":
                         absent_count += 1
+                elif kind=="o" and r["status"]==R.NEW and r["id"] in own:
+                    text,col,det="This shot",C_DIM,f"{r['have'] or '—'}  ·  only here, not published with the asset"
                 elif kind=="o" and r["id"] in (self.rig or {}).get("removed_ids",[]):
                     text,col,det="Local",C_DIM,"Excluded from full publication. Publish this assignment to add it back."
                 it = QtWidgets.QTreeWidgetItem([r["name"], text, det])
@@ -1042,11 +1127,51 @@ class ShadingTab(QtWidgets.QWidget):
         a = self._asset()
         if not (a and names):
             return
-        ok = self._run("Material Editor", lambda: S.edit_material(a, names[0]))
+        ok = self._run("Material Editor", lambda: S.edit_material(a, names[0], self.rig, self.rig_path))
         if ok:
             self.sum_lbl.setText(f"{names[0]} in the Material Editor")
         elif ok is False:
-            self.sum_lbl.setText(f"{names[0]} isn't in this shot — Sync brings it")
+            self.sum_lbl.setText(f"{names[0]} isn't in this shot nor in the published .mat")
+
+    # ── the asset's materials on other objects ──
+    def _apply_to_selection(self, name):
+        self._apply([(n, name) for n in self._selection()])
+
+    def _apply(self, wanted):
+        if self._scene_changed() or self.rig is None:
+            return
+        if not wanted:
+            self._warn("Select the objects in the viewport first."); return
+        log = self._run("Apply material", lambda: S.apply_materials(self.rig, self.rig_path, wanted))
+        if not log:
+            return
+        if self.pinned is None:
+            self.pinned = int(self.rig.get("version", 0)) or None
+        if self.pinned == int(self.rig.get("version", 0)):
+            self._save_shot()
+        self._last_sel = None
+        self._asset_changed()
+        self._report(log, refresh=False)
+
+    def _match(self):
+        if self._scene_changed():
+            return
+        if self.rig is None:
+            self._warn("Pick a published asset first."); return
+        nodes = self._selection()
+        if not nodes:
+            self._warn("Select in the viewport the objects to match (all the parts of the ambulance, for instance)."); return
+        plan = self._run("Match by name", lambda: S.match_plan(self.rig, nodes))
+        if plan is None:
+            return
+        if not plan:
+            self.sum_lbl.setText("The selected objects already have the asset's materials"); return
+        dlg = MatchDialog(self, self.rig, plan)
+        if getattr(self, "_test_match", None) is not None:
+            self._test_match(dlg)
+        elif not (dlg.exec() if hasattr(dlg, "exec") else dlg.exec_()):
+            return
+        self._apply(dlg.chosen())
 
     def _from_viewport(self):
         """Selecting the asset's objects in the viewport selects their rows (and their materials)."""
@@ -1230,12 +1355,18 @@ class ShadingTab(QtWidgets.QWidget):
                           f"{examples}\n\nAlready linked: {linked} of {total}. "
                           f"Unmatched or protected: {total-linked-len(matches)}.\n"
                           "Extra objects stay untouched. Published IDs will be restored on matching objects.")
+                refs = sum(S._xref_node(n) for n in matches.values())
+                if refs:
+                    prompt += (f"\n\n{refs} of them come from an XRef: the material is assigned in this scene. "
+                               "The .max they come from doesn't change.")
                 if not self._ask("Lookdev Rig · Relink & Sync", prompt) or self._scene_changed():
                     return
                 recover = set(matches)
-            elif not linked:
-                self._warn(f"No unique matches for {a}. Check the scene and object names. "
-                           f"Ambiguous or protected: {len(skipped)}. No materials changed.")
+            elif not linked and not S.local_nodes(a, self.rig):
+                self._warn(f"No object of this scene has the name of a part of {a}"
+                           + (f" ({len(skipped)} names are repeated or belong to another asset)" if skipped else "") + ".\n\n"
+                           "Select the objects in the viewport and use Match by name…, or right-click a material › "
+                           "Apply to the selection. No materials changed.")
                 return
         elif not S.asset_nodes(a):
             self._warn("Clear the row selection and use Sync to relink the imported asset first.")
@@ -1314,7 +1445,12 @@ class ShadingTab(QtWidgets.QWidget):
         else:
             a1 = m.addAction("Select in the viewport", self._select_material_objects); a1.setEnabled(bool(rows))
             a2 = m.addAction("Open in the Material Editor", lambda: self._edit_materials([r["name"] for r in rows][:1]))
-            a2.setEnabled(bool(rows) and all(r["status"] != "missing" for r in rows[:1]))
+            a2.setEnabled(bool(rows))
+            m.addSeparator()
+            n = len(self._selection())
+            a3 = m.addAction(f"Apply to the {n} selected object{'s' if n != 1 else ''}" if n else "Apply to the selection",
+                             lambda: self._apply_to_selection(rows[0]["name"]))
+            a3.setEnabled(bool(n and len(rows) == 1 and self.rig and rows[0]["name"] in self.rig["materials"]))
         if getattr(self, "_test_menu", None) is not None:
             self._test_menu = [x.text() for x in m.actions() if x.isEnabled() and x.text()]
             return

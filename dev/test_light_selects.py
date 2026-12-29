@@ -154,3 +154,19 @@ VRAY.gi_on = True; BOXES.clear(); p.take_news()
 assert VRAY.samples == 32 and not p.profile_news.isVisibleTo(p), (VRAY.samples, BOXES)
 assert "24  →  32" in BOXES[0], BOXES
 print("PASS newer version: header notice, their change is marked, one click takes it")
+
+# ── Preview first, Final some day: the shots that took Preview hear about it ──
+RP.publish(ctx, "SOLO", "preview", RP.quality_only(RP.capture(L)), "", 0)
+open_scene("S4000")
+mix.SceneMix(L, root).import_lights("AMB_3100", 1, ["0", "1"])
+ctx["shot"] = "S4000"; VRAY.samples = 11
+RP.sync(L, ctx, {"preview": ["SOLO", 1]})
+p = window(); assert not p.news() and not p.profile_news.isVisibleTo(p)
+VRAY.samples = 50; final = RP.quality_only(RP.capture(L)); VRAY.samples = 11
+RP.publish(ctx, "SOLO", "final", final, "", 0)
+RP.switch(L, {}, "preview", ctx)
+p = window(); assert p.profile_news.text() == "Final v001 available", p.profile_news.text()
+BOXES.clear(); p.take_news()
+assert len(BOXES) == 1 and not p.profile_news.isVisibleTo(p) and L.get_quality() == "preview", BOXES
+RP.switch(L, {}, "final", ctx); assert VRAY.samples == 50
+print("PASS a Final published later is offered to the shots that only had Preview")

@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.13.1
+- Light Rig: a shot that took only Preview from a profile gets the notice when its Final is published, and the other way round.
+
 ## v4.13.0
 - Light Rig: Light Selects travel with the rig. Publish lists them with the lights, and import, update or change version offers the ones the scene lacks. Local lights already in one stay.
 - Light Rig: a rig no longer carries samples, GI or other passes. Those belong to the Preview and Final profiles, which leave Light Selects alone, so shots with different rigs can share a profile.

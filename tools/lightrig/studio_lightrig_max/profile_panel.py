@@ -202,10 +202,10 @@ class ProfilePanel:
         ]
         return out[:12] + ([f"… and {len(out) - 12} more"] if len(out) > 12 else [])
 
-    def sync_profile(self, q, latest=False, keys=None, revert=False):
+    def sync_profile(self, q, latest=False, keys=None, revert=False, ref=None):
         if not self.valid() or self.source_error:
             return
-        refs = dict(self.profile_refs) if q is None else {q: self.profile_refs[q]}
+        refs = dict(self.profile_refs) if q is None else {q: ref or self.profile_refs[q]}
         if latest:
             refs[q] = [refs[q][0], self.profile_boxes[q].itemData(0)]
         lines = [f"{mode.capitalize()}    {n}   v{v:03d}" for mode, (n, v) in refs.items()]
@@ -238,10 +238,12 @@ class ProfilePanel:
         self._run("Sync render profile", go)
 
     def news(self):
-        """[(quality, name, latest)] of the pinned profiles that have a newer version."""
+        """[(quality, name, latest)] this shot can take: newer versions, and the quality its profile didn't have."""
         out = []
         try:
-            for q, (name, v) in P.state(self.S)["pins"].items():
+            pins = P.state(self.S)["pins"]
+            for q in P.MODES if pins else ():
+                name, v = pins.get(q) or (next(iter(pins.values()))[0], 0)
                 numbers = P.versions(self.ctx, name, q)
                 if numbers and numbers[0] > v:
                     out.append((q, name, numbers[0]))
@@ -254,15 +256,15 @@ class ProfilePanel:
         self.profile_news.setVisible(bool(found))
         self.profile_news.setText("  ·  ".join(f"{q.capitalize()} v{v:03d} available" for q, _n, v in found))
         self.profile_news.setToolTip(
-            "\n".join(f"{name} has a newer {q.capitalize()} profile" for q, name, _v in found) + "\nClick to take it"
+            "\n".join(f"{name} · {q.capitalize()} v{v:03d}" for q, name, v in found) + "\nClick to take it"
         )
 
     def take_news(self, *_):
         if not self.valid():
             return
-        for q, _name, _v in self.news():
+        for q, name, v in self.news():
             self._load_sources("current")
-            self.sync_profile(q, latest=True)
+            self.sync_profile(q, ref=[name, v])
         self.show_news()
 
     @staticmethod

@@ -20,6 +20,7 @@ texture map or list of nodes is skipped.
 
 import json
 import os
+import re
 import sys
 import uuid
 
@@ -1182,18 +1183,41 @@ def select_ids(ids):
 # ── clean-up ─────────────────────────────────────────────────────────────────
 def cleanup_plan(rig_name, rig=None, roles=None, key=False):
     """Lights of the scene + the name and layer rig.plan_cleanup gives each (see rig.py). Shift-copies
-    and lights of other rigs are included: the clean-up is for the whole scene."""
-    lights = read_lights()
+    and lights of other rigs are included: the clean-up is for the whole scene. What came with Import rig, or
+    is of another rig, keeps its layer. A rig light with lights linked to it keeps its name: the links go by name."""
+    lights = read_lights(include_mix=True)
     in_rig = {l["id"] for l in (rig or {}).get("lights", [])} if rig else None
     if in_rig is not None:
         # on the master, every light of the scene is (or will be) the rig's
         in_rig |= {d["id"] for d in lights if d["id"] and (not d["rig"] or d["rig"].lower() == R.safe_name(rig_name).lower())}
-    rows = R.plan_cleanup(lights, rig_name, roles=roles, in_rig=in_rig)
+    # a name this tool gave says its role: running it again changes nothing
+    given = {i: m.group(1).lower() for i, m in ((i, re.match(r"LGT_(key|fill|rim|kick|bounce|spec|env|sun|sky|practical|light)(?=_|$)", d["name"], re.I))
+                                                for i, d in enumerate(lights)) if m}
+    rows = R.plan_cleanup(lights, rig_name, roles={**given, **(roles or {})}, in_rig=in_rig)
+    ours = R.safe_name(rig_name).lower() if rig_name else ""
+    planned = [d["_node"] for d in lights]
+    parents = {str(n.parent.name) for n in planned if not _undef(n.parent) and is_light(n.parent)}
+    for r in rows:
+        if lights[r["index"]]["rig"] and r["old_name"] in parents:
+            r["new_name"] = r["old_name"]
+    # names of the lights of a rig that is switched off, and of the ones that keep theirs
+    taken = {str(n.name).casefold() for n in all_light_nodes() if not any(n == p for p in planned)}
+    taken |= {r["new_name"].casefold() for r in rows if r["new_name"] == r["old_name"]}
+    for r in rows:
+        if r["new_name"] != r["old_name"]:
+            name, i = r["new_name"], 1
+            while name.casefold() in taken:
+                i += 1
+                name = "%s_%02d" % (r["base"], i)
+            r["new_name"] = name
+            taken.add(name.casefold())
     base = R.LAYER_PREFIX + (R.safe_name(rig_name) if rig_name else "rig")
     for r in rows:
         d = lights[r["index"]]
         r["_node"] = d["_node"]
-        if d.get("shot_only"):
+        if d["rig"] and d["rig"].lower() != ours:
+            r["new_layer"] = r["old_layer"]
+        elif d.get("shot_only"):
             r["new_layer"] = base + "_shot"
         elif key or in_rig is None:
             r["new_layer"] = base            # the key shot: everything it publishes is the rig's

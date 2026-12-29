@@ -893,6 +893,10 @@ def build(Base, Classic, S, presentation):
             save.setToolTip(
                 "Save evaluated light values, rigs and render settings in a new version. Animation curves stay in the .max."
             )
+            names = self.flat_button("Rename lights…", self.clean_names)
+            names.setToolTip("One name and one layer for every light, from its role: LGT_key_window, LGT_fill_room…\n"
+                             "It shows the new names first, and nothing changes until Apply.")
+            self.foot.addWidget(names)
             self.foot.addWidget(save)
             self.foot.addWidget(self.flat_button("Load shot lighting…", self.load_lighting))
             self.foot.addWidget(self.flat_button("Refresh", self.refresh))
@@ -1604,7 +1608,7 @@ def build(Base, Classic, S, presentation):
                 ("Open rig folder", "_open_folder"),
                 ("Relink scene lights…", "_relink"),
                 ("Clean sync…", "_clean_sync"),
-                ("Clean up names and layers…", "_cleanup"),
+                ("Rename lights…", "_cleanup"),
                 ("Delete published rig…", "_delete_rig"),
             ]:
                 menu.addAction(title).triggered.connect(lambda _, k=key: self.manage(k))
@@ -1676,6 +1680,21 @@ def build(Base, Classic, S, presentation):
                 return True
 
             self._run("Rig", go)
+            msg = self.sum_lbl.text()
+            self.refresh()
+            self.sum_lbl.setText(msg)
+
+        def clean_names(self):
+            """Rename lights, with or without a published rig."""
+            if not self.valid():
+                return
+            if self.cb_rig.count():
+                return self.manage("_cleanup")
+            text, ok = W.QInputDialog.getText(self, "Rename lights", "Rig name, for the layer (e.g. INT_casa_noche):")
+            if not ok or not text.strip() or not self.valid():
+                return
+            self.rig = None
+            self._run("Rename lights", lambda: Classic._cleanup_as(self, text.strip()))
             msg = self.sum_lbl.text()
             self.refresh()
             self.sum_lbl.setText(msg)

@@ -2011,9 +2011,14 @@ class LightRigDialog(StmToolDialog, LightRigRenderControls):
                 return
             name = text.strip()
             self.cb_rig.setCurrentText(name)
+        LightRigDialog._cleanup_as(self, name)
+
+    def _cleanup_as(self, name):
         dlg = LightRigCleanupDialog(self, self.R.safe_name(name))
         dlg.exec() if hasattr(dlg, "exec") else dlg.exec_()
+        said = self.sum_lbl.text()
         self._refresh_diff()
+        self.sum_lbl.setText(said)
 
     def _selected_rows(self):
         return [self.rows[it.data(0, QtCore.Qt.UserRole)] for it in self.tree.selectedItems()]
@@ -2536,9 +2541,9 @@ class LightRigCleanupDialog(StmToolDialog):
     ROLES = ("key", "fill", "rim", "kick", "bounce", "spec", "env", "sun", "sky", "practical", "light")
 
     def __init__(self, parent, rig_name):
-        super().__init__(G_LIGHTRIG, "Light Rig · Clean up",
-                         "One name and one layer for every light, from its role. Run it in the key shot, then "
-                         "Publish: Sync gives every shot the same names and layers.", parent)
+        super().__init__(G_LIGHTRIG, "Rename lights",
+                         "One name and one layer for every light, from its role. Publish version afterwards "
+                         "to keep them in the rig.", parent)
         self.setStyleSheet(self.styleSheet() + LightRigDialog.EXTRA)
         self.lr, self.rig_name, self.roles = parent, rig_name, {}
         self.S, self.R = parent.S, parent.R
@@ -2612,9 +2617,9 @@ class LightRigCleanupDialog(StmToolDialog):
             rt.redrawViews()
         except Exception:
             pass
-        tail = "Publish so every shot gets them." if self.lr.mode == "key" else \
+        tail = "Publish version to keep the names in the rig." if self.lr.mode == "key" or hasattr(self.lr, "model") else \
             "Shot mode: the new names stay as this shot's overrides (Key shot + Publish to give them to every shot)."
-        self.lr.sum_lbl.setText(f"Clean up: {renamed} renamed, {moved} moved to their layer. {tail}")
+        self.lr.sum_lbl.setText(f"{renamed} light{'s' if renamed != 1 else ''} renamed, {moved} moved to their layer. {tail}")
         self.close()
 
 

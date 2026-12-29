@@ -4,6 +4,7 @@
 - TOOLS ▾: Light Rig, Lookdev Rig and Cache Rig are no longer listed on their own: they are the Lights, Shading and Caches tabs of Shot Rig. A button on the bar for any of them now opens Shot Rig.
 - TOOLS ▾: Shot Rig, Render Passes and Preflight are together in Shot.
 - Preflight opens the caches in Shot Rig.
+- Shot Rig › Lights: **Rename lights…** is a button again (it was only in the right click on the rig). It works before publishing a rig too, and with lights brought by Import rig, which it used to skip. Those keep their layer. A new name is a change of the shot until the rig is published.
 
 ## v4.17.0
 - Shot Rig remembers the width of the columns of every list, and which folders were left open or closed.

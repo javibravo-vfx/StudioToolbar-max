@@ -1241,6 +1241,7 @@ class SceneMix:
             if {handle(s, n) for n in s.scene_light_nodes()} != set(self.live):
                 raise ValueError("Lights changed. Refresh before publishing.")
             version = versions.next_version(R, self.root, name)
+            names = {d["id"]: d["name"] for d in new["lights"]}
             for uid, lid in mapped.items():
                 r = self.rows[uid]
                 n = self.assert_live(r)
@@ -1248,7 +1249,10 @@ class SceneMix:
                     s.move_to_layer(n, rig_layer(name))
                 if r["gid"]:
                     if r["rig"] == name:
-                        data["groups"][r["gid"]]["items"][uid]["version"] = version
+                        item = data["groups"][r["gid"]]["items"][uid]
+                        item["version"] = version
+                        if names.get(lid) == r["here"]["name"]:
+                            item["alias"] = names[lid]              # a new name that was published is the rig's
                         self.tag(n, r["gid"], uid, version)
                 elif r["status"] == LOCAL or r["rig"] == name:
                     s.set_tag(n, s.UP_ID, lid)

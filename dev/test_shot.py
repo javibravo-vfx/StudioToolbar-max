@@ -234,6 +234,25 @@ check("columns as they were left", (d.view.columnWidth(0), d.light.list.columnWi
 check("folders as they were left", not heads()[2].isExpanded() and heads()[0].isExpanded()); d.go("Render"); pump(); check("also in Render", not tops()["Size"].isExpanded())
 d.go("Shot"); heads()[2].setExpanded(True); pump()
 
+# ── Rename lights: a button of Lights ──
+d.go("Lights"); pump(); grab(d, "rename_button")
+said = []
+def shown(dlg): said.append([(r["old_name"], r["new_name"]) for r in dlg.rows]); grab(dlg, "rename"); dlg._apply()
+stm.LightRigCleanupDialog.exec = shown
+b = next((b for b in d.light.findChildren(QtWidgets.QPushButton) if b.text() == "Rename lights…"), None)
+check("Rename lights is a visible button", b is not None and b.isVisible())
+rigs = lambda: {k: (r["rig"], r["here"]) for k, r in d.light.model.rows.items()}
+was = rigs(); b.click(); pump()
+check("Rename lights: every light named", said and said[0] and {str(n.name) for n in L.all_light_nodes()} >= {x[1] for x in said[0]} and "renamed" in d.light.sum_lbl.text(), (said, d.light.sum_lbl.text()))
+check("Rename lights: they stay in their rig", rigs().keys() == was.keys() and all(rigs()[k][0] == was[k][0] and rigs()[k][1] for k in was) and not any(r.get("error") for r in d.light.model.rows.values()), (was, rigs()))
+m = d.light.model; names = {str(n.name) for n in nodes if L.is_light(n)}
+check("Rename lights: a change of the shot, until it is published", all(R.NAME in r["keys"] for r in m.managed()), [(r["name"], r["keys"]) for r in m.managed()])
+v = m.latest(RIG); new, mapped = m.publication(RIG, list(m.managed()), "ERSO_5027_3100"); m.commit_publication(new, mapped); d.light.refresh(); m = d.light.model
+check("Rename lights: published with the new names", m.latest(RIG) == v + 1 and {l["name"] for l in m.library(RIG, v + 1).values()} >= names, (names, [l["name"] for l in m.library(RIG, m.latest(RIG)).values()]))
+check("Rename lights: and nothing pending after", not any(R.NAME in r["keys"] for r in m.managed()), [(r["name"], r["keys"]) for r in m.managed()])
+b.click(); check("Rename lights: twice changes nothing", all(a == z for a, z in said[-1]), said[-1])
+d.go("Shot"); pump()
+
 # ── another scene, and a tool that fails ──
 stm.rt.maxFileName = "other.max"; L.rt.maxFileName = "other.max"; scan.clear(); d._back()
 check("another scene: read again", not [r for r in d.rows if r["part"] == "Caches" and r["name"] != "No caches"])

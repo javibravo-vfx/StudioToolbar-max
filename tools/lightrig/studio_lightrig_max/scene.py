@@ -771,6 +771,8 @@ def fork_rig(root, projects, name, shot, preview, project=None, collect=None):
                         entry["enabled"] = saved.get("enabled",entry["enabled"])
                 scene_render = RR.look_with(scene_render,snap,[k for k in snap if k.startswith(RR.RP)])
             render = RR.rig_render_from_scene(scene_render,project)
+            # lights and their Light Selects: samples, GI and the other passes are the render profile's
+            render = dict(render, renderer={}, passes=[dict(p,enabled=True) for p in render["passes"] if RR.is_light_pass(p)])
             rig = R.new_rig(name,rows,source=src,units=units(),render=render)
             record_links(rig,rows)
             rig["version"] = 1

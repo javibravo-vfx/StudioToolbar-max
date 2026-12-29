@@ -6,7 +6,7 @@ from contextlib import contextmanager, nullcontext
 
 from studio_lighting import rig as R
 
-from . import changes, versions
+from . import changes, selects, versions
 
 versions.install(R)        # retired versions are out of every list and every "latest"
 
@@ -1208,9 +1208,12 @@ class SceneMix:
             raise ValueError("Rename duplicate lights before publishing.")
         new["source"] = dict(new.get("source") or {}, piece_from=shot)
         new["note"] = "From " + shot
+        valid = {d["id"] for d in new["lights"]}
+        if picks is not None:
+            new["render"] = selects.build(self, base, mapped, valid, picks.get("selects", ()), picks.get("drop", ()))
+            return new, mapped
         if render is not None:
             new["render"] = copy.deepcopy(render)
-        valid = {d["id"] for d in new["lights"]}
         lookup = {}
         for r in self.rows.values():
             if r["here"] and r["here"]["id"]:

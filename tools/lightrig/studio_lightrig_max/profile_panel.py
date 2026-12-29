@@ -4,7 +4,7 @@ try:
     from PySide6 import QtWidgets as W
 except ImportError:
     from PySide2 import QtWidgets as W
-from . import render_profiles as P
+from . import changes, render_profiles as P
 
 
 class ProfilePanel:
@@ -109,6 +109,7 @@ class ProfilePanel:
                 self.profile_frame = d["frame"]
                 box.setToolTip(f"{d['shot']} · {d['author']} · {d['saved']}\n{d['note']}")
         self.motion_state()
+        self.show_news()
 
     def motion_state(self):
         key, on = P.motion(self.S)
@@ -185,6 +186,22 @@ class ProfilePanel:
         if not self.source_error and self.managed() and self.profile_refs:
             self.sync_profile(None)
 
+    def brings(self, q, ref):
+        """What a version would change here, in words."""
+        if q != self._quality():
+            return []
+        try:
+            kept = set(self.S.get_render_overrides() or [])
+            diff = P.changes(self.S, P.load(self.ctx, q, ref)["frame"], P.quality_only(P.capture(self.S)))
+        except (OSError, ValueError, TypeError):
+            return []
+        out = [
+            f"{self.RR.label(k)}:  {self.setting_text(k, a)}  →  {self.setting_text(k, b)}"
+            for k, a, b, _t in diff
+            if k not in kept and b is not None
+        ]
+        return out[:12] + ([f"… and {len(out) - 12} more"] if len(out) > 12 else [])
+
     def sync_profile(self, q, latest=False, keys=None, revert=False):
         if not self.valid() or self.source_error:
             return
@@ -192,8 +209,10 @@ class ProfilePanel:
         if latest:
             refs[q] = [refs[q][0], self.profile_boxes[q].itemData(0)]
         lines = [f"{mode.capitalize()}    {n}   v{v:03d}" for mode, (n, v) in refs.items()]
+        brings = [] if q is None or keys or revert else self.brings(q, refs[q])
         msg = (
             "\n".join(lines)
+            + ("\n\n" + "\n".join(brings) if brings else "")
             + "\n\n"
             + (
                 "Restore selected settings?"
@@ -218,56 +237,150 @@ class ProfilePanel:
 
         self._run("Sync render profile", go)
 
+    def news(self):
+        """[(quality, name, latest)] of the pinned profiles that have a newer version."""
+        out = []
+        try:
+            for q, (name, v) in P.state(self.S)["pins"].items():
+                numbers = P.versions(self.ctx, name, q)
+                if numbers and numbers[0] > v:
+                    out.append((q, name, numbers[0]))
+        except (OSError, ValueError, TypeError):
+            pass
+        return sorted(out)
+
+    def show_news(self):
+        found = self.news() if self.ctx else []
+        self.profile_news.setVisible(bool(found))
+        self.profile_news.setText("  ·  ".join(f"{q.capitalize()} v{v:03d} available" for q, _n, v in found))
+        self.profile_news.setToolTip(
+            "\n".join(f"{name} has a newer {q.capitalize()} profile" for q, name, _v in found) + "\nClick to take it"
+        )
+
+    def take_news(self, *_):
+        if not self.valid():
+            return
+        for q, _name, _v in self.news():
+            self._load_sources("current")
+            self.sync_profile(q, latest=True)
+        self.show_news()
+
+    @staticmethod
+    def setting_text(key, value):
+        if value is None:
+            return "—"
+        if key == "res":
+            return "%d × %d" % tuple(value[:2])
+        if isinstance(value, dict) and "enabled" in value:
+            return "on" if value["enabled"] else "off"
+        return changes.brief(value)
+
+    def setting_lines(self, diff):
+        """(new, changed, removed) entries for the list."""
+        kept = set(self.S.get_render_overrides() or [])
+        new, changed, removed = [], [], []
+        for key, old, now, theirs in diff:
+            mine = key in kept
+            e = dict(
+                name=self.RR.label(key),
+                old=self.setting_text(key, old),
+                new=self.setting_text(key, now),
+                data=(key, theirs),
+                checked=not theirs and not mine and now is not None,
+                note="Newer in the profile" if theirs else "Kept as this shot's" if mine else "",
+            )
+            if old is not None and now is not None and e["old"] == e["new"]:
+                e["new"] += "  ·  other settings"
+            if now is None:
+                e["note"] = e["note"] or "Not in this scene"
+            (new if old is None else removed if now is None else changed).append(e)
+        return new, changed, removed
+
     def publish_profile(self, q):
         if not self.valid() or q != self._quality() or self.source_error:
             return
-        ctx = self.ctx
-        dlg = W.QDialog(self)
-        dlg.setWindowTitle("Publish " + q.capitalize() + " settings")
-        layout = W.QFormLayout(dlg)
-        box = W.QComboBox()
-        box.setEditable(True)
-        box.addItems(P.names(ctx)[0])
-        pins = P.state(self.S)["pins"]
+        from . import panel
+
+        ctx, S = self.ctx, self.S
+        pins = P.state(S)["pins"]
         ref = self.profile_refs.get(q) or pins.get(q) or next(iter(pins.values()), None)
         key = self.render_source.currentData() or ""
-        guess = key[len(P.PREFIX) :] if key.startswith(P.PREFIX) else ref[0] if ref else ctx["shot"]
-        box.setEditText(guess)
-        layout.addRow("Profile", box)
+        known = P.names(ctx)[0]
+        guess = (
+            key[len(P.PREFIX) :] if key.startswith(P.PREFIX) else ref[0] if ref
+            else known[0] if known else str(ctx.get("seq") or ctx["shot"])
+        )
+        frame = self._run("Read settings", lambda: P.quality_only(P.capture(S)))
+        if not frame:
+            return
+        now = {}
+
+        def button(n):
+            text = f"Publish v{now.get('v', 0) + 1:03d}"
+            return text + (f"  ·  {n} change{'' if n == 1 else 's'}" if now.get("v") else "")
+
+        dlg = panel.ChangesDialog(
+            self,
+            f"Publish {q.capitalize()} settings",
+            "Ticked: goes into the profile, for every shot that uses it. Unticked: the profile stays as it is, and "
+            "this shot keeps its own value. Light Selects aren't here: they go with the rig.",
+            ["Setting", "In the profile", "In this scene", ""],
+            [],
+            "Publish",
+            [("Tick all", lambda e: True), ("Untick all", lambda e: False)],
+            count=button,
+        )
+        form = W.QHBoxLayout()
+        box = W.QComboBox()
+        box.setEditable(True)
+        box.setMinimumWidth(200)
+        box.addItems(known)
+        note = W.QLineEdit()
+        note.setPlaceholderText("Comment: what you changed and why")
         version = W.QLabel()
-        layout.addRow("Next version", version)
-        expected = {}
+        for w in (W.QLabel("Profile"), box, version):
+            form.addWidget(w)
+        form.addWidget(note, 1)
+        dlg.layout().insertLayout(0, form)
+        dlg.profile, dlg.note = box, note
 
         def changed(name):
+            now.clear()
+            sections = []
             try:
-                n = next(iter(P.versions(ctx, name, q)), 0)
-                expected[name] = n
-                version.setText(f"v{n+1:03d}   ·   {ctx['shot']}")
+                n = next(iter(P.versions(ctx, P.component(name), q)), 0)
+                if n:
+                    pin = pins.get(q)
+                    took = P.load(ctx, q, pin)["frame"] if pin and pin[0] == name and pin[1] < n else None
+                    diff = P.changes(S, frame, P.load(ctx, q, [name, n])["frame"], took)
+                    new, other, gone = self.setting_lines(diff)
+                    sections = [("Changed", "changed", other), ("New", "new", new), ("Not in this scene", "removed", gone)]
+                now["v"] = n
+                version.setText(f"v{n:03d}  →  v{n + 1:03d}" if n else "New profile  ·  v001")
             except (OSError, ValueError):
-                version.setText("Invalid name")
+                version.setText("Not available")
+            dlg.need = bool(now.get("v"))
+            dlg.fill(sections)
+            dlg.tally()
+            if "v" not in now:
+                dlg.ok.setEnabled(False)
 
+        box.setEditText(guess)
         box.currentTextChanged.connect(changed)
         changed(guess)
-        note = W.QLineEdit()
-        layout.addRow("Comment", note)
-        layout.addRow(
-            W.QLabel(
-                "Publish current settings, including local edits and passes.\nPrevious versions remain available."
-            )
-        )
-        buttons = W.QDialogButtonBox(W.QDialogButtonBox.Ok | W.QDialogButtonBox.Cancel)
-        buttons.accepted.connect(dlg.accept)
-        buttons.rejected.connect(dlg.reject)
-        layout.addRow(buttons)
-        dlg.resize(460, dlg.sizeHint().height())
-        if not (dlg.exec() if hasattr(dlg, "exec") else dlg.exec_()) or not self.valid():
+        self.changes = dlg
+        if not panel.run_dialog(dlg) or not self.valid():
             return
+        off = dlg.ticked(False)
 
         def go():
             name = P.component(box.currentText())
-            name, v = P.publish_live(self.S, ctx, name, note.text(), expected[name])
+            here = self.RR.flat(frame["render"])
+            local = [k for k, theirs in off if not theirs and k in here]
+            name, v = P.publish_live(S, ctx, name, note.text(), now["v"], [k for k, _t in off], local)
             self._load_sources("current")
             self._save_shot()
+            self.show_news()
             self.sum_lbl.setText(f"Published {name} · {q.capitalize()} v{v:03d}. Save the .max.")
 
         self._run("Publish render profile", go)

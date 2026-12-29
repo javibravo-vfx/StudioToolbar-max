@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.13.0
+- Light Rig: Light Selects travel with the rig. Publish lists them with the lights, and import, update or change version offers the ones the scene lacks. Local lights already in one stay.
+- Light Rig: a rig no longer carries samples, GI or other passes. Those belong to the Preview and Final profiles, which leave Light Selects alone, so shots with different rigs can share a profile.
+- Light Rig: publishing a profile lists each setting that changed, with a tick, and has a comment. Unticked ones stay as this shot's. What a newer version changed is marked and starts unticked.
+- Light Rig: a notice next to Preview and Final when the profile has a newer version. Click to see what it changes and take it.
+
 ## v4.12.0
 - Light Rig: Publish shows what is new, what changed and what leaves the rig, light by light, with a tick on each. In another shot's rig it warns, leaves the values that differ unticked and offers a rig of its own. The render settings are an option.
 - Light Rig: publishing no longer asks to update first. What a newer version changed is marked and starts unticked. Keep mine publishes this scene's values.

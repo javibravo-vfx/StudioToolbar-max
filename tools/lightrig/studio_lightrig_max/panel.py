@@ -7,7 +7,7 @@ try:
     from PySide6 import QtCore, QtGui, QtWidgets as W
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets as W
-from . import changes, mix, snapshots, versions, render_profiles as P
+from . import changes, mix, selects, snapshots, versions, render_profiles as P
 from .profile_panel import ProfilePanel
 
 Qt = QtCore.Qt
@@ -274,29 +274,7 @@ class ChangesDialog(W.QDialog):
         self.view.setSelectionMode(W.QAbstractItemView.NoSelection)
         self.view.setFocusPolicy(Qt.NoFocus)
         box.addWidget(self.view, 1)
-        self.leaves = []
-        bold = QtGui.QFont(self.font())
-        bold.setBold(True)
-        for name, color, entries in sections:
-            if not entries:
-                continue
-            head = W.QTreeWidgetItem([f"{name}  ({len(entries)})", "", "", ""])
-            head.setFont(0, bold)
-            head.setForeground(0, QtGui.QColor(self.COLORS[color]))
-            head.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
-            self.view.addTopLevelItem(head)
-            for e in entries:
-                item = self.leaf(head, e["name"], "", "", e.get("note", ""))
-                lines = e.get("lines")
-                if lines:
-                    item.setFlags(item.flags() | Qt.ItemIsAutoTristate)
-                    for ln in lines:
-                        sub = self.leaf(item, ln["text"], ln["old"], ln["new"], ln.get("note", ""))
-                        self.tick(sub, ln)
-                else:
-                    self.tick(item, e)
-                item.setExpanded(True)
-            head.setExpanded(True)
+        self.fill(sections)
         self.presets = W.QHBoxLayout()
         self.presets.addStretch()
         box.addLayout(self.presets)
@@ -313,6 +291,34 @@ class ChangesDialog(W.QDialog):
         self.view.itemChanged.connect(self.tally)
         self.tally()
         self.resize(880, 560)
+
+    def fill(self, sections):
+        self.view.blockSignals(True)
+        self.view.clear()
+        self.leaves = []
+        bold = QtGui.QFont(self.font())
+        bold.setBold(True)
+        for name, color, entries in sections:
+            if not entries:
+                continue
+            head = W.QTreeWidgetItem([f"{name}  ({len(entries)})", "", "", ""])
+            head.setFont(0, bold)
+            head.setForeground(0, QtGui.QColor(self.COLORS[color]))
+            head.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
+            self.view.addTopLevelItem(head)
+            for e in entries:
+                item = self.leaf(head, e["name"], e.get("old", ""), e.get("new", ""), e.get("note", ""))
+                lines = e.get("lines")
+                if lines:
+                    item.setFlags(item.flags() | Qt.ItemIsAutoTristate)
+                    for ln in lines:
+                        sub = self.leaf(item, ln["text"], ln["old"], ln["new"], ln.get("note", ""))
+                        self.tick(sub, ln)
+                else:
+                    self.tick(item, e)
+                item.setExpanded(True)
+            head.setExpanded(True)
+        self.view.blockSignals(False)
 
     def leaf(self, parent, *text):
         item = W.QTreeWidgetItem(list(text))
@@ -354,10 +360,11 @@ def value_line(key, old, new, checked, data, note=""):
     return dict(text=changes.label(key), old=old, new=new, checked=checked, data=data, note=note)
 
 
-def ask_publish(parent, model, name, rows, full, shot, can_render, new_rig=None):
+def ask_publish(parent, model, name, rows, full, shot, new_rig=None):
     """What goes into the next version. None: cancelled. "new": make a rig for this shot instead.
-    Else (picks for mix.publication, publish the render settings too)."""
+    Else the picks for mix.publication."""
     version, plan = changes.publish_plan(model, name, rows, full)
+    lists = selects.publish_plan(model, name, rows, full, changes.link)
     number = versions.next_version(model.S.R, model.root, name)
     owner = changes.owner(model, name)
     foreign = bool(owner and shot and owner.casefold() != shot.casefold())
@@ -378,16 +385,20 @@ def ask_publish(parent, model, name, rows, full, shot, can_render, new_rig=None)
     dlg = ChangesDialog(
         parent, f"Publish  {name}  →  v{number:03d}",
         f"Compared with v{version:03d}. Ticked: goes into the new version. Unticked: the rig stays as it is, and this "
-        "scene keeps its own value." if plan else f"The lights are the same as in v{version:03d}.",
+        "scene keeps its own value." if plan or lists else f"The lights are the same as in v{version:03d}.",
         ["Light", f"In the rig (v{version:03d})", "In this scene", ""],
-        [("New lights", "new", new), ("Changed", "changed", changed), ("Taken out of the rig", "removed", removed)],
+        [("New lights", "new", new), ("Changed", "changed", changed), ("Taken out of the rig", "removed", removed),
+         ("Light Selects", "idle", [
+             dict(name=e["name"], old=", ".join(e["old"]) or "—", new=", ".join(e["new"]) or "—",
+                  checked=e["kind"] == "new" or not foreign, data=("select", e["name"], e["kind"]),
+                  note={"new": "New", "removed": "Not in this scene"}.get(e["kind"], "Other lights"))
+             for e in lists])],
         "Publish", [("Tick all", lambda e: True), ("Untick all", lambda e: False),
-                    ("Only new lights", lambda e: e["data"][0] == "new")] if plan else (),
-        banner, ("Also publish the render settings of this scene", can_render and not foreign) if can_render else None,
-        lambda n: f"Publish v{number:03d}  ·  {n} change{'' if n == 1 else 's'}")
+                    ("Only new lights", lambda e: "new" in (e["data"][0], e["data"][2]))] if plan or lists else (),
+        banner, None, lambda n: f"Publish v{number:03d}  ·  {n} change{'' if n == 1 else 's'}")
     result = {}
     if any(theirs for e in plan if e["kind"] == "changed" for _a, _b, theirs in e["keys"].values()):
-        dlg.add_preset("Keep mine", lambda e: e["data"][0] != "removed")
+        dlg.add_preset("Keep mine", lambda e: "removed" not in (e["data"][0], e["data"][2]))
     if foreign and new_rig:
         btn = W.QPushButton("Save as new rig…")
         btn.setToolTip("A rig of its own for " + shot)
@@ -401,8 +412,27 @@ def ask_publish(parent, model, name, rows, full, shot, can_render, new_rig=None)
     for kind, uid, key in off:
         if kind == "changed":
             keep.setdefault(uid, set()).add(key)
-    picks = dict(skip={u for k, u, _ in off if k == "new"}, keep=keep, retain=[u for k, u, _ in off if k == "removed"])
-    return picks, bool(dlg.extra and dlg.extra.isChecked())
+    on = [d for d in dlg.ticked() if d[0] == "select"]
+    return dict(skip={u for k, u, _ in off if k == "new"}, keep=keep, retain=[u for k, u, _ in off if k == "removed"],
+                selects=[n for _s, n, k in on if k != "removed"], drop={n for _s, n, k in on if k == "removed"})
+
+
+def ask_selects(parent, items):
+    """Which of the rig's Light Selects to bring to the scene. Returns the ones chosen."""
+    def section(new):
+        return [dict(name=i["name"], old=", ".join(i["names"]), checked=True, data=i) for i in items if i["new"] == new]
+
+    dlg = ChangesDialog(
+        parent, "Light Selects of the rig",
+        "The rig has these Light Selects, and this scene lacks them or some of their lights.",
+        ["Light Select", "Lights to add", "", ""],
+        [("New render elements", "new", section(True)), ("Lights missing in the scene's", "changed", section(False))],
+        "Add", count=lambda n: f"Add  ·  {n}")
+    dlg.view.setColumnHidden(2, True)
+    dlg.view.setColumnWidth(1, 380)
+    dlg.resize(820, 400)
+    parent.changes = dlg
+    return dlg.ticked() if run_dialog(dlg) else []
 
 
 def ask_updates(parent, model, rows=None):
@@ -670,7 +700,12 @@ def build(Base, Classic, S, presentation):
             self.mb_button.setObjectName("seg")
             self.mb_button.setCheckable(True)
             self.mb_button.clicked.connect(self.toggle_mb)
-            line(head, self.shot, None, self.btn_prev, self.btn_final, self.chk_pv_passes, self.mb_button)
+            self.profile_news = W.QPushButton()
+            self.profile_news.setStyleSheet(
+                "QPushButton {color:#efb75a; border:1px solid #8a6a2c; border-radius:3px; padding:4px 10px;}")
+            self.profile_news.clicked.connect(self.take_news)
+            self.profile_news.hide()
+            line(head, self.shot, None, self.profile_news, self.btn_prev, self.btn_final, self.chk_pv_passes, self.mb_button)
             self.quality_lbl = self._hint("")
             head.addWidget(self.quality_lbl)
             self.tabs = W.QTabWidget()
@@ -980,6 +1015,17 @@ def build(Base, Classic, S, presentation):
 
         def check_lists(self, log):
             """After lights were recreated, removed or added: tells what the Light Selects need."""
+            log = list(log or [])
+            items = selects.missing(self.model) if self.model else []
+            items = ask_selects(self, items) if items else []
+            if items:
+                note = self.sum_lbl.text()
+                more = self._run("Light Selects", lambda: self._as_final(lambda: selects.create(S, items)))
+                error = self.sum_lbl.text() if more is None else ""
+                done = {i["name"] for i in items} if more is not None else set()
+                log = [x for x in log if x.split(" has ")[0] not in done] + list(more or [])
+                self.refresh()
+                self.sum_lbl.setText(error or note)
             missing = S.unlisted_lights()
             if missing:
                 self.sum_lbl.setText(self.sum_lbl.text() + "   In no Light Select: " + ", ".join(missing[:4])
@@ -1345,11 +1391,6 @@ def build(Base, Classic, S, presentation):
             if not keys:
                 return
             menu = W.QMenu(self)
-            publishable = [k for k in keys if k != self.RR.RES]
-            if publishable and not self.managed():
-                menu.addAction("Publish settings to rig…").triggered.connect(
-                    lambda: self.publish(keys=publishable)
-                )
             menu.addAction("Keep as this shot's").triggered.connect(self._keep_render)
             menu.addAction("Revert selected…").triggered.connect(lambda: self._apply_render(True))
             scene = self.RR.flat(S.read_render())
@@ -1559,10 +1600,10 @@ def build(Base, Classic, S, presentation):
             self.refresh()
             self.sum_lbl.setText(msg)
 
-        def publish(self, rows=None, keys=None):
+        def publish(self, rows=None):
             if not self.valid() or not self.ctx:
                 return
-            full = rows is None and keys is None
+            full = rows is None
             if full:
                 self.refresh()
                 if not self.valid():
@@ -1571,46 +1612,17 @@ def build(Base, Classic, S, presentation):
             rows = list(model.rows.values()) if full else rows or []
             sources = {r["rig"] for r in rows if r["gid"] or r["status"] == "Classic"}
             preferred = model.active_name() if full else next(iter(sources)) if len(sources) == 1 else ""
-            if keys and self.rig:
-                preferred = self.rig["name"]
             name = self.destination("Publish version", preferred)
             if not name:
                 return
 
             def go():
-                render = None
-                if keys:
-                    base = self.R.load_rig(self.R.latest(self.root, name)[1])
-                    sc = self._as_final(lambda: self.RR.flat(S.read_render()))
-                    render = self.RR.look_with(base.get("render"), sc, keys)
-                elif full and not P.state(S)["pins"]:
-                    render = self._as_final(
-                        lambda: self.RR.rig_render_from_scene(S.read_render(), self.project)
-                    )
-                if keys:
-                    new, mapping = model.publication(name, rows, self.ctx["shot"], render, full)
-                    if (
-                        W.QMessageBox.question(
-                            self,
-                            "Publish version",
-                            f"{name}   →   v{versions.next_version(self.R, self.root, name):03d}\nUpdate selected settings only\n"
-                            f"{len(keys)} selected settings\nEarlier versions stay available.",
-                            W.QMessageBox.Yes | W.QMessageBox.Cancel,
-                            W.QMessageBox.Cancel,
-                        )
-                        != W.QMessageBox.Yes
-                        or not self.valid()
-                    ):
-                        return
-                else:
-                    answer = ask_publish(self, model, name, rows, full, self.ctx["shot"], render is not None, True)
-                    if answer == "new":
-                        return "new"
-                    if not answer or not self.valid():
-                        return
-                    picks, with_render = answer
-                    new, mapping = model.publication(
-                        name, rows, self.ctx["shot"], render if with_render else None, full, picks)
+                answer = ask_publish(self, model, name, rows, full, self.ctx["shot"], True)
+                if answer == "new":
+                    return "new"
+                if not answer or not self.valid():
+                    return
+                new, mapping = model.publication(name, rows, self.ctx["shot"], None, full, answer)
                 new, log = self._collect_data(new)
                 version, _ = model.commit_publication(new, mapping)
                 self.refresh()
@@ -2064,7 +2076,10 @@ def build(Base, Classic, S, presentation):
             model = self.model
             rows = rows or []
 
+            imported = False
+
             def execute():
+                nonlocal imported
                 if action == "select":
                     self.select_nodes(rows)
                     return False
@@ -2075,6 +2090,7 @@ def build(Base, Classic, S, presentation):
                     name, v, ids, muted = result
                     if action == "import":
                         model.import_lights(name, v, ids, muted)
+                        imported = True
                         self.scope.setCurrentIndex(0)
                         self.status.setCurrentIndex(0)
                         self.search.clear()
@@ -2143,7 +2159,7 @@ def build(Base, Classic, S, presentation):
             elif result:
                 self.refresh()
                 self.sum_lbl.setText("Applied to this scene. Save the .max file to keep changes.")
-                if isinstance(result, dict):
-                    self.check_lists(result["lists"])
+                if isinstance(result, dict) or imported:
+                    self.check_lists(result["lists"] if isinstance(result, dict) else [])
 
     return Panel

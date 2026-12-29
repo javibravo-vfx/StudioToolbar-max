@@ -113,7 +113,68 @@ def load(ctx, mode, ref):
     d = json.loads(f.read_text(encoding="utf8"))
     if (d["name"], d["mode"], d["version"]) != (name, mode, v):
         raise ValueError("Mismatched render publication: " + str(f))
+    d["frame"] = quality_only(d["frame"])
     return d
+
+
+# ── a profile is quality only: Light Selects list lights, so they belong to the rig ──
+def light_pass(p):
+    return "lightselect" in str(p.get("class", "")).lower() or "lights" in (p.get("props") or {})
+
+
+def quality_only(frame):
+    out = copy.deepcopy(frame)
+    out["render"]["passes"] = [p for p in out["render"].get("passes", []) if not light_pass(p)]
+    out["refs"] = {}
+    return out
+
+
+def with_own_lights(frame, live, prior=None):
+    """The frame plus the Light Selects the scene has now, on or off as they were in that quality."""
+    out = quality_only(frame)
+    was = {p["name"]: p["enabled"] for p in (prior or frame)["render"].get("passes", []) if light_pass(p)}
+    own = [copy.deepcopy(p) for p in live["render"].get("passes", []) if light_pass(p)]
+    out["render"]["passes"] += [dict(p, enabled=was.get(p["name"], p["enabled"])) for p in own]
+    out["refs"] = copy.deepcopy(live.get("refs", {}))
+    return out
+
+
+def changes(s, frame, base, pinned=None):
+    """[(key, value in base, value here, theirs)]. theirs: this shot has it as in the version it took, and a newer
+    version changed it."""
+    rr = s.RR
+    a, b = rr.flat(base["render"]), rr.flat(frame["render"])
+    c = rr.flat(pinned["render"]) if pinned else None
+    if s.overscan_camera():
+        a.pop(rr.RES, None), b.pop(rr.RES, None)
+    out = []
+    for k in sorted(set(a) | set(b)):
+        if k in a and k in b and not rr.differs(k, a[k], b[k]):
+            continue
+        same = c is not None and (k in c) == (k in b) and (k not in b or not rr.differs(k, c[k], b[k]))
+        out.append((k, a.get(k), b.get(k), same))
+    return out
+
+
+def merged(s, frame, base, keep):
+    """The frame with the keys of keep as they are in base."""
+    rr = s.RR
+    out = copy.deepcopy(frame)
+    a, r = rr.flat(base["render"]), out["render"]
+    for k in keep:
+        if k == rr.RES:
+            r["resolution"] = copy.deepcopy(a.get(k, r.get("resolution")))
+        elif k.startswith(rr.RP):
+            name = k[len(rr.RP):]
+            r["renderer"].pop(name, None)
+            if k in a:
+                r["renderer"][name] = copy.deepcopy(a[k])
+        else:
+            name = k[len(rr.PP):]
+            r["passes"] = [p for p in r["passes"] if p["name"] != name]
+            if k in a:
+                r["passes"].append(dict(copy.deepcopy(a[k]), name=name))
+    return out
 
 
 def publish(ctx, name, mode, frame, note, expected):
@@ -385,6 +446,8 @@ def switch(s, project, mode, ctx):
     data["keep"][old] = s.get_render_overrides()
     if not incoming and mode in data["pins"]:
         incoming = load(ctx, mode, data["pins"][mode])["frame"]
+    if incoming:
+        incoming = with_own_lights(incoming, current)
     if mode == "preview":
         s.to_preview(project)
     else:
@@ -413,6 +476,9 @@ def sync(s, ctx, refs, keys=None, revert=False):
     mode = s.get_quality()
     frames = {q: load(ctx, q, ref)["frame"] for q, ref in refs.items()}
     remember_final(s, data)
+    live = capture(s)
+    frames = {q: with_own_lights(f, live, data.get("parked", {}).get(q) if q != mode else live) for q, f in frames.items()}
+    own = {s.RR.PP + p["name"] for p in live["render"]["passes"] if light_pass(p)}
     if not frames:
         raise ValueError("No published settings for this source.")
     if keys and data["pins"].get(mode) != refs.get(mode):
@@ -427,7 +493,7 @@ def sync(s, ctx, refs, keys=None, revert=False):
     count = 0
     for q in sorted(frames, key=lambda item: item == mode):
         frame = frames[q]
-        old = data.get("owned", {}).get(q, [])
+        old = [k for k in data.get("owned", {}).get(q, []) if k not in own]
         local = None if revert else data["mb"].get(q)
         if q == mode:
             count = apply(s, frame, q, keep, local, keys, old)
@@ -460,22 +526,28 @@ def sync(s, ctx, refs, keys=None, revert=False):
             data.setdefault("parked", {})[q] = frame
         if not keys:
             data["pins"][q] = refs[q]
-            data.setdefault("owned", {})[q] = [s.RR.PP + p["name"] for p in frame["render"]["passes"]]
+            data.setdefault("owned", {})[q] = [
+                s.RR.PP + p["name"] for p in frame["render"]["passes"] if not light_pass(p)
+            ]
     commit(s, ctx, data)
     return count
 
 
-def publish_live(s, ctx, name, note, expected):
+def publish_live(s, ctx, name, note, expected, keep=(), local=()):
+    """keep: keys that stay in the profile as they are in its latest version. local: the ones of keep that this
+    shot goes on having its own way."""
     s._dialog("commit")
     mode = s.get_quality()
     data = state(s)
-    frame = capture(s)
+    frame = quality_only(capture(s))
+    if keep:
+        frame = merged(s, frame, load(ctx, mode, [name, expected])["frame"], keep)
     remember_final(s, data)
     ref = publish(ctx, name, mode, frame, note, expected)
     data["pins"][mode] = ref
     data.setdefault("owned", {})[mode] = [s.RR.PP + p["name"] for p in frame["render"]["passes"]]
     data["mb"].pop(mode, None)
-    data["keep"][mode] = []
+    data["keep"][mode] = list(local)
     commit(s, ctx, data)
-    s.set_render_overrides([])
+    s.set_render_overrides(list(local))
     return ref

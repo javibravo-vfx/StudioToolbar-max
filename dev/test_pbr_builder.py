@@ -230,7 +230,14 @@ def window_tests(app):
         assert "V-Ray class" in b.note.text() and b.go.isEnabled() and app.overrideCursor() is None
         b.folder.setText(temp+"/nothing")
         assert not b.go.isEnabled() and b.plan is None
-        b.close()
+        closes = (lambda w: w.close(), lambda w: QTest.keyClick(w,QtCore.Qt.Key_Escape),
+                  lambda w: next(x for x in w.findChildren(W.QPushButton) if x.text()=="Close").click())
+        for close in closes:
+            w = sets.show()
+            assert w.isVisible()
+            close(w)
+            app.processEvents()
+            assert not any(x.objectName()=="pbr_builder" and x.isVisible() for x in app.topLevelWidgets()), "the window closes"
 
 
 if __name__ == "__main__":

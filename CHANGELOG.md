@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.19.1
+- PBR Material Builder: the window closes again, with the X, Close or Escape.
+
 ## v4.19.0
 - PBR Material Builder has the look of the other windows. The list shows every channel with its file, how its color is read and where it goes, also the ones the set doesn't have, and the images that are not used and why.
 - PBR Material Builder reads the names of Poly Haven, ambientCG, Megascans and Poliigon: 2K / 4K and v001 at the end, diff, nor_gl, col. With NormalDX and NormalGL together it takes DX; with bump and displacement, bump; with several sizes or versions of a map, the largest or newest.

@@ -816,12 +816,10 @@ class Builder(W.QDialog):
         self.name.setModified(False)                  # the next set brings its own name
         self.say("\n".join([self.created]+warnings), WARN if warnings else OK)
 
-    def closeEvent(self, e):
+    def done(self, result):
+        """The X, Close and Escape all end here. Never close() from reject(): Qt calls reject() to close, and it would stay open."""
         self.settings.setValue("geometry",self.saveGeometry())
-        super().closeEvent(e)
-
-    def reject(self):                                 # Escape: closeEvent keeps the size
-        self.close()
+        super().done(result)
 
 
 def show(icon=None):

@@ -677,6 +677,54 @@ def restore_and_clear(root):
     )
 
 
+def stray(root):
+    """ERSO 2700: an instance with all the rig but one light, which stayed Classic. They are one rig."""
+    def read():
+        return mix.SceneMix(L, root)
+
+    def setup(split):
+        nodes.clear()
+        props.clear()
+        read().import_lights("Stray", 1, split)
+        if len(split) < 3:
+            n = Light()
+            n.name = "Lamp2"
+            n.props = {L.UP_ID: "2", L.UP_RIG: "Stray", L.UP_VER: "1"}
+            n.transform = shift(2)
+            n.multiplier, n.normalizeColor, n.on = 3.0, 3, False
+            n.layer.name = "LGT_Stray"
+
+    publish(root, "Stray", [1.0, 2.0, 3.0])
+    publish(root, "Stray", [1.0, 2.0, 3.0, 4.0, 5.0])
+    setup(["0", "1"])
+    m = read()
+    assert len(m.primary()[1]) == 3
+    m.replace_version(2)
+    m = read()
+    assert len(nodes) == 5 and len(m.groups) == 1, [n.name for n in nodes]
+    assert {r["version"] for r in m.rows.values()} == {2} and len({n.name for n in nodes}) == 5
+    assert sorted(n.name for n in nodes) == ["Lamp%d" % i for i in range(5)]
+    # back to the first version, and restore over the same mixed state
+    m.replace_version(1)
+    assert len(nodes) == 3
+    setup(["0", "1"])
+    m = read()
+    m.restore_active(m.restore_plan(2))
+    m = read()
+    assert len(nodes) == 5 and len(m.groups) == 1 and {r["status"] for r in m.rows.values()} == {"OK"}
+    # new lights of v002 imported on their own, next to v001: taking v002 doesn't repeat them
+    setup(["0", "1", "2"])
+    read().import_lights("Stray", 2, ["3", "4"])
+    read().replace_version(2)
+    assert len(nodes) == 5 and len(read().groups) == 1
+    # a second copy of the same lights is on purpose: it stays
+    setup(["0", "1", "2"])
+    read().import_lights("Stray", 1, ["0", "1", "2"])
+    read().replace_version(2)
+    assert len(nodes) == 8 and len(read().groups) == 2
+    print("PASS a rig split between Classic and an instance is replaced whole, second copies stay")
+
+
 def hierarchy(root):
     nodes.clear()
     props.clear()
@@ -866,6 +914,7 @@ if __name__ == "__main__":
         interface(root)
         linked_switch(root)
         restore_and_clear(root)
+        stray(root)
         hierarchy(root)
         copy_rigs(root)
         roundtrip(root)

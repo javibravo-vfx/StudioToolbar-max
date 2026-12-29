@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.11.0
+- Light Rig: choosing another version replaces the whole rig. When one of its lights had been published from this scene, only that light was replaced and the others stayed, repeated next to the new ones. Restore rig has the same fix. Second copies imported on purpose stay.
+
 ## v4.10.9
 - Render Passes: the list looks like the Scene Explorer: arrows for the sublayers, eye, layer icon, number of objects, and layers that are off in grey. In Base the eye switches the layer on and off.
 - Render Passes: rules are compact labels, and a selected cell keeps its colour.

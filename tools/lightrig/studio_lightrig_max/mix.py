@@ -693,12 +693,29 @@ class SceneMix:
         return self.cleanup_layers(layers)
 
     def primary(self):
+        """(group or None, rows) of the active rig. The rig can be split between lights that were already in the
+        scene (Classic) and instances: the parts that hold different lights are one rig. A part that repeats
+        lights is a second copy, made on purpose, and stays out."""
         name = self.active_name()
         rows = [r for r in self.managed() if r["rig"] == name]
         gid = next((r["gid"] for r in rows if r["gid"]), None)
         if any(not r["gid"] for r in rows):
             gid = None
-        return gid, [r for r in rows if r["gid"] == gid]
+        main = [r for r in rows if r["gid"] == gid]
+        have = {r["rec"]["source"] for r in main}
+        for other in dict.fromkeys(r["gid"] for r in rows if r["gid"] != gid):
+            part = [r for r in rows if r["gid"] == other]
+            lights = {r["rec"]["source"] for r in part}
+            if main and not lights & have and not self.groups[other]["muted"]:
+                main += part
+                have |= lights
+        return gid, main
+
+    @staticmethod
+    def merge_groups(data, rows, gid):
+        """The other instances of rows become part of the active one."""
+        for other in {r["gid"] for r in rows if r["gid"]} - {gid}:
+            del data["groups"][other]
 
     def replace_version(self, version):
         """Reload only the active instance. No second version or parked copy is created."""
@@ -716,6 +733,7 @@ class SceneMix:
             transaction(s, self.data, "Switch rig version") as data,
         ):
             self.delete_rows(rows)
+            self.merge_groups(data, rows, gid)
             self.occupied = {str(n.name).casefold() for n in s.all_light_nodes()}
             data["active"] = name
             self.insert(data, name, version, list(lights), False, gid, old)
@@ -780,8 +798,6 @@ class SceneMix:
         self.validate_import(name, version, list(lights))
         existing = {}
         for r in rows:
-            if r["gid"] != primary:
-                continue
             lid = r["rec"]["source"]
             if not lid or lid in existing:
                 raise ValueError("Ambiguous ID on " + r["name"] + ". Relink the lights first.")
@@ -798,6 +814,7 @@ class SceneMix:
             transaction(s, self.data, "Restore published rig") as data,
         ):
             data["active"] = name
+            self.merge_groups(data, list(existing.values()), gid)
             group = data["groups"][gid] = dict(name=name, items={}, muted=False)
             for lid in self.ordered(lights, list(lights)):
                 source = lights[lid]

@@ -355,12 +355,14 @@ def apply_materials(rig, json_path, wanted):
     asset = R.safe_name(rig["name"])
     rows = {o["id"]: o for o in rig["objects"]}
     have = {k: m for k, m in scene_materials(read_objects(asset)).items() if not is_xref_mtl(m)}
+    fresh = set()
     for name in dict.fromkeys(name for _, name in wanted):
         if name not in have:
             m = published_material(rig, json_path, name)
             if m is None:
                 raise ValueError(name + " isn't in the published .mat")
             have[name] = m
+            fresh.add(name)
     named = {}
     for o in rig["objects"]:
         named.setdefault(o["name"].casefold(), []).append(o["id"])
@@ -393,7 +395,8 @@ def apply_materials(rig, json_path, wanted):
                     mine.discard(uid)
                 else:
                     mine.add(uid)
-            set_overrides(asset, dict(ovr, assign=sorted(mine)))
+            # what was just brought is the published one, whatever another shot had done with it
+            set_overrides(asset, {"assign": sorted(mine), "mats": {k: v for k, v in ovr["mats"].items() if k not in fresh}})
         except Exception as exc:  # noqa: BLE001  (Max swallows it at the end of the undo block)
             failure = str(exc)
             for node, buf in reversed(saved):
@@ -1367,6 +1370,16 @@ def _sync_asset(rig, json_path, materials, objects, revert, shot, recover, log, 
         raise ValueError("No linked objects found. Check the shot, object names and asset before syncing.")
     # Ignore unrelated scene materials, including identically named materials on other assets.
     have = scene_materials([o for o in objs if not recover or o["id"] not in recover])
+    kept = (shot or {}).get("overrides") or {}
+    if recover and not revert and not kept.get("assign") and not kept.get("mats"):
+        # Saved from another shot, the scene brings that shot's overrides. This one never had any for these objects.
+        own = {"assign": [i for i in ovr["assign"] if i not in recover],
+               "mats": {k: v for k, v in ovr["mats"].items() if k in have}}
+        gone = len(ovr["assign"]) - len(own["assign"]) + len(ovr["mats"]) - len(own["mats"])
+        if gone:
+            ovr = own
+            set_overrides(asset, ovr)
+            log.append("  %d override(s) of the shot this scene was saved from left out: the published ones are used" % gone)
     # Only import a missing material if this pass can actually assign it.
     # A local assignment can displace the last user of a master material.
     a_ovr = set(ovr["assign"])

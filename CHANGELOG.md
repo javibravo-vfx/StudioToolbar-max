@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.20.1
+- Shading: Sync in a scene saved from another shot failed with "Local material unavailable", because the scene still carried that shot's overrides. They are left out when the objects are linked for the first time, and the published materials are used. The overrides a shot saved for itself are kept as always.
+
 ## v4.20.0
 - Shot Rig › Shading: Sync works on XRef Objects. The material is assigned in this scene and the .max they come from doesn't change. It used to leave them out as "protected".
 - Shading: **Apply to the selection**, in the right click of a material, puts a published material on any object, whatever its name.

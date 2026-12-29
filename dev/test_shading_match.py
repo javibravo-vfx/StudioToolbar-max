@@ -86,6 +86,27 @@ check("match: only what is left, and sure of the alike", sorted(seen, key=str)[:
 check("match: applied, with the one chosen by hand", [name(n) for n in new] == ["AMB_body_MTL", "AMB_glass_MTL", "AMB_wheel_MTL", "AMB_body_MTL", "AMB_glass_MTL", "AMB_wheel_MTL"], [name(n) for n in new])
 check("one material, not copies", new[0].material is new[3].material and new[2].material is new[5].material)
 
+# a scene saved from another shot brings that shot's overrides
+again = [Node("amb_body", fbx), Node("amb_glass", fbx), Node("amb_door_L", fbx)]
+for n in again:
+    n.xref = True
+rt.objects = again; rt.selection = []
+ids = {o["name"]: o["id"] for o in R.load_rig(R.latest(root, "AMB")[1])["objects"]}
+import shutil  # noqa: E402
+shutil.rmtree(os.path.dirname(t._shot_path()), ignore_errors=True)
+rt.fileProperties.d.clear()
+S.set_overrides("AMB", {"assign": [ids["amb_door_L"]], "mats": {"AMB_body_MTL": [S.LOCAL_GRAPH], "AMB_glass_MTL": ["reflection_glossiness"], "AMB_wheel_MTL": [S.LOCAL_GRAPH]}})
+t._last_warning = ""; t.refresh(); t.cb_asset.setCurrentIndex(t.cb_asset.findData("AMB")); t._sync()
+check("overrides of the shot it was saved from: published materials", [name(n) for n in again] == ["AMB_body_MTL", "AMB_glass_MTL", "AMB_body_MTL"] and not t._last_warning, ([name(n) for n in again], t._last_warning))
+check("and forgotten", S.get_overrides("AMB") == {"assign": [], "mats": {}}, S.get_overrides("AMB"))
+# the overrides this shot saved do come back when its scene is rebuilt
+again[0].material.reflection_glossiness = 0.77; t._refresh_diff()
+for n in again:
+    n.props.clear(); n.material = fbx
+rt.fileProperties.d.clear(); t.refresh(); t._sync()
+check("its own overrides come back", again[0].material.name == "AMB_body_MTL" and again[0].material.reflection_glossiness == 0.77, again[0].material.reflection_glossiness)
+rt.objects = new; rt.fileProperties.d.clear()
+
 # the asset's changes keep coming to those objects; a full publish from here doesn't add them
 rig = R.load_rig(R.latest(root, "AMB")[1]); rig["materials"]["AMB_wheel_MTL"]["params"]
 new[0].material.reflection_glossiness = 0.31

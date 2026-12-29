@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Shot — window of the Studio Toolbar for 3ds Max (TOOLS ▾ › Shot).
+Shot Rig — window of the Studio Toolbar for 3ds Max (TOOLS ▾ › Shot Rig).
 
 What the open shot uses (rig, assets, caches, render profile), the version of each and what is newer, plus those tools
 as tabs. The tabs are Light Rig, Lookdev Rig's Shading and Cache Rig themselves: same code, same data in the scene, so
@@ -9,19 +9,33 @@ their own windows can be used in parallel.
 Loaded by StudioToolbar-max.py when it starts: this file runs in the toolbar's namespace, so it uses the toolbar's
 widgets, colours and glyphs, SceneLightsDialog and CacheRigDialog without importing them. Not meant to be run on its own.
 """
+import time
+import stm_rig_ui
+
+G_RENDER = _g('<rect x="1.6" y="4.4" width="12.8" height="8.8" rx="1.4" fill="none" stroke="{b}" stroke-width="1.2"/>'
+              '<path d="M5.2,4.4 L6.2,2.6 H9.8 L10.8,4.4" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+              '<circle cx="8" cy="8.8" r="2.5" fill="none" stroke="{a}" stroke-width="1.4"/>')
+
+G_DOT = _g('<circle cx="8" cy="8" r="2.6" fill="{b}"/>')
 
 
 def shot_rows(lights=None, shading=None, caches=None, render=None):
-    """The list of the Shot tab: [dict(part, name, version, state, text, key, tip)]. None: that part couldn't be read.
+    """The rows of the first page: [dict(part, name, version, state, text, detail, made, key, tip, inside)]. None: that part couldn't be read.
     state: ok / update / problem / none. lights and render: Light Rig's rig_status() and render_status(). shading: ShadingTab's
-    status(). caches: cr_rows()."""
+    status(). caches: cr_rows(). made: who published that version. inside: [(name, what)] this shot has its own way."""
     v3 = lambda v: "v%03d" % v
     join = lambda *t: "  ·  ".join(x for x in t if x)
     count = lambda n, one, many=None: "%d %s" % (n, one if n == 1 else many or one + "s") if n else ""
     out = []
 
-    def add(part, name, version, state, text, key=None, tip=""):
-        out.append(dict(part=part, name=name, version=version, state=state, text=text, key=key, tip=tip))
+    def add(part, name, version, state, text, key=None, tip="", detail="", made="", inside=()):
+        out.append(dict(part=part, name=name, version=version, state=state, text=text, key=key, tip=tip, detail=detail, made=made, inside=list(inside)))
+
+    def by(r):
+        """Where and when that version was published."""
+        s = r.get("source") or {}
+        day = str(s.get("date") or "")[:16].replace("T", " ")
+        return join(s.get("shot") or "", s.get("user") or "", day, r.get("note") or "")
 
     if lights is None:
         add("Lights", "—", "", "problem", "Could not be read")
@@ -35,9 +49,10 @@ def shot_rows(lights=None, shading=None, caches=None, render=None):
             bad = r["missing"] or r["errors"]
             state = "update" if newer else "problem" if bad else "ok"
             add("Lights", r["name"], ", ".join(map(v3, used)) or "—", state,
-                join(v3(r["latest"]) + " available" if newer else "" if any(notes) else "Latest version", *notes), r["name"])
+                join(v3(r["latest"]) + " available" if newer else "" if any(notes) else "Latest version", *notes), r["name"],
+                detail=count(r.get("lights", 0), "light"), made=by(r), inside=r.get("edits", ()))
         if local:
-            add("Lights", count(local, "local light"), "—", "none", "Only in this scene", "")
+            add("Lights", count(len(local), "local light"), "", "none", "Only in this scene", "", "\n".join(local), inside=[(n, "") for n in local])
         if not rigs and not local:
             add("Lights", "No lights", "", "none", "")
 
@@ -47,9 +62,10 @@ def shot_rows(lights=None, shading=None, caches=None, render=None):
         for a in shading:
             newer = bool(a["version"] and a["latest"] and a["latest"] > a["version"])
             text = (v3(a["latest"]) + " available" if newer else "Not published" if not a["latest"] else
-                    "Not linked  ·  %s published" % v3(a["latest"]) if not a["version"] else "" if a["kept"] else "Latest version")
+                    "Not linked  ·  %s published" % v3(a["latest"]) if not a["version"] else "" if a["changes"] else "Latest version")
             add("Shading", a["name"], v3(a["version"]) if a["version"] else "—",
-                "update" if newer else "none" if not a["version"] else "ok", join(text, count(a["kept"], "local change")), a["name"])
+                "update" if newer else "none" if not a["version"] else "ok", join(text, count(a["changes"], "local change")), a["name"],
+                "", join(count(a.get("objects", 0), "object"), count(a.get("materials", 0), "material")), by(a), a["kept"])
         if not shading:
             add("Shading", "No assets", "", "none", "Made in the Shading tab")
 
@@ -57,7 +73,7 @@ def shot_rows(lights=None, shading=None, caches=None, render=None):
         add("Caches", "—", "", "problem", "Could not be read")
     else:
         fine = [r for r in caches if r["state"] == "ok"]
-        group = len(fine) > 6
+        group = len(fine) > 40
         for r in caches:
             if group and r["state"] == "ok":
                 continue
@@ -67,7 +83,8 @@ def shot_rows(lights=None, shading=None, caches=None, render=None):
             xref = re.split(r"[\\/]", r["xref"])[-1]
             state = {"missing": "problem", "mismatch": "problem", "absent": "problem", "ok": "ok"}.get(r["state"], "none" if xref else "update")
             add("Caches", r["name"], v3(r["version"]) if r["version"] is not None else "—", state,
-                join(text, "in " + xref if xref else ""), (r["path"], r["xref"]), r["path"])
+                join(text, "in " + xref if xref else ""), (r["path"], r["xref"]), r["path"],
+                join(count(len(r["nodes"]), "object"), r["kinds"][0].replace("_Object", "").replace("Object", "") if r["kinds"] else ""))
         if group:
             add("Caches", count(len(fine), "cache") + (" more" if len(fine) < len(caches) else ""), "", "ok", "Latest version")
         if not caches:
@@ -80,47 +97,92 @@ def shot_rows(lights=None, shading=None, caches=None, render=None):
             newer = r["latest"] > r["version"]
             add("Render", "%s  ·  %s" % (r["name"], r["quality"].capitalize()), v3(r["version"]), "update" if newer else "ok",
                 join(v3(r["latest"]) + " available" if newer else "" if r["changed"] else "Latest version",
-                     count(r["changed"] or 0, "local change")), r["quality"])
+                     count(r["changed"] or 0, "local change")), r["quality"], "",
+                join("%d × %d" % tuple(r["size"]) if r.get("size") else "", "in use" if r.get("on") else ""), by(r), r.get("edits", ()))
         if not render:
             add("Render", "No profile", "—", "none", "Choose or publish one in the Render tab")
     return out
 
 
+class _ShotTree(QtWidgets.QTreeWidget):
+    """The list of Light Rig with an arrow and an icon on each row, like the layers of Render Passes."""
+    ROW = 28
+
+    def __init__(self, heads, widths):
+        super().__init__()
+        self.setHeaderLabels(heads); self.setUniformRowHeights(True); self.setIndentation(18)
+        self.setIconSize(QtCore.QSize(16, 16)); self.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
+        self.setExpandsOnDoubleClick(False); self.setAllColumnsShowFocus(True)
+        self.setItemDelegate(_VersionDelegate(self))
+        h = self.header(); h.setSectionsMovable(False); h.setStretchLastSection(False); h.setMinimumSectionSize(40)
+        for i, w in enumerate(widths):
+            if w > 0: self.setColumnWidth(i, w)
+            else: h.setSectionResizeMode(i, QtWidgets.QHeaderView.Stretch)
+
+    def drawBranches(self, p, rect, index):
+        if not self.model().hasChildren(index): return
+        p.save(); p.setRenderHint(QtGui.QPainter.Antialiasing); p.setPen(QtCore.Qt.NoPen); p.setBrush(QtGui.QColor("#d8d8d8"))
+        x, y = rect.right() - 8, rect.center().y() + 1
+        pts = ((-4, -3), (6, -3), (1, 4)) if self.isExpanded(index) else ((-2, -5), (-2, 5), (5, 0))
+        p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x + a, y + b) for a, b in pts])); p.restore()
+
+
+class _VersionDelegate(QtWidgets.QStyledItemDelegate):
+    """The version as a teal label. The rest, plain text."""
+    def sizeHint(self, opt, index): return QtCore.QSize(super().sizeHint(opt, index).width(), _ShotTree.ROW)
+
+    def initStyleOption(self, opt, index):
+        super().initStyleOption(opt, index)
+        if index.column() == 0: opt.textElideMode = QtCore.Qt.ElideMiddle     # the end of a file name has its version
+
+    def paint(self, p, opt, index):
+        opt = QtWidgets.QStyleOptionViewItem(opt); opt.state &= ~QtWidgets.QStyle.State_Selected & ~QtWidgets.QStyle.State_MouseOver
+        text = str(index.data() or "")
+        if index.column() != 1 or not text.startswith("v"): return super().paint(p, opt, index)
+        w = opt.fontMetrics.horizontalAdvance(text) + 16
+        r = QtCore.QRectF(opt.rect.left() + 2.5, opt.rect.top() + 4.5, min(w, opt.rect.width() - 6), opt.rect.height() - 9)
+        p.save(); p.setRenderHint(QtGui.QPainter.Antialiasing)
+        p.setPen(QtGui.QPen(QtGui.QColor("#2f7d86"), 1)); p.setBrush(QtGui.QColor("#263639")); p.drawRoundedRect(r, 2, 2)
+        p.setPen(QtGui.QColor(IC_ACCENT)); p.setFont(opt.font); p.drawText(r, QtCore.Qt.AlignCenter, text); p.restore()
+
+
 class ShotDialog(StmToolDialog):
     PAGES = ("Shot", "Lights", "Shading", "Caches", "Render")
+    TITLE = "Shot Rig"
+    GLYPHS = {"Shot": G_SHOT, "Lights": G_LIGHTRIG, "Shading": _svg_lookdev, "Caches": G_CACHE, "Render": G_RENDER}
     COLORS = {"ok": "#82c693", "update": "#efb75a", "problem": "#f28378", "none": "#9a9a9a"}
     EXTRA = """
-        QTreeWidget { background: #1f1f1f; color: #d8d8d8; border: 1px solid #3d3d3d; border-radius: 4px; font-size: 9pt; outline: none; }
-        QTreeWidget::item { padding: 0 6px; border-bottom: 1px solid #2c2c2c; }
-        QTreeWidget::item:selected { background: #2f4a54; color: #ffffff; }
-        QHeaderView::section { background: #262626; color: #a4a4a4; border: none; border-bottom: 1px solid #3d3d3d; padding: 6px; font-size: 8pt; }
-        QStackedWidget, QStackedWidget > QWidget#shot_page { background: #2b2b2b; }
+        QTreeWidget#shot_list { font-size: 9pt; }
+        QTreeWidget#shot_list::item { padding: 0 3px; }
+        QTreeWidget#shot_list::item:selected, QTreeWidget#shot_list::branch:selected { background-color: #265460; }
         QWidget#row_cell { background: transparent; }
-        QPushButton#row_update { color: #efb75a; background: #2a2a2a; border: 1px solid #8a6a2c; padding: 0 12px; font-size: 8.5pt; }
+        QDialog, QWidget#page, QStackedWidget, QStackedWidget > QWidget#shot_page { background: #282828; }
+        QPushButton#row_update { color: #efb75a; background: #2a2a2a; border: 1px solid #8a6a2c; padding: 4px 11px; font-size: 8.5pt; }
         QPushButton#row_update:hover { background: #3c3524; }
-        QTabBar { background: #2b2b2b; }
+        QTabBar { background: #282828; }
         QTabBar::tab { background: transparent; color: #a8a8a8; padding: 8px 16px; border: none; border-bottom: 2px solid transparent; font-size: 9.5pt; }
         QTabBar::tab:selected { color: #ffffff; border-bottom-color: #4ec9c9; }
         QTabBar::tab:hover { color: #eeeeee; background: #333333; }
         QFrame#pass_bar { background: #46381f; border: 1px solid #8a6a2c; border-radius: 4px; }
         QFrame#pass_bar QLabel { color: #ffd58a; font-size: 9pt; }
-        QPushButton:disabled { background: #262626; border-color: #333333; color: #6a6a6a; }
+        QPushButton:disabled, QPushButton#ok_btn:disabled { background: #2a2a2a; border-color: #3a3a3a; color: #707070; }
     """
 
     def __init__(self, parent=None):
-        super().__init__(G_SHOT, "Shot", "", parent)
+        super().__init__(G_SHOT, self.TITLE, "Everything this shot uses, and what is newer", parent)
         self.host = parent
         self.light = self.shading = self.caches = None
-        self.errors, self.rows, self._scene, self._ready = {}, [], None, False
+        self.errors, self.rows, self._scene, self._ready, self.closed, self.opened, self._slow = {}, [], None, False, set(), set(), False
         self.setStyleSheet(self.styleSheet() + self.EXTRA)
-        self.setWindowFlag(QtCore.Qt.WindowMaximizeButtonHint, True)
+        self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowMinMaxButtonsHint)
         outer = self.layout()
-        for i in range(outer.count()):                       # the tool header and the footer: each page has its own
-            outer.itemAt(i).widget().setVisible(i == 1)
+        outer.itemAt(outer.count() - 1).widget().hide()       # the footer: each page has its own
         self.body.setContentsMargins(0, 0, 0, 0); self.body.setSpacing(0)
         self.top = QtWidgets.QVBoxLayout(); self.top.setContentsMargins(16, 12, 16, 4); self.body.addLayout(self.top)
         self.bar = QtWidgets.QTabBar(); self.bar.setDrawBase(False); self.bar.setExpanding(False)
         for name in self.PAGES: self.bar.addTab(name)
+        self.bar.setIconSize(QtCore.QSize(28, 20))
         line = QtWidgets.QHBoxLayout(); line.setContentsMargins(16, 0, 16, 0); line.addWidget(self.bar); line.addStretch()
         self.body.addLayout(line)
         rule = QtWidgets.QFrame(); rule.setFixedHeight(1); rule.setStyleSheet("background: #3d3d3d;"); self.body.addWidget(rule)
@@ -135,12 +197,13 @@ class ShotDialog(StmToolDialog):
             if geo is not None: self.restoreGeometry(geo)
         except Exception:
             pass
-        self._build("light")
-        self._build("caches")
-        self._build("shading")
+        took = []
+        for which in ("light", "caches", "shading"):
+            start = time.time(); self._build(which); took.append(f"{which} {time.time() - start:.1f} s")
         self._ready = True
         self._scene = self._file()
-        self.draw()
+        start = time.time(); self.draw(); took.append(f"list {time.time() - start:.1f} s")
+        print("[Shot Rig] opened: " + ", ".join(took))
 
     # ── the tools, as pages ──
     def _build(self, which):
@@ -155,8 +218,9 @@ class ShotDialog(StmToolDialog):
                 for b in (w.btn_prev, w.btn_final, w.mb_button, w.profile_news): b.clicked.connect(lambda *_: self.later())
             elif which == "caches":
                 w = self._embed(CacheRigDialog(self)); w.host = self.host
+                for i, wd in enumerate((290, 110, 125, 175, 150)): w.view.setColumnWidth(i, wd)
             else:
-                w = self._shading_tab()
+                w = self._shading_tab(); w.compact()
                 for b in w.findChildren(QtWidgets.QPushButton):
                     if b.text() == "Close": b.hide()
             self.stack.addWidget(w)
@@ -213,15 +277,12 @@ class ShotDialog(StmToolDialog):
         self.pass_lbl = QtWidgets.QLabel(""); h.addWidget(self.pass_lbl, 1)
         b = QtWidgets.QPushButton("Back to Base"); b.setAutoDefault(False); b.clicked.connect(lambda *_: self.to_base()); h.addWidget(b)
         self.pass_bar.hide(); v.addWidget(self.pass_bar)
-        self.view = QtWidgets.QTreeWidget(); self.view.setRootIsDecorated(False); self.view.setUniformRowHeights(True)
-        self.view.setHeaderLabels(["Part", "In this shot", "Version", "Status", ""])
-        self.view.setFocusPolicy(QtCore.Qt.NoFocus)
-        hd = self.view.header(); hd.setStretchLastSection(False); hd.setSectionsMovable(False)
-        for i, w in enumerate((90, 300, 90, 0, 110)): self.view.setColumnWidth(i, w)
-        hd.setSectionResizeMode(3, QtWidgets.QHeaderView.Stretch)
-        hd.setSectionResizeMode(4, QtWidgets.QHeaderView.Fixed)
-        self.view.itemDoubleClicked.connect(lambda it, _c: self.open_row(self.rows[self.view.indexOfTopLevelItem(it)]))
-        v.addWidget(self.view, 1)
+        box = QtWidgets.QFrame(); box.setObjectName("card"); c = QtWidgets.QVBoxLayout(box); c.setContentsMargins(12, 12, 12, 12); v.addWidget(box, 1)
+        self.view = _ShotTree(["In this shot", "Version", "Status", "Contents", "Published", ""], (0, 78, 170, 190, 0, 96))
+        self.view.setObjectName("shot_list"); self.view.setStyleSheet(stm_rig_ui.LIST + self.EXTRA); c.addWidget(self.view, 1)
+        self.view.itemDoubleClicked.connect(lambda it, _c: self.open_row(it.data(0, QtCore.Qt.UserRole)))
+        self.view.itemCollapsed.connect(lambda it: self._folded(it, False))
+        self.view.itemExpanded.connect(lambda it: self._folded(it, True))
         row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
         self.info = self.label("", "result"); self.info.setWordWrap(True); row.addWidget(self.info, 1)
         row.addWidget(self.flat_button("Refresh", lambda: self.refresh(), "Reads the scene and the published versions again"))
@@ -235,41 +296,67 @@ class ShotDialog(StmToolDialog):
         except Exception as e:
             print(f"[Shot] {name}: {e}"); return None
 
-    def draw(self):
-        """Fills the first page with what the tools have already read."""
+    def draw(self, scan=True):
+        """Fills the first page with what the tools have already read. scan: looks for the scene's assets again."""
+        start = time.time()
         self.rows = shot_rows(self._read("Lights", self.light.rig_status) if self.light and self.light.model else None,
-                              self._read("Shading", self.shading.status) if self.shading else None,
+                              self._read("Shading", lambda: self.shading.status(scan)) if self.shading else None,
                               self.caches.rows if self.caches else None,
                               self._read("Render", self.light.render_status) if self.light and self.light.model else None)
-        self.view.clear()
-        last = None
-        for r in self.rows:
-            it = QtWidgets.QTreeWidgetItem([r["part"] if r["part"] != last else "", r["name"], r["version"], r["text"], ""])
-            last = r["part"]
-            f = it.font(0); f.setBold(True); it.setFont(0, f); it.setForeground(0, QtGui.QColor("#ffffff"))
-            it.setForeground(3, QtGui.QColor(self.COLORS[r["state"]] if "local change" not in r["text"] or r["state"] != "ok" else "#59d3d4"))
-            it.setToolTip(1, r["tip"] or r["name"]); it.setToolTip(3, r["text"])
-            it.setSizeHint(0, QtCore.QSize(0, 36))
-            self.view.addTopLevelItem(it)
-            if r["state"] == "update":
-                b = QtWidgets.QPushButton("Update…"); b.setObjectName("row_update"); b.setAutoDefault(False); b.setFixedHeight(24)
-                b.clicked.connect(lambda _=False, row=r: self.update_rows([row]))
-                cell = QtWidgets.QWidget(); cell.setObjectName("row_cell"); l = QtWidgets.QHBoxLayout(cell); l.setContentsMargins(0, 0, 8, 0); l.addStretch(); l.addWidget(b)
-                self.view.setItemWidget(it, 4, cell)
         newer = [r for r in self.rows if r["state"] == "update"]
+        at = self.view.verticalScrollBar().value()
+        self.view.blockSignals(True); self.view.clear()
+        for i, name in enumerate(self.PAGES[1:], 1):
+            mine = [r for r in self.rows if r["part"] == name]
+            n = sum(r["state"] == "update" for r in mine); bad = sum(r["state"] == "problem" for r in mine)
+            self.bar.setTabIcon(i, self._icon(name, "problem" if bad else "update" if n else ""))
+            head = self._line(self.view, dict(part=name, key=None), (name,), name, self.GLYPHS[name], IC_ACCENT)
+            f = head.font(0); f.setBold(True); head.setFont(0, f); head.setForeground(0, QtGui.QColor("#ffffff"))
+            for r in mine:
+                key = f"{name}/{r['name']}"
+                it = self._line(head, r, (r["name"], r["version"] if r["version"] != "—" else "", r["text"], r["detail"], r["made"]), key, self.GLYPHS[name])
+                local = "local change" in r["text"] and r["state"] == "ok"
+                it.setForeground(2, QtGui.QColor("#59d3d4" if local else self.COLORS[r["state"]]))
+                it.setToolTip(0, r["tip"] or r["name"])
+                if r["state"] == "update":
+                    b = QtWidgets.QPushButton("Update…"); b.setObjectName("row_update"); b.setAutoDefault(False)
+                    b.clicked.connect(lambda _=False, row=r: self.update_rows([row]))
+                    cell = QtWidgets.QWidget(); cell.setObjectName("row_cell"); l = QtWidgets.QHBoxLayout(cell); l.setContentsMargins(0, 3, 6, 3); l.addStretch(); l.addWidget(b)
+                    self.view.setItemWidget(it, 5, cell)
+                for what, how in r["inside"]:
+                    sub = self._line(it, r, (what, "", how), key + "/" + what, G_LIGHT if name == "Lights" else G_DOT)
+                    sub.setForeground(0, QtGui.QColor("#a6a6a6")); sub.setForeground(2, QtGui.QColor("#a6a6a6")); sub.setToolTip(2, how)
+                it.setExpanded(key in self.opened)                        # what this shot changed: folded until asked for
+            head.setExpanded(name not in self.closed)
+        self.view.blockSignals(False); self.view.verticalScrollBar().setValue(at)
+        self.bar.setTabIcon(0, self._icon("Shot", ""))
         self.btn_all.setEnabled(bool(newer))
         self.btn_all.setText(f"Update all  ·  {len(newer)}" if newer else "Update all")
-        for i, name in enumerate(self.PAGES[1:], 1):
-            states = {r["state"] for r in self.rows if r["part"] == name}
-            self.bar.setTabIcon(i, self._dot("problem") if "problem" in states else self._dot("update") if "update" in states else QtGui.QIcon())
         on = self._pass_on()
         self.pass_bar.setVisible(bool(on))
         self.pass_lbl.setText(f"The render pass {on} is on: some layers can be off or matte, and the lights can have other values." if on else "")
+        self._slow = time.time() - start > 0.5
 
-    def _dot(self, state):
-        pm = QtGui.QPixmap(32, 32); pm.fill(QtCore.Qt.transparent)
-        p = QtGui.QPainter(pm); p.setRenderHint(QtGui.QPainter.Antialiasing); p.setPen(QtCore.Qt.NoPen)
-        p.setBrush(QtGui.QColor(self.COLORS[state])); p.drawEllipse(9, 9, 14, 14); p.end()
+    def _folded(self, it, on):
+        key = it.data(0, QtCore.Qt.UserRole + 1)
+        if it.parent() is None: (self.closed.discard if on else self.closed.add)(key)
+        else: (self.opened.add if on else self.opened.discard)(key)
+
+    def _line(self, parent, r, texts, key, glyph, accent="#a8a8a8"):
+        it = QtWidgets.QTreeWidgetItem(parent, list(texts))
+        it.setIcon(0, menu_icon(glyph, base="#d0d0d0" if accent == IC_ACCENT else "#a8a8a8", accent=accent))
+        it.setData(0, QtCore.Qt.UserRole, r); it.setData(0, QtCore.Qt.UserRole + 1, key)
+        for c in (3, 4): it.setForeground(c, QtGui.QColor("#969696")); it.setToolTip(c, it.text(c))
+        return it
+
+    def _icon(self, name, state):
+        """The tool's icon, with a dot when it has something newer (amber) or to check (red)."""
+        pm = QtGui.QPixmap(56 if state else 40, 40); pm.fill(QtCore.Qt.transparent)
+        p = QtGui.QPainter(pm); p.setRenderHint(QtGui.QPainter.Antialiasing)
+        p.drawPixmap(16 if state else 0, 0, _svg_to_pixmap(self.GLYPHS[name](IC_BASE, IC_ACCENT), 40))
+        if state:
+            p.setPen(QtCore.Qt.NoPen); p.setBrush(QtGui.QColor(self.COLORS[state])); p.drawEllipse(0, 14, 11, 11)
+        p.end()
         return QtGui.QIcon(pm)
 
     def open_row(self, r):
@@ -284,7 +371,7 @@ class ShotDialog(StmToolDialog):
 
     def _later(self):
         try:
-            if self.isVisible() and not QtWidgets.QApplication.activeModalWidget(): self.draw()
+            if self.isVisible() and not QtWidgets.QApplication.activeModalWidget(): self.draw(scan=False)
         except RuntimeError:                                 # closed meanwhile
             pass
 
@@ -302,15 +389,18 @@ class ShotDialog(StmToolDialog):
             QtCore.QTimer.singleShot(0, self._back)
 
     def _back(self):
-        """The window is in front again. Light Rig and Shading look at the scene on their own."""
+        """The window is in front again. Light Rig and Shading look at the scene on their own. In a scene where filling the
+        list takes long, Refresh does it."""
         try:
             if not self.isVisible(): return
+            other = self._file() != self._scene
+            if self._slow and not other: return
             if self.caches:
-                if self._file() != self._scene: self.caches.refresh()
+                if other: self.caches.refresh()
                 else: self.caches.check()
             self._scene = self._file()
             if self.shading and self.shading.isVisible(): self.shading.check_updates()
-            self.draw()
+            self.draw(scan=other or self.bar.currentIndex() == 2)
         except RuntimeError:
             pass
 

@@ -25,16 +25,17 @@ def grab(w, name):
 
 # ── the list, on its own ──
 rows = stm.shot_rows
-cache = lambda n, st, v, latest, xref="", pub=0, other=None: dict(name=n, state=st, version=v, latest=latest, xref=xref, published=pub, other=other, path="T:/" + n)
-got = rows(([dict(name="AMB", versions={1}, latest=3, changed=2, missing=0, errors=0, main=True)], 1),
-           [dict(name="car", version=4, latest=4, kept=0), dict(name="road", version=None, latest=2, kept=0), dict(name="box", version=None, latest=None, kept=0)],
+cache = lambda n, st, v, latest, xref="", pub=0, other=None: dict(name=n, state=st, version=v, latest=latest, xref=xref, published=pub, other=other, path="T:/" + n, nodes=["a", "b"], kinds=["AlembicObject"])
+got = rows(([dict(name="AMB", versions={1}, latest=3, changed=2, missing=0, errors=0, main=True)], ["LGT_a"]),
+           [dict(name="car", version=4, latest=4, kept=[], changes=0), dict(name="road", version=None, latest=2, kept=[], changes=0), dict(name="box", version=None, latest=None, kept=[], changes=0)],
            [cache("a.abc", "missing", 1, 2), cache("b.abc", "update", 1, 2), cache("c.abc", "update", 1, 2, "T:/fx.max"), cache("d.abc", "ok", 3, 3)],
            [dict(quality="final", name="ERSO", version=1, latest=2, changed=None), dict(quality="preview", name="ERSO", version=1, latest=1, changed=3)])
 check("list: states", [r["state"] for r in got] == ["update", "none", "ok", "none", "none", "problem", "update", "none", "ok", "update", "ok"], [(r["name"], r["state"]) for r in got])
 check("list: words", [got[i]["text"] for i in (0, 2, 3, 4, 7, 9, 10)] == ["v003 available  ·  2 local changes", "Latest version", "Not linked  ·  v002 published",
       "Not published", "v002 available  ·  in fx.max", "v002 available", "3 local changes"], [r["text"] for r in got])
-many = rows(([], 0), [], [cache(f"{i}.abc", "ok", 1, 1) for i in range(9)] + [cache("z.abc", "update", 1, 2)], [])
-check("list: many caches up to date share a row", [r["name"] for r in many if r["part"] == "Caches"] == ["z.abc", "9 caches more"], [r["name"] for r in many])
+many = rows(([], []), [], [cache(f"{i}.abc", "ok", 1, 1) for i in range(50)] + [cache("z.abc", "update", 1, 2)], [])
+check("list: many caches up to date share a row", [r["name"] for r in many if r["part"] == "Caches"] == ["z.abc", "50 caches more"], [r["name"] for r in many])
+check("list: what each one is", got[1]["inside"] == [("LGT_a", "")] and got[5]["detail"] == "2 objects  ·  Alembic", [r["detail"] for r in got])
 check("list: a part that can't be read says so", [r["state"] for r in rows()] == ["problem"] * 4)
 
 # ── a scene: rig v001 with v002 published, asset, caches, profile ──
@@ -94,8 +95,26 @@ want = {("Lights", RIG): ("v001", "update", "v002 available  ·  1 local change"
         ("Render", "ERSO  ·  Final"): ("v001", "update", "v002 available")}
 check("the scene in one list", line() == want, line())
 check("Update all counts them", d.btn_all.text() == "Update all  ·  4" and d.btn_all.isEnabled(), d.btn_all.text())
-check("a dot on each tab with something newer", [d.bar.tabIcon(i).isNull() for i in range(5)] == [True, False, False, False, False])
+def dot(i):
+    im = d.bar.tabIcon(i).pixmap(56, 40).toImage(); c = im.pixelColor(im.width() * 5 // 56, im.height() // 2).name()
+    return {"#efb75a": "newer", "#f28378": "check"}.get(c, "")
+check("every tab has its icon, with a dot when something is newer", [dot(i) for i in range(5)] == ["", "newer", "newer", "newer", "newer"], [dot(i) for i in range(5)])
+kids = lambda it: [it.child(i) for i in range(it.childCount())]
+heads = lambda: [d.view.topLevelItem(i) for i in range(d.view.topLevelItemCount())]
+check("the four tools, with their things", [(h.text(0), [k.text(0) for k in kids(h)]) for h in heads()] ==
+      [("Lights", [RIG]), ("Shading", ["Ambulance"]), ("Caches", ["drift_v007.abc", "dust_v003.vdb"]), ("Render", ["ERSO  ·  Final"])], [[k.text(0) for k in kids(h)] for h in heads()])
+check("what is newer has its button", [bool(d.view.itemWidget(k, 5)) for h in heads() for k in kids(h)] == [True, True, True, False, True])
+check("what this shot changed, by name", [k.text(0) for k in kids(kids(heads()[0])[0])] == ["Lamp2"] and kids(kids(heads()[0])[0])[0].text(2) != "")
+check("what it changed starts folded, and stays as left", not kids(heads()[0])[0].isExpanded())
+kids(heads()[0])[0].setExpanded(True); d.draw(); check("opened by hand: stays open", kids(heads()[0])[0].isExpanded()); kids(heads()[0])[0].setExpanded(False)
+walks = []; real_scan = S.assets_in_scene; S.assets_in_scene = lambda: (walks.append(1), real_scan())[1]
+d._back(); d._later(); check("coming back doesn't go through every object", not walks and ("Shading", "Ambulance") in line())
+d.refresh(); check("Refresh does", len(walks) == 1); S.assets_in_scene = real_scan
+check("how many, and from where", d.rows[0]["detail"] == "3 lights" and d.rows[1]["detail"] == "3 objects  ·  3 materials" and d.rows[1]["made"].startswith("2700"), [(r["detail"], r["made"]) for r in d.rows])
+heads()[2].setExpanded(False); d.draw(); check("a closed group stays closed", not heads()[2].isExpanded() and heads()[0].isExpanded()); heads()[2].setExpanded(True)
 check("Shading isn't read until it is needed", not hasattr(d.shading, "_loaded_file"))
+check("its icon and name on top", any(l.text() == "Shot Rig" and l.isVisible() for l in d.findChildren(W.QLabel, "tool_title")))
+check("one title only", len([l for l in d.findChildren(W.QLabel, "tool_title") if l.isVisible()]) == 1)
 check("one top bar: shot, Preview and Final", d.light.head.isVisible() and d.light.btn_final.isVisible() and d.light.shot.text() == CTX["shot"])
 grab(d, "1_shot")
 
@@ -105,10 +124,22 @@ for name, w in (("Lights", d.light), ("Shading", d.shading), ("Caches", d.caches
     check(f"page {name}", d.stack.currentWidget() is w and w.isVisible() and not w.isWindow() and w.width() == d.stack.width() and w.pos().x() == 0, (w.isWindow(), w.size(), w.pos()))
     check(f"page {name}: no Close of its own", not [b for b in w.findChildren(W.QPushButton) if b.text() == "Close" and b.isVisible()])
     grab(d, {"Lights": "2_lights", "Shading": "3_shading", "Caches": "4_caches", "Render": "5_render"}[name])
+def shades(name):
+    """Page, box, list and header of that tab, as painted."""
+    d.go(name); pump()
+    tree = {"Shot": d.view, "Lights": d.light.list, "Shading": d.shading.t_mat, "Caches": d.caches.view, "Render": d.light.rtree}[name]
+    im = d.grab().toImage(); at = lambda w, x, y: im.pixelColor(w.mapTo(d, QtCore.QPoint(x, y))).name()
+    return (im.pixelColor(4, d.height() - 200).name(), at(tree, -6, tree.height() // 2), at(tree, tree.width() // 2, tree.height() - 40),
+            at(tree.header(), tree.header().width() - 12, 4))
+seen = {n: shades(n) for n in d.PAGES}
+check("the five tabs have the same backgrounds", len(set(seen.values())) == 1, seen)
+d.go("Render"); pump()
 check("Render shows its settings, with Project next to it", d.light.tabs.currentIndex() == 1 and d.light.tabs.tabBar().isVisible() and not d.light.tabs.isTabVisible(0))
-d.go("Lights"); pump(); check("Lights hides them", d.light.tabs.currentIndex() == 0 and not d.light.tabs.tabBar().isVisible())
+d.go("Lights"); pump(); check("the hint about lights is only there", "Right-click Rig" in d.light.sum_lbl.text())
+d.go("Render"); pump(); check("Render doesn't talk about lights", not d.light.sum_lbl.text()); d.go("Lights"); pump()
+check("Lights hides them", d.light.tabs.currentIndex() == 0 and not d.light.tabs.tabBar().isVisible())
 d.go("Shot"); pump()
-d.view.itemDoubleClicked.emit(d.view.topLevelItem(1), 0); pump()
+d.view.itemDoubleClicked.emit(kids(heads()[1])[0], 0); pump()
 check("double click opens the tool on that asset", d.bar.currentIndex() == 2 and d.shading._asset() == "Ambulance")
 d.go("Shot"); pump()
 
@@ -147,7 +178,7 @@ pending = [r["part"] for r in d.rows if r["state"] == "update"]
 d.update_all(); pump()
 check("Update all: shading, caches and render", pending == ["Shading", "Caches", "Render"] and [r["state"] for r in d.rows if r["state"] == "update"] == [], line())
 check("each one really changed", S.rt.objects[0].material.roughness == .6 and scan[0][4] == drift[2] and VRAY.samples == 48 and RP.state(L)["pins"]["final"] == ["ERSO", 2])
-check("nothing left to update", not d.btn_all.isEnabled() and d.bar.tabIcon(2).isNull())
+check("nothing left to update", not d.btn_all.isEnabled() and dot(2) == "")
 grab(d, "6_updated")
 
 # ── render pass on ──

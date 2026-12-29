@@ -670,45 +670,57 @@ def build(Base, Classic, S, presentation):
                 return None
 
         def rig_status(self):
-            """What this scene uses of each rig: ([dict(name, versions, latest, changed, missing, errors, main)], local
-            lights)."""
+            """What this scene uses of each rig: ([dict(name, versions, latest, changed, missing, errors, main, lights,
+            edits [(light, what)], source, note)], [names of the local lights])."""
             m = self.model
             if not m:
-                return [], 0
+                return [], []
             main, found = m.active_name(), {}
             for r in m.managed():
                 e = found.setdefault(r["rig"], dict(name=r["rig"], versions=set(), latest=None, changed=0, missing=0,
-                                                    errors=0, main=r["rig"] == main))
+                                                    errors=0, main=r["rig"] == main, lights=0, edits=[], source={}, note=""))
+                e["lights"] += bool(r["here"])
+                if r["keys"]:
+                    e["edits"].append((r["name"], ", ".join(changes.label(k) for k in r["keys"])))
                 if str(r["version"]).isdigit():
                     e["versions"].add(int(r["version"]))
                 e["changed"] += bool(r["keys"])
                 e["missing"] += r["status"] == "Missing"
                 e["errors"] += bool(r.get("error")) or r["status"] == "Unavailable"
             for e in found.values():
+                e["edits"].sort(key=lambda x: x[0].lower())
                 try:
                     published = self.R.list_versions(self.root, e["name"]) if self.root else []
                     e["latest"] = published[-1][0] if published else None
+                    rig = m.publications.get((e["name"], max(e["versions"]))) if e["versions"] else None
+                    e["source"], e["note"] = (rig or {}).get("source") or {}, (rig or {}).get("note") or ""
                 except OSError:
                     e["errors"] += 1
             return (sorted(found.values(), key=lambda e: (not e["main"], e["name"].lower())),
-                    sum(1 for r in m.rows.values() if r["status"] == "Local" and r["here"]))
+                    sorted(r["name"] for r in m.rows.values() if r["status"] == "Local" and r["here"]))
 
         def render_status(self):
-            """[dict(quality, name, version, latest, changed)] of the render profiles this scene uses. changed: settings
+            """[dict(quality, name, version, latest, changed, edits, on, source, note, size)] of the render profiles this scene uses. changed: settings
             that aren't as in the profile, None for the quality that isn't on."""
             out = []
             if not self.ctx:
                 return out
             newer = {q: v for q, _n, v in self.news()}
             for q, (name, v) in sorted(P.state(S)["pins"].items()):
-                changed = None
-                if q == self._quality():
-                    try:
-                        diff = P.changes(S, P.quality_only(P.capture(S)), P.load(self.ctx, q, [name, v])["frame"])
+                changed, d, edits = None, {}, []
+                try:
+                    d = P.load(self.ctx, q, [name, v])
+                    if q == self._quality():
+                        diff = P.changes(S, P.quality_only(P.capture(S)), d["frame"])
                         changed = len(diff)
-                    except (OSError, ValueError, TypeError):
-                        pass
-                out.append(dict(quality=q, name=name, version=v, latest=newer.get(q, v), changed=changed))
+                        edits = [(self.RR.label(k), f"{self.setting_text(k, a)}  →  {self.setting_text(k, b)}")
+                                 for k, a, b, _t in diff]
+                except (OSError, ValueError, TypeError):
+                    pass
+                size = ((d.get("frame") or {}).get("render") or {}).get("resolution") or []
+                out.append(dict(quality=q, name=name, version=v, latest=newer.get(q, v), changed=changed, edits=edits, on=q == self._quality(),
+                                source=dict(shot=d.get("shot"), user=d.get("author"), date=d.get("saved")), note=d.get("note") or "",
+                                size=size[:2]))
             return out
 
         def __init__(self, parent=None):
@@ -1330,6 +1342,8 @@ def build(Base, Classic, S, presentation):
                 self.watch()
             else:
                 self.stop_watch()
+                if self.sum_lbl.text().startswith("Right-click Rig"):    # it is about the lights
+                    self.sum_lbl.clear()
             if self.valid():
                 self._show_quality()
                 if index == 1:
@@ -1819,7 +1833,7 @@ def build(Base, Classic, S, presentation):
             self.scope.setCurrentIndex(max(0, self.scope.findData(prev)))
             self.scope.blockSignals(False)
             self.filter()
-            self.sum_lbl.setText("Right-click Rig for maintenance or a light for actions.")
+            self.sum_lbl.setText("Right-click Rig for maintenance or a light for actions." if self.tabs.currentIndex() == 0 else "")
             if m.orphaned:
                 self.sum_lbl.setText(
                     "Check %d lights with missing instance metadata. They are shown as Local."

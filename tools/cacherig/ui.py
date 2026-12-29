@@ -10,6 +10,8 @@ toolbar's widgets, colours and glyphs without importing them. Not meant to be ru
 """
 
 import time
+if TOOLS_DIR not in sys.path: sys.path.insert(0, TOOLS_DIR)
+import stm_rig_ui
 
 
 # ── versions on disk (no Max here, tested on its own) ────────────────────────
@@ -153,11 +155,7 @@ def cr_scan():
 # ── window ───────────────────────────────────────────────────────────────────
 class CacheRigDialog(StmToolDialog):
     STATE = {"missing": ("File missing", "#e06060"), "mismatch": ("XRef on v%03d", "#e06060"), "update": ("New version", "#d4b44a"), "absent": ("Not in v%03d", "#d98a4a"), "ok": ("Up to date", "#70aa70")}
-    EXTRA = """
-        QTreeWidget { background: #1f1f1f; color: #d8d8d8; border: 1px solid #3d3d3d; border-radius: 4px; font-size: 9pt; outline: none; }
-        QTreeWidget::item { padding: 5px 4px; border-bottom: 1px solid #2a2a2a; }
-        QTreeWidget::item:selected { background: #2f4a54; color: #ffffff; }
-        QHeaderView::section { background: #2a2a2a; color: #9a9a9a; border: none; border-bottom: 1px solid #3d3d3d; padding: 5px 6px; font-size: 8pt; }
+    EXTRA = stm_rig_ui.LIST + """
         QTreeWidget QComboBox { padding: 1px 6px; }
         QTreeWidget QComboBox:disabled { background: transparent; border-color: #333333; color: #8c8c8c; }
     """
@@ -171,12 +169,13 @@ class CacheRigDialog(StmToolDialog):
                          "the file: materials, layers, IDs and modifiers stay.", parent)
         self.host = parent                                   # the toolbar, also when it is inside the Shot window
         self.rows, self.combos, self._seen, self._slow = [], [], None, False
+        box = self.card(); self.body.setStretch(self.body.count() - 1, 1)
         top = QtWidgets.QHBoxLayout()
-        self.sum_lbl = self.label("", "value_big"); top.addWidget(self.sum_lbl, 1)
+        self.sum_lbl = self.label("", "value"); top.addWidget(self.sum_lbl, 1)
         for t, slot, tip in (("Refresh", self.refresh, "Reads the scene and the folders again"),
                              ("Set all to latest", self._all_latest, "Chooses the newest version in every row; Apply changes them")):
             b = QtWidgets.QPushButton(t); b.setAutoDefault(False); b.setToolTip(tip); b.clicked.connect(lambda c=False, s=slot: s()); top.addWidget(b)
-        self.body.addLayout(top)
+        box.addLayout(top)
         self.view = QtWidgets.QTreeWidget(); self.view.setStyleSheet(self.EXTRA); self.view.setRootIsDecorated(False)
         self.view.setHeaderLabels(["Cache", "Version", "State", "In", "Objects", "Type"])
         self.view.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
@@ -188,7 +187,7 @@ class CacheRigDialog(StmToolDialog):
         for i, wd in enumerate(self.WIDTHS): self.view.setColumnWidth(i, wd)
         self.view.itemDoubleClicked.connect(lambda it, col: self._select())
         self.view.itemSelectionChanged.connect(self._selection)
-        self.body.addWidget(self.view, 1)
+        box.addWidget(self.view, 1)
         row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
         self.btn_sel = QtWidgets.QPushButton("Select objects"); self.btn_dir = QtWidgets.QPushButton("Open folder")
         self.btn_sel.setToolTip("Selects in the scene the objects of those caches. Double click on a row does the same")
@@ -196,14 +195,15 @@ class CacheRigDialog(StmToolDialog):
         self.btn_link.setToolTip("Points the selected row to another file (a cache that moved)")
         for b, slot in ((self.btn_sel, self._select), (self.btn_dir, self._folder), (self.btn_link, self._relink)):
             b.setAutoDefault(False); b.clicked.connect(lambda c=False, s=slot: s()); row.addWidget(b)
-        row.addStretch(); self.body.addLayout(row)
+        row.addStretch(); box.addLayout(row)
         hint = self.label("XREF: the cache is inside that .max, and its version is changed there. Double click selects its objects. If a new version brings objects that weren't in the old one, import those by hand: here only the "
                           "objects already in the scene are updated.", "hint"); hint.setWordWrap(True)
-        self.body.addWidget(hint)
+        box.addWidget(hint)
         self.info = self.label("", "result"); self.info.setWordWrap(True); self.foot.addWidget(self.info, 1)
         self.foot.addWidget(self.flat_button("Close", self.close))
         self.btn_apply = self.main_button("Apply", self._apply); self.foot.addWidget(self.btn_apply)
         for b in (self.btn_sel, self.btn_dir, self.btn_link, self.btn_apply): b.setStyleSheet(self.OFF)
+        self.setStyleSheet(self.styleSheet() + "QDialog, QWidget#page, QWidget#footer { background: #282828; }")
         self.setMinimumSize(760, 540)
         self._restore()
         self.refresh()
@@ -226,7 +226,8 @@ class CacheRigDialog(StmToolDialog):
     def hideEvent(self, e):
         try:
             st = self._settings()
-            if self.isWindow(): st.setValue("geometry", self.saveGeometry())
+            if not self.isWindow(): return super().hideEvent(e)          # inside Shot it has its own
+            st.setValue("geometry", self.saveGeometry())
             st.setValue("columns", ",".join(str(self.view.columnWidth(i)) for i in range(len(self.WIDTHS))))
         except Exception:
             pass

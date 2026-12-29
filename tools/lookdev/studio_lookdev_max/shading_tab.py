@@ -96,7 +96,7 @@ class ShadingTab(QtWidgets.QWidget):
         self.d = {"objects": [], "materials": []}
         self._busy = False
         self._build()
-        self._stamp = None
+        self._stamp, self._about, self._found = None, {}, None
         if not lazy:
             QtCore.QTimer.singleShot(0, self.refresh)
 
@@ -113,6 +113,8 @@ class ShadingTab(QtWidgets.QWidget):
                 color:#888; background:#303030; border-color:#444;
             }
             QWidget#footer QPushButton#ok_btn { min-width:116px; }
+            QFrame#card QTabBar, QFrame#card QStackedWidget, QFrame#card QStackedWidget > QWidget { background:#313131; }
+            QLabel#badge { color:#4ec9c9; border:1px solid #2f6f78; border-radius:2px; padding:1px 6px; background:#263437; }
             QWidget#footer QPushButton#publishVersion, QWidget#footer QPushButton#ok_btn {
                 font-size:10pt; font-weight:600;
             }
@@ -127,12 +129,13 @@ class ShadingTab(QtWidgets.QWidget):
         stack.setSpacing(10)
         outer.addWidget(presentation.scroll(body),1)
         v = presentation.card(stack,"Shot")
+        self.shot_card = v.parentWidget()
         row = QtWidgets.QHBoxLayout()
         self.shot_lbl = _label("", "value_big"); row.addWidget(self.shot_lbl); row.addStretch()
         self.info_toggle = QtWidgets.QToolButton()
         self.info_toggle.setText("Details")
         self.info_toggle.setCheckable(True)
-        storage = QtWidgets.QPushButton("Storage…")
+        self.b_storage = storage = QtWidgets.QPushButton("Storage…")
         storage.clicked.connect(lambda: presentation.storage_dialog(self,rt) and self.refresh())
         row.addWidget(storage)
         row.addWidget(self.info_toggle)
@@ -141,6 +144,7 @@ class ShadingTab(QtWidgets.QWidget):
         self.mode_lbl = _label("", "dim", True)
         v.addWidget(self.mode_lbl)
         v = presentation.card(stack,"Asset")
+        self.asset_card = v.parentWidget()
         row = QtWidgets.QHBoxLayout(); row.setSpacing(6)
         row.addWidget(_label("Asset", "formlabel"))
         self.cb_asset = QtWidgets.QComboBox(); self.cb_asset.setMinimumWidth(135); self.cb_asset.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
@@ -181,7 +185,7 @@ class ShadingTab(QtWidgets.QWidget):
         self.collect_maps.setToolTip("Copy bitmap and UDIM sets to the project's .lookrig/textures folder. "
                                      "Publish relinks the materials here and in the library. Sources stay on disk. "
                                      "Turn off to keep external paths.")
-        options = QtWidgets.QHBoxLayout()
+        self.options = options = QtWidgets.QHBoxLayout()
         options.addWidget(self.collect_maps)
         options.addStretch()
         v.addLayout(options)
@@ -313,6 +317,16 @@ class ShadingTab(QtWidgets.QWidget):
         foot.addWidget(self.b_publish)
         foot.addWidget(self.b_main)
 
+
+    def compact(self):
+        """Inside the Shot window, which already says the shot: its box goes, and what else it had joins the asset's."""
+        self.shot_card.hide()
+        self.b_publish_top.hide()                                 # the one below does the same
+        self.asset_card.findChild(QtWidgets.QLabel, "caption").hide()
+        self.options.insertWidget(2, self.badge)                  # after the space: the version, then what is newer
+        for w in (self.b_storage, self.info_toggle):
+            self.options.addWidget(w)
+        self.asset_card.layout().insertWidget(self.asset_card.layout().indexOf(self.info_lbl), self.mode_lbl)
 
     def _publish_button(self):
         button = QtWidgets.QPushButton("Publish version…")
@@ -487,6 +501,7 @@ class ShadingTab(QtWidgets.QWidget):
         t.setColumnWidth(0, 220); t.setColumnWidth(1, 100)
         t.header().setStretchLastSection(True)
         t.setMinimumHeight(200)
+        t.setStyleSheet(presentation.LIST)
         return t
 
     # ── context: shot, scopes ──
@@ -626,18 +641,34 @@ class ShadingTab(QtWidgets.QWidget):
         a = self._asset()
         return (a, self._pin(a, self.ctx), json.dumps(S.get_overrides(a), sort_keys=True)) if a else None
 
-    def status(self):
-        """[dict(name, version, latest, kept)] of the assets in the scene, without reading their materials. kept: materials
-        and assignments this shot has its own way."""
+    def status(self, scan=True):
+        """[dict(name, scope, version, latest, kept, objects, materials, source, note)] of the assets in the scene, without
+        reading their materials. kept: [(material, what)] this shot has its own way.
+        scan False: the assets found the last time (looking for them goes through every object of the scene)."""
         ctx = self._context()
         roots = {R.PROJECT: (ctx or {}).get("project_root"), R.SEQUENCE: (ctx or {}).get("seq_root")}
         out = []
-        for a in S.assets_in_scene():
-            _scope, root = R.find_asset(a, roots)
+        if scan or self._found is None:
+            self._found = S.assets_in_scene()
+        for a in self._found:
+            scope, root = R.find_asset(a, roots)
             published = R.list_versions(root, a) if root else []
             ovr = S.get_overrides(a)
-            out.append(dict(name=a, version=self._pin(a, ctx) if published else None,
-                            latest=published[-1][0] if published else None, kept=len(ovr["mats"]) + len(ovr["assign"])))
+            version = self._pin(a, ctx) if published else None
+            path = dict(published).get(version)
+            if path and path not in self._about:                 # a published version doesn't change
+                try:
+                    rig = R.load_rig(path)
+                    self._about[path] = dict(objects=len(rig["objects"]), materials=len(rig["materials"]),
+                                             source=rig.get("source") or {}, note=rig.get("note") or "")
+                except (OSError, ValueError, KeyError):
+                    pass
+            out.append(dict(self._about.get(path, {}), name=a, version=version, latest=published[-1][0] if published else None,
+                            scope="PROJECT" if scope == R.PROJECT else "SEQUENCE" if scope == R.SEQUENCE else "",
+                            kept=[(m, "Whole material" if S.LOCAL_GRAPH in ovr["mats"][m] else ", ".join(ovr["mats"][m]))
+                                  for m in sorted(ovr["mats"], key=str.lower)]
+                            + [("Material on %d object%s" % (len(ovr["assign"]), "s" if len(ovr["assign"]) > 1 else ""), "Another material here")] * bool(ovr["assign"]),
+                            changes=len(ovr["mats"]) + len(ovr["assign"])))
         return sorted(out, key=lambda e: e["name"].lower())
 
     def show_asset(self, name):

@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.14.0"
+VERSION = "4.15.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -1624,9 +1624,10 @@ G_CACHE = _g('<path d="M2.5,4 C2.5,1.4 11.5,1.4 11.5,4 V11.5 C11.5,14.1 2.5,14.1
              '<path d="M11.6,13.6 V9.4 M9.8,11.1 L11.6,9.3 L13.4,11.1" fill="none" stroke="{a}" stroke-width="1.4" '
              'stroke-linecap="round" stroke-linejoin="round"/>')
 
-G_SHOT = _g('<rect x="1.8" y="2.6" width="12.4" height="10.8" rx="1.4" fill="none" stroke="{b}" stroke-width="1.2"/>'
-            '<path d="M4.4,6 H9 M4.4,8.2 H9 M4.4,10.4 H9" stroke="{b}" stroke-width="1.1" stroke-linecap="round"/>'
-            '<circle cx="11.7" cy="6" r="1" fill="{a}"/><circle cx="11.7" cy="8.2" r="1" fill="{b}"/><circle cx="11.7" cy="10.4" r="1" fill="{a}"/>')
+G_SHOT = _g('<path d="M1.7,5.6 L13.3,1.5 L14.3,4.3 L2.7,8.4 Z" fill="{a}" stroke="{a}" stroke-width="0.8" stroke-linejoin="round"/>'
+            '<path d="M4.9,4.5 L6.9,6.9 M8.4,3.2 L10.4,5.6 M11.6,2.1 L13.2,4.1" stroke="#262626" stroke-width="1.3"/>'
+            '<rect x="2.3" y="8.3" width="11.9" height="6.2" rx="0.9" fill="none" stroke="{b}" stroke-width="1.4"/>'
+            '<path d="M5,11.4 H11.5" stroke="{b}" stroke-width="1.2" stroke-linecap="round"/>')
 
 G_PREFLIGHT = _g('<rect x="2.5" y="2.5" width="11" height="12" rx="1.2" fill="none" stroke="{b}" stroke-width="1.2"/>'
                  '<rect x="5.5" y="1.2" width="5" height="2.6" rx="0.8" fill="{b}"/>'
@@ -2739,7 +2740,7 @@ class StudioToolbar(QtWidgets.QWidget):
             ("Rigging", "Super Attach", G_ATTACH, "Attaches many objects at once, in parts, keeping normals", self._open_superattach),
             ("Animation", "Studio Library", _svg_library, "Pose and animation library (shared between the toolbars)",
              lambda: self._run_smart_script(PATH_LIBRARY)),
-            ("Scene", "Shot", G_SHOT,
+            ("Scene", "Shot Rig", G_SHOT,
              "What this shot uses and what is newer: lights, shading, caches and render settings in one window", self._open_shot),
             ("Scene", "Cache Rig", G_CACHE,
              "The scene's Alembic / VDB caches, their versions and the ones published after them", self._open_cacherig),
@@ -3019,7 +3020,7 @@ class StudioToolbar(QtWidgets.QWidget):
             "render_passes": ("Render Passes", G_PASSES, self._open_render_passes,
                               "Render Passes\nSeveral renders of the same scene: visible / matte / off, lights and output per pass"),
             "magic_tools": ("Magic Tools", G_MAGIC, self._open_magictools, "Magic Tools\nDummy ⇄ Point, Fit Box, Pivot, Match, Bake…"),
-            "shot": ("Shot", G_SHOT, self._open_shot, "Shot\nLights, shading, caches and render settings of this shot, and what is newer"),
+            "shot": ("Shot Rig", G_SHOT, self._open_shot, "Shot Rig\nLights, shading, caches and render settings of this shot, and what is newer"),
             "cache_rig": ("Cache Rig", G_CACHE, self._open_cacherig, "Cache Rig\nVersions of the scene's caches"),
             "preflight": ("Preflight", G_PREFLIGHT, self._open_preflight, "Preflight\nChecks the scene before a render"),
             "super_attach": ("Super Attach", G_ATTACH, self._open_superattach, "Super Attach\nAttaches many objects at once"),

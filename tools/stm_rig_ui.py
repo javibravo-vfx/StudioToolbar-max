@@ -4,7 +4,7 @@ try:
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets as W
 
-VERSION = "4.14.0"
+VERSION = "4.15.0"
 
 STYLE = """
 QWidget#rigPage, QWidget#page, QWidget#rigArea, QWidget#footer {background:#282828; color:#dedede;}
@@ -33,6 +33,15 @@ QFrame#card QTreeWidget::item {padding:3px 2px;}
 QFrame#card QTreeWidget::item:selected {background:#2f5560; color:#fff;}
 QFrame#card QHeaderView::section {background:#262626; color:#aaa; border:none; border-bottom:1px solid #3a3a3a; padding:4px 6px; font-size:8pt;}
 """
+
+# The lists of every rig window, as in Light Rig
+LIST = """
+    QTreeWidget {background-color:#1e2021; color:#dedede; border:1px solid #424547; border-radius:4px; outline:none;}
+    QTreeWidget::item {padding:4px 3px;}
+    QTreeWidget::item:selected {background-color:#265460; color:white;}
+    QHeaderView::section {padding:5px; color:#bbbbbb; background-color:#282a2c; border:none; border-bottom:1px solid #414345;}
+"""
+
 
 def title(name):
     return "%s  —  Studio Toolbar  v%s"%(name, VERSION)

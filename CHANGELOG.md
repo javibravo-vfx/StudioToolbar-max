@@ -1,5 +1,12 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.15.0
+- Shot is now **Shot Rig**. Its first page is one list, with the arrows and icons of Render Passes: every light rig, asset, cache and render profile, who published that version, and what this shot changed, by name.
+- Shot Rig: coming back to the window no longer goes through every object of the scene. The Listener says how long each part took to open.
+- Shot Rig: icons on the tabs, versions in teal labels, and Update all looks off when there is nothing to update. The window can be minimized.
+- Shot Rig: Shading no longer repeats the shot. Storage, Details and the version in the scene are next to the asset.
+- Light Rig, Lookdev Rig and Cache Rig have the same backgrounds and lists, also as tabs of Shot Rig.
+
 ## v4.14.0
 - **Shot** (Scene): one window with what the open shot uses: rig, assets, caches and render profile, the version of each and what is newer. Update one or all, each with its own list of changes.
 - Shot has Light Rig, Lookdev Rig's Shading and Cache Rig as tabs. They are the same tools with the same scene data, so their own windows stay and can be used in parallel. Preview and Final are always at hand.

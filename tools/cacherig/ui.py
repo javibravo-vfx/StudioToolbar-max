@@ -9,6 +9,9 @@ Loaded by StudioToolbar-max.py when it starts: this file runs in the toolbar's n
 toolbar's widgets, colours and glyphs without importing them. Not meant to be run on its own.
 """
 
+import time
+
+
 # ── versions on disk (no Max here, tested on its own) ────────────────────────
 CR_VER = re.compile(r"(?<![A-Za-z0-9])([vV])(\d{1,4})(?![A-Za-z0-9])")
 CR_FRAME = re.compile(r"#+|<frame\d*>|\$F\d*|%0?\d*d", re.I)       # name.####.vdb and the like
@@ -166,7 +169,8 @@ class CacheRigDialog(StmToolDialog):
         super().__init__(G_CACHE, "Cache Rig",
                          "The caches this scene reads and the versions published after them. Changing version only changes "
                          "the file: materials, layers, IDs and modifiers stay.", parent)
-        self.rows, self.combos = [], []
+        self.host = parent                                   # the toolbar, also when it is inside the Shot window
+        self.rows, self.combos, self._seen, self._slow = [], [], None, False
         top = QtWidgets.QHBoxLayout()
         self.sum_lbl = self.label("", "value_big"); top.addWidget(self.sum_lbl, 1)
         for t, slot, tip in (("Refresh", self.refresh, "Reads the scene and the folders again"),
@@ -222,7 +226,7 @@ class CacheRigDialog(StmToolDialog):
     def hideEvent(self, e):
         try:
             st = self._settings()
-            st.setValue("geometry", self.saveGeometry())
+            if self.isWindow(): st.setValue("geometry", self.saveGeometry())
             st.setValue("columns", ",".join(str(self.view.columnWidth(i)) for i in range(len(self.WIDTHS))))
         except Exception:
             pass
@@ -243,14 +247,35 @@ class CacheRigDialog(StmToolDialog):
 
     def refresh(self, keep_info=False):
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        start = time.time()
         try:
-            self.rows = cr_rows(cr_scan())
+            scan = cr_scan()
+            self.rows = cr_rows(scan)
+            self._seen = self._sign(scan)
             if not keep_info: self.info.setText("")
         except Exception as e:
             self.rows = []; self.info.setText(f"Error: {e}")
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
+        self._slow = time.time() - start > 0.6
         self._fill()
+
+    @staticmethod
+    def _sign(scan): return sorted((i[0], i[4].lower()) for i in scan)
+
+    def check(self):
+        """Another window can change the caches: reads them again if they aren't the ones listed. Skipped in scenes where
+        reading takes long (Refresh does it)."""
+        if self._slow or QtWidgets.QApplication.activeModalWidget(): return
+        try:
+            if self._sign(cr_scan()) != self._seen: self.refresh()
+        except Exception as e:
+            self.info.setText(f"Error: {e}")
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QtCore.QEvent.ActivationChange and self.isWindow() and self.isActiveWindow() and getattr(self, "_seen", None) is not None:
+            self.check()
 
     def _fill(self):
         self.view.clear(); self.combos = []
@@ -334,8 +359,8 @@ class CacheRigDialog(StmToolDialog):
         except Exception as e:
             bad, msg = 1, f"Error: {e}"
         self.info.setText(msg)
-        if hasattr(self.parent(), "_set_status"):
-            self.parent()._set_status("Caches changed" if not bad else "Cache Rig", "#70aa70" if not bad else "#d4a017", msg)
+        if hasattr(self.host, "_set_status"):
+            self.host._set_status("Caches changed" if not bad else "Cache Rig", "#70aa70" if not bad else "#d4a017", msg)
         self.refresh(keep_info=True)
 
     def _select(self):
@@ -350,7 +375,7 @@ class CacheRigDialog(StmToolDialog):
     def _folder(self):
         d = os.path.dirname(self._selected()[0]["path"])
         while d and not os.path.isdir(d) and os.path.dirname(d) != d: d = os.path.dirname(d)
-        self.parent()._open_in_explorer(d)
+        self.host._open_in_explorer(d)
 
     def _relink(self):
         r = self._selected()[0]

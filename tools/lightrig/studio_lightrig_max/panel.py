@@ -654,7 +654,62 @@ def build(Base, Classic, S, presentation):
             return Classic._collect_data(self, rig)
 
         _save_new_rig = Classic._save_new_rig
-        _run = Classic._run
+
+        def _run(self, label, fn):
+            out = Classic._run(self, label, fn)
+            self._stamp = self.stamp()
+            return out
+
+        def stamp(self):
+            """What the scene keeps of the rig and the render profiles. Another window (Shot, a second Light Rig) can
+            change it."""
+            try:
+                return (S._file_prop("lightrig_mix_v1", ""), S._file_prop(P.KEY, ""), S.get_quality(),
+                        tuple(sorted(S.get_render_overrides() or [])))
+            except Exception:  # noqa: BLE001
+                return None
+
+        def rig_status(self):
+            """What this scene uses of each rig: ([dict(name, versions, latest, changed, missing, errors, main)], local
+            lights)."""
+            m = self.model
+            if not m:
+                return [], 0
+            main, found = m.active_name(), {}
+            for r in m.managed():
+                e = found.setdefault(r["rig"], dict(name=r["rig"], versions=set(), latest=None, changed=0, missing=0,
+                                                    errors=0, main=r["rig"] == main))
+                if str(r["version"]).isdigit():
+                    e["versions"].add(int(r["version"]))
+                e["changed"] += bool(r["keys"])
+                e["missing"] += r["status"] == "Missing"
+                e["errors"] += bool(r.get("error")) or r["status"] == "Unavailable"
+            for e in found.values():
+                try:
+                    published = self.R.list_versions(self.root, e["name"]) if self.root else []
+                    e["latest"] = published[-1][0] if published else None
+                except OSError:
+                    e["errors"] += 1
+            return (sorted(found.values(), key=lambda e: (not e["main"], e["name"].lower())),
+                    sum(1 for r in m.rows.values() if r["status"] == "Local" and r["here"]))
+
+        def render_status(self):
+            """[dict(quality, name, version, latest, changed)] of the render profiles this scene uses. changed: settings
+            that aren't as in the profile, None for the quality that isn't on."""
+            out = []
+            if not self.ctx:
+                return out
+            newer = {q: v for q, _n, v in self.news()}
+            for q, (name, v) in sorted(P.state(S)["pins"].items()):
+                changed = None
+                if q == self._quality():
+                    try:
+                        diff = P.changes(S, P.quality_only(P.capture(S)), P.load(self.ctx, q, [name, v])["frame"])
+                        changed = len(diff)
+                    except (OSError, ValueError, TypeError):
+                        pass
+                out.append(dict(quality=q, name=name, version=v, latest=newer.get(q, v), changed=changed))
+            return out
 
         def __init__(self, parent=None):
             super().__init__(
@@ -684,6 +739,7 @@ def build(Base, Classic, S, presentation):
             self.cb_rig = W.QComboBox(self)
             self.cb_rig.hide()
             head = self.card()
+            self.head = head.parentWidget()
             self.shot = self.label("", "value_big")
             self.RR = S.RR
             self.mode, self.pinned, self.rig, self.rrows = "shot", None, None, []
@@ -1055,7 +1111,8 @@ def build(Base, Classic, S, presentation):
                 and not self._busy
             ):
                 self.motion_state()
-                if self._scene_path() != self._ctx_path:
+                quiet = not W.QApplication.activePopupWidget() and not W.QApplication.activeModalWidget()
+                if self._scene_path() != self._ctx_path or (quiet and self.stamp() != self._stamp):
                     self.refresh()
                 elif (
                     self._callback is None
@@ -1698,6 +1755,7 @@ def build(Base, Classic, S, presentation):
             except Exception as e:
                 self.model = None
                 self.sum_lbl.setText(str(e))
+            self._stamp = self.stamp()
 
         def draw(self):
             m = self.model

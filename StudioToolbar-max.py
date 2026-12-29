@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.13.1"
+VERSION = "4.14.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -71,7 +71,7 @@ PATH_LIGHTRIG    = os.path.join(TOOLS_DIR, "lightrig")
 PATH_PASSES      = os.path.join(TOOLS_DIR, "renderpasses")
 # Folders of the toolbar's own tools (not listed under Scripts). "cameramonitor" is gone since 4.10.2, but an update can leave its folder
 BUILTIN_TOOLS    = ("pbrbuilder", "overscan", "imageplane", "showtextures", "bakecamera", "studiolibrary", "lookdev",
-                    "magictools", "superattach", "lightrig", "renderpasses", "cameramonitor", "cacherig", "preflight")
+                    "magictools", "superattach", "lightrig", "renderpasses", "cameramonitor", "cacherig", "preflight", "shot")
 
 # rootNode AppData slot where Set Paths stores the paths inside the .max
 STM_APPDATA_PATHS = 731101
@@ -1624,6 +1624,10 @@ G_CACHE = _g('<path d="M2.5,4 C2.5,1.4 11.5,1.4 11.5,4 V11.5 C11.5,14.1 2.5,14.1
              '<path d="M11.6,13.6 V9.4 M9.8,11.1 L11.6,9.3 L13.4,11.1" fill="none" stroke="{a}" stroke-width="1.4" '
              'stroke-linecap="round" stroke-linejoin="round"/>')
 
+G_SHOT = _g('<rect x="1.8" y="2.6" width="12.4" height="10.8" rx="1.4" fill="none" stroke="{b}" stroke-width="1.2"/>'
+            '<path d="M4.4,6 H9 M4.4,8.2 H9 M4.4,10.4 H9" stroke="{b}" stroke-width="1.1" stroke-linecap="round"/>'
+            '<circle cx="11.7" cy="6" r="1" fill="{a}"/><circle cx="11.7" cy="8.2" r="1" fill="{b}"/><circle cx="11.7" cy="10.4" r="1" fill="{a}"/>')
+
 G_PREFLIGHT = _g('<rect x="2.5" y="2.5" width="11" height="12" rx="1.2" fill="none" stroke="{b}" stroke-width="1.2"/>'
                  '<rect x="5.5" y="1.2" width="5" height="2.6" rx="0.8" fill="{b}"/>'
                  '<polyline points="5,9 7.2,11.2 11.2,6.8" fill="none" stroke="{a}" stroke-width="1.5" '
@@ -2735,6 +2739,8 @@ class StudioToolbar(QtWidgets.QWidget):
             ("Rigging", "Super Attach", G_ATTACH, "Attaches many objects at once, in parts, keeping normals", self._open_superattach),
             ("Animation", "Studio Library", _svg_library, "Pose and animation library (shared between the toolbars)",
              lambda: self._run_smart_script(PATH_LIBRARY)),
+            ("Scene", "Shot", G_SHOT,
+             "What this shot uses and what is newer: lights, shading, caches and render settings in one window", self._open_shot),
             ("Scene", "Cache Rig", G_CACHE,
              "The scene's Alembic / VDB caches, their versions and the ones published after them", self._open_cacherig),
             ("Scene", "Preflight", G_PREFLIGHT,
@@ -2902,6 +2908,9 @@ class StudioToolbar(QtWidgets.QWidget):
     def _open_cacherig(self):
         return self._open_tool_window("_cacherig_win", "CacheRigDialog")
 
+    def _open_shot(self):
+        return self._open_tool_window("_shot_win", "ShotDialog")
+
     def _open_preflight(self):
         return self._open_tool_window("_preflight_win", "PreflightDialog")
 
@@ -3010,6 +3019,7 @@ class StudioToolbar(QtWidgets.QWidget):
             "render_passes": ("Render Passes", G_PASSES, self._open_render_passes,
                               "Render Passes\nSeveral renders of the same scene: visible / matte / off, lights and output per pass"),
             "magic_tools": ("Magic Tools", G_MAGIC, self._open_magictools, "Magic Tools\nDummy ⇄ Point, Fit Box, Pivot, Match, Bake…"),
+            "shot": ("Shot", G_SHOT, self._open_shot, "Shot\nLights, shading, caches and render settings of this shot, and what is newer"),
             "cache_rig": ("Cache Rig", G_CACHE, self._open_cacherig, "Cache Rig\nVersions of the scene's caches"),
             "preflight": ("Preflight", G_PREFLIGHT, self._open_preflight, "Preflight\nChecks the scene before a render"),
             "super_attach": ("Super Attach", G_ATTACH, self._open_superattach, "Super Attach\nAttaches many objects at once"),
@@ -4920,7 +4930,7 @@ class StmToolDialog(QtWidgets.QDialog):
 # Each tool's window lives next to its script. A ui.py runs in this file's namespace: it uses the
 # toolbar's widgets, colours and glyphs (StmToolDialog above, IC_ACCENT, menu_icon…) and its classes are
 # reached as before (OverscanDialog, LightRigDialog…). Order matters: Magic Tools reuses Super Attach's.
-TOOL_UIS = ("overscan", "bakecamera", "superattach", "magictools", "lightrig", "renderpasses", "cacherig", "preflight")
+TOOL_UIS = ("overscan", "bakecamera", "superattach", "magictools", "lightrig", "renderpasses", "cacherig", "preflight", "shot")
 
 def _load_tool_uis():
     for name in TOOL_UIS:

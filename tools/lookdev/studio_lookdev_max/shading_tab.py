@@ -8,6 +8,7 @@ Each asset is published in its scope, chosen when it's first published: Project 
 sequence, kept in its master shot) — and it can move. Engine: shading.py · rules: shared studio_shading/rig.py.
 """
 
+import json
 import os
 import sys
 import re
@@ -82,7 +83,8 @@ class _MatTree(QtWidgets.QTreeWidget):
 
 
 class ShadingTab(QtWidgets.QWidget):
-    def __init__(self, dialog):
+    def __init__(self, dialog, lazy=False):
+        """lazy: reads the scene the first time it is shown."""
         super().__init__(dialog)
         self.dlg = dialog
         self.P = _pipeline()
@@ -94,7 +96,9 @@ class ShadingTab(QtWidgets.QWidget):
         self.d = {"objects": [], "materials": []}
         self._busy = False
         self._build()
-        QtCore.QTimer.singleShot(0, self.refresh)
+        self._stamp = None
+        if not lazy:
+            QtCore.QTimer.singleShot(0, self.refresh)
 
     # ── ui ──
     def _build(self):
@@ -608,12 +612,41 @@ class ShadingTab(QtWidgets.QWidget):
         a = self._asset()
         return R.shot_file(self.ctx["projects"], a) if (self.ctx and a) else None
 
-    def _read_pin(self, vers):
-        d = R.load_shot_setup(self._shot_path())
-        self.pinned = S.scene_version(self._asset(),(self.ctx or {}).get("shot","")) or (
+    def _pin(self, a, ctx):
+        """The version of an asset this shot uses, None when it isn't linked."""
+        d = R.load_shot_setup(R.shot_file(ctx["projects"], a) if (ctx and a) else None)
+        return S.scene_version(a,(ctx or {}).get("shot","")) or (
             int(d["based_on"]) if d and d.get("based_on") else None)
-        if not vers:
-            self.pinned=None
+
+    def _read_pin(self, vers):
+        self.pinned = self._pin(self._asset(), self.ctx) if vers else None
+
+    def stamp(self):
+        """What the scene keeps of the asset. Another window (Shot, Lookdev Rig) can change it."""
+        a = self._asset()
+        return (a, self._pin(a, self.ctx), json.dumps(S.get_overrides(a), sort_keys=True)) if a else None
+
+    def status(self):
+        """[dict(name, version, latest, kept)] of the assets in the scene, without reading their materials. kept: materials
+        and assignments this shot has its own way."""
+        ctx = self._context()
+        roots = {R.PROJECT: (ctx or {}).get("project_root"), R.SEQUENCE: (ctx or {}).get("seq_root")}
+        out = []
+        for a in S.assets_in_scene():
+            _scope, root = R.find_asset(a, roots)
+            published = R.list_versions(root, a) if root else []
+            ovr = S.get_overrides(a)
+            out.append(dict(name=a, version=self._pin(a, ctx) if published else None,
+                            latest=published[-1][0] if published else None, kept=len(ovr["mats"]) + len(ovr["assign"])))
+        return sorted(out, key=lambda e: e["name"].lower())
+
+    def show_asset(self, name):
+        """Reads the scene again and goes to that asset."""
+        self.refresh()
+        i = self.cb_asset.findData(name)
+        if i >= 0 and i != self.cb_asset.currentIndex():
+            self.cb_asset.setCurrentIndex(i)
+        return i >= 0
 
     def _ver_changed(self):
         self.rig_path = self.cb_ver.currentData()
@@ -659,6 +692,8 @@ class ShadingTab(QtWidgets.QWidget):
         super().showEvent(event)
         if not self._busy:
             self._sel_timer.start()
+        if not hasattr(self,"_loaded_file"):
+            QtCore.QTimer.singleShot(0, lambda: hasattr(self,"_loaded_file") or self.refresh())
         if hasattr(self,"_loaded_file"):
             self.check_updates()
 
@@ -670,6 +705,9 @@ class ShadingTab(QtWidgets.QWidget):
         if self._busy or not hasattr(self,"_loaded_file") or not self.isVisible() or self._scene_changed() or not self._asset():
             return
         try:
+            if self._stamp is not None and self.stamp() != self._stamp:
+                self._asset_changed()
+                return
             versions = self._versions()
             latest = versions[-1][0] if versions else None
             if latest != getattr(self,"_last_latest",None):
@@ -856,6 +894,7 @@ class ShadingTab(QtWidgets.QWidget):
         self.tabs.setTabText(0, f"Materials ({len(self.d['materials'])})" + (" ●" if sm["changed"] + sm["rebuild"] + sm["missing"] else ""))
         self.tabs.setTabText(1, f"Objects ({len(self.d['objects'])})" + (" ●" if so["changed"] else ""))
         self.sum_lbl.setText("  ·  ".join(bits) if bits else "In step with the asset")
+        self._stamp = self.stamp()
 
     def _save_shot(self, rig=None):
         p, rig = self._shot_path(), rig or self.rig

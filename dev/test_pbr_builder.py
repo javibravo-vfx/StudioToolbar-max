@@ -157,13 +157,92 @@ def reflection_tests():
     assert m.texmap_reflection is None and m.texmap_reflection_on is False
 
 
+def names_tests():
+    """File names as the texture sites and Substance write them."""
+    def read(files, which=None):
+        with tempfile.TemporaryDirectory() as temp:
+            for f in files.split():
+                (Path(temp)/f).touch()
+            p = sets.discover(temp, which)
+        return p, {k:[x.name for x in v.values()] for k,v in p["maps"].items()}, {x.name for x,_ in p["unused"]}
+    p,m,u = read("rock_diff_4k.jpg rock_nor_gl_4k.exr rock_rough_4k.exr rock_disp_4k.png rock_ao_4k.jpg")
+    assert set(m)=={"BaseColor","Normal","Roughness","Height"} and p["normal"]=="gl" and p["prefix"]=="rock" and u=={"rock_ao_4k.jpg"}
+    p,m,u = read("Bricks_2K-JPG_Color.jpg Bricks_2K-JPG_NormalGL.jpg Bricks_2K-JPG_NormalDX.jpg Bricks_2K-JPG_AmbientOcclusion.jpg")
+    assert m["Normal"]==["Bricks_2K-JPG_NormalDX.jpg"] and p["dx"] and len(u)==2
+    p,m,u = read("abc_4K_Albedo.jpg abc_4K_Normal.jpg abc_4K_Gloss.jpg abc_4K_Displacement.exr abc_4K_Bump.jpg abc_4K_Specular.jpg")
+    assert m["Height"]==["abc_4K_Bump.jpg"] and m["Glossiness"] and p["normal"]=="" and u=={"abc_4K_Displacement.exr","abc_4K_Specular.jpg"}
+    p,m,u = read("a_BaseColor.exr a_BaseColor.tx a_Roughness_v001.png a_Roughness_v002.png a_Gloss.png")
+    assert m=={"BaseColor":["a_BaseColor.exr"],"Roughness":["a_Roughness_v002.png"]} and len(u)==3
+    p,m,u = read("a_BaseColor.png a_Roughness.png a_Specular_Color.png a_Coat_Roughness.png a_Coat_Normal.png")
+    assert set(m)=={"BaseColor","Roughness"} and len(p["sets"])==1 and len(u)==3
+    p,m,u = read("coat_BaseColor.png coat_Roughness.png")
+    assert len(m)==2 and not u, "an asset called coat"
+    two = "door_BaseColor.png door_Roughness.png door_AO.png wall_BaseColor.png wall_Normal.png wall_Roughness.png"
+    p,m,u = read(two)
+    assert p["sets"]==["wall","door"] and p["prefix"]=="wall" and not u
+    p,m,u = read(two,"door")
+    assert m["BaseColor"]==["door_BaseColor.png"] and u=={"door_AO.png"}
+    p,m,u = read("basecolor.png roughness.png")
+    assert p["prefix"]=="" and len(m)==2
+
+
+def gloss_tests():
+    rt = Runtime()
+    m,_,w = sets.build_vray(rt,"A",{"Glossiness":"a_gloss.png"},False,.1)
+    assert m.brdf_useRoughness is False and m.texmap_reflectionGlossiness and m.texmap_reflectionGlossiness.color_space==0 and not w
+    rt.Bitmaptexture = NS
+    rt.openBitmap = lambda f,gamma: (f,gamma)
+    rt.Physical_Material = lambda:properties("roughness_map roughness_inv")
+    m,_,w = sets.build_physical(rt,"A",{"Glossiness":"a_gloss.png"},False,.1)
+    assert m.roughness_inv is True and m.roughness_map.bitmap[1]==1.0 and not w
+
+
+def window_tests(app):
+    from PySide6 import QtCore
+    from PySide6.QtTest import QTest
+    rt = Runtime()
+    sys.modules["pymxs"] = NS(runtime=rt)
+    with tempfile.TemporaryDirectory() as temp:
+        for f in "door_BaseColor.png door_Roughness.png wall_BaseColor.png wall_Normal.png wall_Roughness.png".split():
+            (Path(temp)/f).touch()
+        b = sets.show()
+        b.engine.setCurrentText("V-Ray")
+        assert b.isVisible() and not b.isModal() and sets.show() is b
+        QTest.keyClicks(b.folder,temp)
+        QTest.keyClick(b.folder,QtCore.Qt.Key_Return)
+        assert b.plan and not b.created and b.go.isEnabled(), "Enter in the folder reads it, and creates nothing"
+        assert b.sets.isVisible() and b.sets.count()==2 and b.name.text()=="wall_MTL" and "check it" in b.flip_from.text()
+        b.build()
+        assert "wall_MTL" in b.note.text() and not b.go.isEnabled() and b.isVisible()
+        b.sets.setCurrentIndex(1)
+        b.sets.activated.emit(1)
+        assert b.name.text()=="door_MTL" and b.go.isEnabled() and not b.flip.isEnabled() and not b.note.text()
+        b.scan(True)
+        assert b.plan["prefix"]=="door", "reading again stays in the set"
+        Runtime.sceneMaterials = [NS(name="DOOR_mtl")]
+        before = b.created
+        b.build()
+        assert b.created==before and "already" in b.note.text() and b.go.isEnabled()
+        Runtime.sceneMaterials = []
+        (Path(temp)/"door_Roughness.png").unlink()
+        rt.VRayBitmap = None
+        b.build()
+        assert "V-Ray class" in b.note.text() and b.go.isEnabled() and app.overrideCursor() is None
+        b.folder.setText(temp+"/nothing")
+        assert not b.go.isEnabled() and b.plan is None
+        b.close()
+
+
 if __name__ == "__main__":
+    names_tests()
+    gloss_tests()
     normal_tests()
     reflection_tests()
     app = W.QApplication([])
     def fail(*a):
         raise AssertionError(a)
     W.QMessageBox.warning = fail
+    window_tests(app)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         for sub in ("Set_Full","Paint","Full"):

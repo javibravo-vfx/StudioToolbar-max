@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.18.1"
+VERSION = "4.19.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -2746,7 +2746,7 @@ class StudioToolbar(QtWidgets.QWidget):
              "Select an asset — builds camera, chrome / grey balls, colour chart and HDRI dome, and renders them", lambda: self._open_lookdev("turntable")),
             ("Lookdev", "PBR Material Builder", _svg_pbr,
              "Build a V-Ray or Physical Material in Slate from a texture folder",
-             lambda: self._run_smart_script(PATH_PBR)),
+             self._open_pbr),
             ("Lookdev", "Show Textures (toggle)", G_TEXTURES, "Toggles texture display for every material in the viewport",
              lambda: self._run_smart_script(PATH_TEXTURES)),
             ("Camera", "Overscan", G_OVERSCAN, "Adjusts camera overscan — adds bleed area outside the render frame", self._open_overscan),
@@ -2932,6 +2932,9 @@ class StudioToolbar(QtWidgets.QWidget):
         icons = {k: menu_icon(g).pixmap(30, 30) for k, g in (("shading", _svg_lookdev), ("library", G_HDRI), ("turntable", G_TURNTABLE))}
         self._run_smart_script(PATH_LOOKDEV, dict(LOOKDEV_VIEW=view, LOOKDEV_ICONS=icons))
 
+    def _open_pbr(self):
+        self._run_smart_script(PATH_PBR, dict(PBR_ICON=menu_icon(_svg_pbr).pixmap(30, 30)))
+
     def _open_shot(self, page=None):
         """page: "Lights", "Shading", "Caches" or "Render"; None leaves it where it is."""
         w = self._open_tool_window("_shot_win", "ShotDialog")
@@ -3039,8 +3042,8 @@ class StudioToolbar(QtWidgets.QWidget):
                                   "Remove Background\nRemoves/hides the environment background from the scene"),
             "overscan": ("Overscan", G_OVERSCAN, self._open_overscan, "Overscan\nAdds bleed area outside the render frame"),
             "bake_camera": ("Bake Camera", G_BAKECAM, self._open_bake_camera, "Bake Camera\nBakes any camera into a native one"),
-            "pbr_builder": ("PBR Material Builder", _svg_pbr, lambda: self._run_smart_script(PATH_PBR),
-                            "PBR Material Builder\\nBuild a material in Slate from a texture folder"),
+            "pbr_builder": ("PBR Material Builder", _svg_pbr, self._open_pbr,
+                            "PBR Material Builder\nBuild a material in Slate from a texture folder"),
             "hdri_library": ("HDRI Library", G_HDRI, lambda: self._open_lookdev("library"),
                              "HDRI Library\nHDRIs and light textures: browse, drag, put on lights"),
             "turntable": ("Turntable", G_TURNTABLE, lambda: self._open_lookdev("turntable"),

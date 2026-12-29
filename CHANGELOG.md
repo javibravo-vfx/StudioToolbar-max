@@ -1,5 +1,13 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.19.0
+- PBR Material Builder has the look of the other windows. The list shows every channel with its file, how its color is read and where it goes, also the ones the set doesn't have, and the images that are not used and why.
+- PBR Material Builder reads the names of Poly Haven, ambientCG, Megascans and Poliigon: 2K / 4K and v001 at the end, diff, nor_gl, col. With NormalDX and NormalGL together it takes DX; with bump and displacement, bump; with several sizes or versions of a map, the largest or newest.
+- PBR Material Builder: glossiness maps, in V-Ray and Physical.
+- PBR Material Builder: a folder with several sets has a Set list to choose one. Before it was an error.
+- PBR Material Builder: Specular Color, Coat Roughness and the like are no longer taken for the color or the roughness. When a normal map doesn't say if it is OpenGL or DirectX, it asks to check it.
+- PBR Material Builder: Enter in the folder reads it. Before it also created the material. The window stays open, leaves Max free, and takes a folder dropped on it.
+
 ## v4.18.1
 - Shot Rig: Sync render… always looks like Sync in Shading. When something is pending it only gets a dot.
 

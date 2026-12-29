@@ -25,6 +25,7 @@ Nothing else to install. Set your root, project prefix and folder layout in **�
 - **Versioned scenes** — open recent versions, save the next one in one click; GET reads the shot from the open file.
 - **Camera tools** — resolution and film gate presets, Overscan, Bake Camera, Image Plane.
 - **Paste From / Send To** — cameras from 3D Camera Pin, BackplateLab or a Nuke Camera node, and cameras, lights and cards to Nuke, After Effects, Houdini or another Max — no files.
+- **PBR Material Builder** — a V-Ray or Physical material in Slate from a folder of textures, UDIMs too.
 - **HDRI Library** — HDRIs and light textures with previews: drag them, or put them on the selected lights.
 - **Turntable** — chrome / grey balls, colour chart and HDRI dome turntable around the selection.
 - **Shot Rig** — what the open shot uses (lights, shading, caches, render settings), what is newer, and one place to update it.

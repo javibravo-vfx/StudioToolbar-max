@@ -191,7 +191,7 @@ check("paste cam: script error → critical dialog + red status", _Box.LOG[-1][0
 check("paste cam: a shortcut on the bar (default), textures button gone",
       "paste_from" in mgr2._sc_buttons and not hasattr(mgr2, "btn_textures"))
 ran = []
-mgr2._run_smart_script = lambda p: ran.append(p)
+mgr2._run_smart_script = lambda p, extra=None: ran.append(p)
 mgr2._open_bake_camera = lambda: ran.append(stm.PATH_BAKE_CAM)
 mgr2._open_overscan = lambda: ran.append(stm.PATH_OVERSCAN)
 pick["text"] = "Show Textures"; mgr2._open_tools_menu(); pick["text"] = None

@@ -4,7 +4,7 @@ try:
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets as W
 
-VERSION = "4.18.1"
+VERSION = "4.19.0"
 
 STYLE = """
 QWidget#rigPage, QWidget#page, QWidget#rigArea, QWidget#footer {background:#282828; color:#dedede;}
@@ -43,6 +43,7 @@ LIST = """
 """
 
 
+TAG = QtCore.Qt.UserRole + 2                 # of a cell in column 1: True draws it as a teal label, like the versions
 KEY = QtCore.Qt.UserRole + 1                 # of a row: its name in the memory of what is folded
 
 
@@ -164,7 +165,7 @@ class _VersionDelegate(W.QStyledItemDelegate):
 
     def paint(self, p, opt, index):
         text = str(index.data() or "")
-        if index.column() != 1 or not text.startswith("v"):
+        if index.column() != 1 or not (text.startswith("v") or index.data(TAG)):
             return super().paint(p, opt, index)
         w = opt.fontMetrics.horizontalAdvance(text) + 16
         r = QtCore.QRectF(opt.rect.left() + 2.5, opt.rect.top() + 4.5, min(w, opt.rect.width() - 6), opt.rect.height() - 9)

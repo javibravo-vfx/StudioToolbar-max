@@ -4,7 +4,7 @@ try:
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets as W
 
-VERSION = "4.15.0"
+VERSION = "4.16.0"
 
 STYLE = """
 QWidget#rigPage, QWidget#page, QWidget#rigArea, QWidget#footer {background:#282828; color:#dedede;}
@@ -96,13 +96,14 @@ def card(layout, title=None):
     return col
 
 
-def header(tabs):
+def header(tabs, title="Lookdev Rig", sub="Asset materials, lighting library and turntable", icon=None):
+    """Icon, name and one line. tabs: a tab widget whose tabs go on the right, or None."""
     bar = W.QWidget()
     bar.setObjectName("tool_head")
     line = W.QHBoxLayout(bar)
     line.setContentsMargins(18,12,18,12)
     line.setSpacing(12)
-    icon = W.QLabel()
+    given, icon = icon, W.QLabel()
     pm = QtGui.QPixmap(32,32)
     pm.fill(QtCore.Qt.transparent)
     painter = QtGui.QPainter(pm)
@@ -115,16 +116,18 @@ def header(tabs):
     for i,color in enumerate(("#4ec9c9","#888","#eee")):
         painter.fillRect(13+6*i,22,5,8,QtGui.QColor(color))
     painter.end()
-    icon.setPixmap(pm)
+    icon.setPixmap(given or pm)
     line.addWidget(icon)
     col = W.QVBoxLayout()
     col.setSpacing(2)
-    for text,style in (("Lookdev Rig","tool_title"),("Asset materials, lighting library and turntable","tool_sub")):
+    for text,style in ((title,"tool_title"),(sub,"tool_sub")):
         label = W.QLabel(text)
         label.setObjectName(style)
         label.setWordWrap(True)
         col.addWidget(label)
     line.addLayout(col,1)
+    if tabs is None:
+        return bar
     nav = W.QTabBar()
     nav.setObjectName("rig_nav")
     nav.setExpanding(False)

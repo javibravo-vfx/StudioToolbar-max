@@ -1156,6 +1156,44 @@ if _QtW is not None:
             dlg4.tabs.setCurrentIndex(i); app.processEvents(); dlg4.grab().save(out + n + ".png")
     dlg4.close()
 
+    # ── the separate windows ──
+    B = ui.builder
+    lib = ui.show("library"); lib.set_mode(ui.MODE_HDRI); app.processEvents()
+    vis = lambda w: w.isVisible()
+    check("library: folders, grid and preview; no turntable, no dome", vis(lib.sidebar) and vis(lib.grid) and vis(lib.preview)
+          and not vis(lib.dome_box) and not vis(lib.b_build) and not vis(lib.b_render) and vis(lib.b_mode_lights))
+    lib.set_library(ext); names = [h.name for h in lib._hdris]
+    built, real_set, real_state = [], B.set_hdri, B.hdri_state
+    B.set_hdri = lambda h: built.append(h.name)
+    B.hdri_state = lambda: dict(hdri="other", rotation=0.0, rotation_default=0.0, exposure=0.0, bg_mode="hdri")
+    lib.grid.setCurrentRow(1); lib.grid.setCurrentRow(0)
+    check("library: browsing never touches a rig", not built, built)
+    B.hdri_state = real_state
+    calls = []; real_build = lib.on_build; lib.on_build = lambda: calls.append("build"); rt.selection = []
+    lib._on_double_click()
+    check("library: double click without a light asks for one, and builds nothing", not calls and "Select a dome light" in lib.lbl_status.text(), lib.lbl_status.text())
+    ui.save_settings(turntable=0, tt_object_frames=77); lib._settings["tt_object_frames"] = "5"; lib._save_options(); lib.close()
+    check("library: closing it leaves the turntable's options alone", ui.load_settings()["turntable"] == "0" and ui.load_settings()["tt_object_frames"] == "77")
+    lib = ui.show("library"); lib.set_library(ext); lib.grid.setCurrentRow(1); app.processEvents()
+    lib.sidebar.setCurrentRow(lib.sidebar.count() - 1)
+    lib.on_use_in_turntable(); app.processEvents()
+    tt = ui._WINDOWS["turntable"]
+    check("Use in Turntable: opens it with that HDRI, from its folder", vis(tt) and tt._current_hdri().name == lib._current_hdri().name and ui._same_path(tt._root, ext))
+    check("turntable: its own grid, dome and rig in one window", vis(tt.grid) and vis(tt.dome_box) and vis(tt.b_build) and not vis(tt.sidebar) and not vis(tt.preview) and not vis(tt.b_mode_lights))
+    check("turntable: every HDRI shows, whatever the library filters", not any(tt.grid.item(i).isHidden() for i in range(tt.grid.count())))
+    check("turntable: keeps its frames", tt.sp_obj.value() == 77, tt.sp_obj.value())
+    B.set_hdri = lambda h: built.append(h.name)
+    B.hdri_state = lambda: dict(hdri="other", rotation=0.0, rotation_default=0.0, exposure=0.0, bg_mode="hdri")
+    tt.take(ext, names[0])
+    check("turntable: with a rig built, the HDRI from the library goes on its dome", built[-1:] == [names[0]], built)
+    B.set_hdri, B.hdri_state = real_set, real_state
+    check("one window of each", ui.show("turntable") is tt and ui.is_open())
+    geo = ui.load_settings().get("geometry"); tt.resize(1111, 777); tt.close(); lib.close(); app.processEvents()
+    st = ui.load_settings()
+    check("each window keeps its own size", st.get("geometry") == geo and st["geometry_turntable"] != st["geometry_library"] and not ui.is_open())
+    ld = ui.show("shading"); app.processEvents()
+    check("Lookdev Rig: only the materials", vis(ld.shading) and not ld.findChildren(ui._HdriGrid)); ld.close()
+
 if not os.environ.get("LOOKDEV_TEST_KEEP"):
     shutil.rmtree(tmp, ignore_errors=True)
 print("\n%d failures" % len(fails), fails)

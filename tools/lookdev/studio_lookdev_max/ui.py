@@ -41,7 +41,6 @@ from .builder import core
 
 rt = pymxs.runtime
 
-_INSTANCE = None
 
 SETTINGS_PATH = os.path.join(os.path.expanduser("~"), ".studio-toolbar", "lookdev_rig.ini")
 
@@ -145,6 +144,23 @@ QToolTip {{ background-color: #2a2a2a; color: {text}; border: 1px solid {border}
 """.format(bg=C_BG, panel=C_PANEL, border=C_BORDER, borderhi=C_BORDER_HI, text=C_TEXT,
            dim=C_TEXT_DIM, selbg=C_SEL_BG, seltext=C_SEL_TEXT, btn=C_BTN, btnho=C_BTN_HO,
            status=C_STATUS, accent=C_ACCENT, accentbg=C_ACCENT_BG, err=C_ERR)
+
+# the separate windows, with the backgrounds of the other rigs
+VIEW_STYLE = """
+QDialog, QFrame#topbar, QWidget#rightpanel, QScrollArea#rightscroll, QSplitter { background-color: #282828; }
+QFrame#topbar { border-bottom: 1px solid #3a3a3a; }
+QFrame#statusbar { background-color: #242424; border-top: 1px solid #3a3a3a; }
+QListWidget#grid, QListWidget#sidebar { background-color: #1e2021; border: 1px solid #424547; border-radius: 4px; }
+QSplitter::handle { background-color: #282828; }
+QSplitter::handle:horizontal { width: 6px; }
+QLabel#dim { color: #9b9b9b; }
+QLabel#formlabel { color: #b0b0b0; }
+QLabel#section { color: #a4a4a4; }
+QFrame#topbar QPushButton, QFrame#topbar QToolButton, QFrame#topbar QComboBox, QWidget#rightpanel QPushButton, QWidget#rightpanel QComboBox { border: 1px solid #444444; border-radius: 3px; }
+QWidget#rightpanel QPushButton#primary { border-color: #4ec9c9; }
+QFrame#topbar QPushButton:hover, QFrame#topbar QToolButton:hover, QWidget#rightpanel QPushButton:hover { border-color: #4ec9c9; }
+"""
+ICONS = {}
 
 FILTER_ALL, FILTER_MISSING, FILTER_TAG, FILTER_DIR = "all", "missing", "tag:", "dir:"
 MODE_HDRI, MODE_LIGHTS = "hdri", "lights"     # library of dome HDRIs / of light textures
@@ -483,13 +499,17 @@ class _HdriGrid(QtWidgets.QListWidget):
 
 
 class LookdevRigDialog(QtWidgets.QDialog):
+    """The HDRI / light library and the turntable. HdriLibraryDialog and TurntableDialog (below) show one side each.
+    VIEW: "library", "turntable", or "all" (both and Shading in tabs, as until 4.15)."""
+    VIEW, TITLE, SUB = "all", "Lookdev Rig", "Asset materials, lighting library and turntable"
+
     def __init__(self, parent=None):
         super(LookdevRigDialog, self).__init__(parent or _max_main_window())
-        self.setWindowTitle(presentation.title("Lookdev Rig"))
+        self.setWindowTitle(presentation.title(self.TITLE))
         self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowMinMaxButtonsHint)
         self.setMinimumSize(780, 520)
         self.resize(1020, 850)
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(STYLE + (VIEW_STYLE if self.VIEW != "all" else ""))
         self._hdris = []
         self._loading = False
         self._history = []
@@ -498,7 +518,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         self._rot_delta = self._float_setting("rot_delta", 0.0)   # dome turn over the HDRI default
         self._refs_timer = None
         self._mode = self._settings.get("mode", MODE_HDRI)
-        if self._mode not in (MODE_HDRI, MODE_LIGHTS):
+        if self._mode not in (MODE_HDRI, MODE_LIGHTS) or self.VIEW == "turntable":
             self._mode = MODE_HDRI
         self._project = _project_hdri_dir()
         self._seq_ctx = self._seq_context()
@@ -698,6 +718,8 @@ class LookdevRigDialog(QtWidgets.QDialog):
         root = QtWidgets.QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+        if self.VIEW != "all":
+            return self._build_view(root)
         # three tabs: Shading (the asset's materials, tracked like Light Rig) · Library (HDRIs and light
         # textures: browse, drag, double-click onto lights) · Turntable (the lookdev rig, used now and then)
         self.tabs = QtWidgets.QTabWidget()
@@ -736,6 +758,40 @@ class LookdevRigDialog(QtWidgets.QDialog):
         root.insertWidget(0,head)
         root.addWidget(self._build_statusbar())
 
+    def _build_view(self, root):
+        """One side only. Every control exists in both, so the logic is the same: the other side's stay hidden."""
+        head = presentation.header(None, self.TITLE, self.SUB, ICONS.get(self.VIEW))
+        head.setStyleSheet(presentation.STYLE)
+        root.addWidget(head)
+        root.addWidget(self._build_topbar())
+        self.splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
+        side, grid, right = self._build_sidebar(), self._build_grid(), self._build_right()
+        if self.VIEW == "library":
+            parts, sizes = (side, grid, right), [170, 640, 320]
+            self.dome_box.hide()
+            hidden = [self._tt_scroll]
+        else:
+            parts, sizes = (grid, self._tt_scroll), [470, 500]
+            self._tt_col.layout().insertWidget(1, self.dome_box)
+            self.lbl_live.hide()
+            for w in (self.b_mode_hdri, self.b_mode_lights):
+                w.hide()
+            hidden = [side, right]
+        for w in parts:
+            self.splitter.addWidget(w)
+        self.splitter.setStretchFactor(0 if self.VIEW == "turntable" else 1, 1)
+        self.splitter.setSizes(sizes)
+        self.splitter.splitterMoved.connect(lambda *_: self._geom_timer.start())
+        for w in hidden:
+            w.setParent(self)
+            w.hide()
+        box = QtWidgets.QVBoxLayout()
+        box.setContentsMargins(10, 10, 10, 10)
+        box.addWidget(self.splitter)
+        root.addLayout(box, 1)
+        root.addWidget(self._build_statusbar())
+
     def _build_topbar(self):
         bar = QtWidgets.QFrame()
         bar.setObjectName("topbar")
@@ -745,7 +801,8 @@ class LookdevRigDialog(QtWidgets.QDialog):
         name = QtWidgets.QLabel("LOOKDEV RIG")
         name.setObjectName("appname")
         lay.addWidget(name)
-        lay.addSpacing(14)
+        name.setVisible(self.VIEW == "all")
+        lay.addSpacing(14 if self.VIEW == "all" else 0)
         self.b_mode_hdri = QtWidgets.QToolButton()
         self.b_mode_lights = QtWidgets.QToolButton()
         grp = QtWidgets.QButtonGroup(bar)
@@ -802,6 +859,13 @@ class LookdevRigDialog(QtWidgets.QDialog):
         b_folder.setToolTip("Opens the current library folder")
         b_folder.clicked.connect(self.on_open_folder)
         lay.addWidget(b_folder)
+        if self.VIEW == "turntable":
+            b_folder.hide()
+            b = QtWidgets.QPushButton("HDRI Library…")
+            b.setToolTip("The whole library, with folders, tags and previews.\n"
+                         "Use in Turntable, there, brings an HDRI here")
+            b.clicked.connect(lambda *_: show("library"))
+            lay.addWidget(b)
         return bar
 
     def _build_sidebar(self):
@@ -869,6 +933,17 @@ class LookdevRigDialog(QtWidgets.QDialog):
             d.addWidget(lbl)
         details.setFixedHeight(details.sizeHint().height())
         v.addWidget(details)
+        if self.VIEW == "library":
+            v.addSpacing(8)
+            self.b_apply = QtWidgets.QPushButton("Put on the selected light")
+            self.b_apply.setObjectName("primary")
+            self.b_apply.setToolTip("Dome lights take HDRIs, area lights take light textures. Double-click does the same")
+            self.b_apply.clicked.connect(self._on_double_click)
+            v.addWidget(self.b_apply)
+            self.b_use = QtWidgets.QPushButton("Use in Turntable")
+            self.b_use.setToolTip("Opens Turntable with this HDRI. With a rig built, its dome changes to it")
+            self.b_use.clicked.connect(self.on_use_in_turntable)
+            v.addWidget(self.b_use)
         v_lib = v
 
         # ── the Turntable tab: rig, camera, turntable, references, render queue ──
@@ -879,7 +954,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         tt_panel = QtWidgets.QWidget()
         tt_panel.setObjectName("rightpanel")
         tt_outer = QtWidgets.QHBoxLayout(tt_panel); tt_outer.setContentsMargins(0, 0, 0, 0)
-        tt_col = QtWidgets.QWidget(); tt_col.setMaximumWidth(560)
+        tt_col = self._tt_col = QtWidgets.QWidget(); tt_col.setMaximumWidth(560)
         tt_outer.addWidget(tt_col, 1); tt_outer.addStretch(0)
         v = QtWidgets.QVBoxLayout(tt_col)
         v.setContentsMargins(18, 14, 18, 14)
@@ -1045,7 +1120,11 @@ class LookdevRigDialog(QtWidgets.QDialog):
         v.addLayout(g)
 
         # ── DOME · LIVE (Library tab, under the HDRI) ──
-        v = v_lib
+        self.dome_box = QtWidgets.QWidget()
+        v_lib.addWidget(self.dome_box)
+        v = QtWidgets.QVBoxLayout(self.dome_box)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(4)
         v.addWidget(_section("Dome · live"))
         g = self._grid()
         self.row_rot = _SliderRow(-180.0, 180.0, 1.0, 1, "°")
@@ -1094,7 +1173,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         v.addWidget(self.lbl_live)
         self._paint_bg_button()
 
-        v.addStretch(1)
+        v_lib.addStretch(1)
         # ── RENDER QUEUE (Turntable tab) ──
         v = v_tt
         v.addWidget(_section("Render queue"))
@@ -1201,19 +1280,20 @@ class LookdevRigDialog(QtWidgets.QDialog):
     def _restore_settings(self):
         s = self._settings
         restored = False
-        if s.get("geometry"):
+        geometry, splitter = s.get(self._view_key("geometry")), s.get(self._view_key("splitter"))
+        if geometry:
             try:
-                restored = self.restoreGeometry(QtCore.QByteArray.fromBase64(s["geometry"].encode("ascii")))
+                restored = self.restoreGeometry(QtCore.QByteArray.fromBase64(geometry.encode("ascii")))
             except Exception:  # noqa: BLE001
                 pass
-        if s.get("splitter"):
+        if splitter:
             try:
-                self.splitter.restoreState(QtCore.QByteArray.fromBase64(s["splitter"].encode("ascii")))
+                self.splitter.restoreState(QtCore.QByteArray.fromBase64(splitter.encode("ascii")))
             except Exception:  # noqa: BLE001
                 pass
         presentation.fit(self,1020,(self.width(),self.height()) if restored else None,positioned=bool(restored))
         try:
-            self._thumb = max(THUMB_MIN, min(THUMB_MAX, int(s.get("thumb", THUMB_DEFAULT))))
+            self._thumb = max(THUMB_MIN, min(THUMB_MAX, int(s.get(self._view_key("thumb"), THUMB_DEFAULT))))
         except ValueError:
             self._thumb = THUMB_DEFAULT
         self.size_slider.blockSignals(True)
@@ -1242,6 +1322,9 @@ class LookdevRigDialog(QtWidgets.QDialog):
             chk.blockSignals(True)
             chk.setChecked(s.get(key, default) == "1")
             chk.blockSignals(False)
+
+    def _view_key(self, name):
+        return name if self.VIEW == "all" else name + "_" + self.VIEW
 
     def _float_setting(self, key, default):
         try:
@@ -1336,13 +1419,13 @@ class LookdevRigDialog(QtWidgets.QDialog):
             self.move(g.center() - QtCore.QPoint(w // 2, h // 2))
 
     def _save_layout(self):
-        save_settings(
-            geometry=bytes(self.saveGeometry().toBase64()).decode("ascii"),
-            splitter=bytes(self.splitter.saveState().toBase64()).decode("ascii"),
-            thumb=self._thumb)
+        save_settings(**{
+            self._view_key("geometry"): bytes(self.saveGeometry().toBase64()).decode("ascii"),
+            self._view_key("splitter"): bytes(self.splitter.saveState().toBase64()).decode("ascii"),
+            self._view_key("thumb"): self._thumb})
 
     def _save_options(self):
-        if self._loading:
+        if self._loading or self.VIEW == "library":
             return
         save_settings(turntable=int(self.chk_turntable.isChecked()),
                       ground=int(self.chk_ground.isChecked()),
@@ -1357,7 +1440,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         self._save_live_values()
 
     def _save_live_values(self):
-        if self._loading:
+        if self._loading or self.VIEW == "library":
             return
         vals = {"cam_" + k: "%.4f" % v for k, v in self._camera_values().items()}
         vals.update(rot_delta="%.4f" % self._rot_delta, ev="%.4f" % self.row_ev.value(),
@@ -1373,8 +1456,10 @@ class LookdevRigDialog(QtWidgets.QDialog):
         it = self.sidebar.currentItem()
         key = "light" if self._lights() else "hdri"
         self._settings[key] = h.name if h else ""
-        save_settings(**{key: h.name if h else "",
-                         "filter": it.data(QtCore.Qt.UserRole) if it else FILTER_ALL})
+        values = {key: h.name if h else ""}
+        if self.VIEW != "turntable":               # it has no folders or tags to filter by
+            values["filter"] = it.data(QtCore.Qt.UserRole) if it else FILTER_ALL
+        save_settings(**values)
 
     def moveEvent(self, e):
         super(LookdevRigDialog, self).moveEvent(e)
@@ -1462,7 +1547,10 @@ class LookdevRigDialog(QtWidgets.QDialog):
                 tip = ("%s\n%s\n\nDouble-click: on the selected area lights (V-Ray, Arnold…)\n"
                        "Drag it onto a map slot · right-click › Apply on selected lights")
             else:
-                tip = ("%s\n%s\n\nDouble-click: on the selected dome light, or builds the rig if none is selected\n"
+                tip = ("%s\n%s\n\nDouble-click: " + {
+                    "all": "on the selected dome light, or builds the rig if none is selected",
+                    "library": "on the selected dome light",
+                    "turntable": "builds the rig around the selection"}[self.VIEW] + "\n"
                        "Drag it onto a Bitmap / VRayBitmap map slot · right-click › Apply on selected light")
             self._fill_sidebar()
             self.grid.clear()
@@ -1499,6 +1587,8 @@ class LookdevRigDialog(QtWidgets.QDialog):
     def _fill_sidebar(self):
         wanted = (self.sidebar.currentItem().data(QtCore.Qt.UserRole)
                   if self.sidebar.currentItem() else self._settings.get("filter", FILTER_ALL))
+        if self.VIEW == "turntable":
+            wanted = FILTER_ALL
         self.sidebar.blockSignals(True)
         self.sidebar.clear()
 
@@ -1584,8 +1674,14 @@ class LookdevRigDialog(QtWidgets.QDialog):
 
     def _show_preview(self, h):
         if hasattr(self, "lbl_tt_hdri"):
-            self.lbl_tt_hdri.setText(("HDRI  %s   ·   pick another in the Library tab" % h.label) if h is not None
-                                     else "HDRI  —   pick one in the Library tab")
+            where = "on the left" if self.VIEW == "turntable" else "in the Library tab"
+            self.lbl_tt_hdri.setText(("HDRI  %s   ·   pick another %s" % (h.label, where)) if h is not None
+                                     else "HDRI  —   pick one %s" % where)
+        if self.VIEW == "library":
+            self.b_apply.setText("Put on the selected light" + ("s" if self._lights() else ""))
+            self.b_apply.setEnabled(h is not None)
+            self.b_use.setVisible(not self._lights())
+            self.b_use.setEnabled(h is not None)
         if h is None:
             self.preview.set_source(None)
             self.lbl_name.setText("")
@@ -1769,9 +1865,12 @@ class LookdevRigDialog(QtWidgets.QDialog):
             m.addAction("Copy path", lambda: (QtWidgets.QApplication.clipboard().setText(os.path.normpath(h.path)),
                                               self._status("Path copied: %s" % h.path)))
         else:
-            m.addAction("Build rig with this HDRI", self.on_build)
-            a = m.addAction("Use on the rig", lambda: self.on_hdri_changed(force=True))
-            a.setEnabled(builder.hdri_state() is not None)
+            if self.VIEW == "library":
+                m.addAction("Use in Turntable", self.on_use_in_turntable)
+            else:
+                m.addAction("Build rig with this HDRI", self.on_build)
+                a = m.addAction("Use on the rig", lambda: self.on_hdri_changed(force=True))
+                a.setEnabled(builder.hdri_state() is not None)
             m.addSeparator()
             # the library as a collection for any dome in the scene, rig or not
             a = m.addAction("Apply on selected light", lambda: self.on_apply_to_selection(h))
@@ -1791,7 +1890,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         a.setEnabled(saved and not self._is_shot(self._root))
         a.setToolTip("Only when this shot wants its own variant: copies it next to the .max (%s)" %
                      ("hdri" if not self._lights() else "lights") if saved else "Save the scene first")
-        if not self._lights():
+        if not self._lights() and self.VIEW != "library":
             a = m.addAction("Copy into this shot and use on the rig", lambda: self.on_copy_to(h, "shot", use=True))
             a.setEnabled(saved and not self._is_shot(self._root) and builder.hdri_state() is not None)
         m.addSeparator()
@@ -1860,7 +1959,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
                 self.on_apply_light(h)
             return
         # with a dome light of the scene selected, double-click puts the HDRI on it; otherwise it builds the rig
-        if h is not None and self._selected_domes():
+        if h is not None and self.VIEW != "turntable" and (self.VIEW == "library" or self._selected_domes()):
             self.on_apply_to_selection(h)
         else:
             self.on_build()
@@ -1878,6 +1977,26 @@ class LookdevRigDialog(QtWidgets.QDialog):
             self._status(msg, C_OK)
         else:
             self._status("Select a dome light (V-Ray Dome, Arnold Skydome…)", C_WARN)
+
+    def on_use_in_turntable(self, *_):
+        h = self._current_hdri()
+        if h is not None and not self._lights():
+            show("turntable").take(self._root, h.name)
+
+    def take(self, folder, name):
+        """An HDRI chosen in HDRI Library: goes to its folder and picks it. With a rig built, its dome follows."""
+        if not _same_path(self._root, folder):
+            self.set_library(folder)
+        self.search.clear()
+        for i in range(self.grid.count()):
+            if self.grid.item(i).data(QtCore.Qt.UserRole) == name:
+                self.grid.clearSelection()
+                self.grid.setCurrentRow(i)
+                self.grid.scrollToItem(self.grid.item(i))
+                self.on_hdri_changed()
+                return True
+        self._status("%s isn't in %s" % (name, folder), C_WARN)
+        return False
 
     def on_apply_light(self, h):
         try:
@@ -1907,7 +2026,7 @@ class LookdevRigDialog(QtWidgets.QDialog):
         if self._loading or h is None:
             return
         self._save_selection()
-        if self._lights():                     # browsing light textures never touches the rig
+        if self._lights() or self.VIEW == "library":     # browsing never touches the rig
             return
         state = builder.hdri_state()
         if state is None:
@@ -2498,19 +2617,88 @@ class LookdevRigDialog(QtWidgets.QDialog):
                      % self.cmb_preset.currentText(), C_OK)
 
 
-def show():
-    """Opens the window; if it is already open, brings it to the front."""
-    global _INSTANCE
-    if _INSTANCE is not None:
+class HdriLibraryDialog(LookdevRigDialog):
+    VIEW, TITLE = "library", "HDRI Library"
+    SUB = "HDRIs and light textures: browse them, drag them, put them on your lights"
+
+
+class TurntableDialog(LookdevRigDialog):
+    VIEW, TITLE = "turntable", "Turntable"
+    SUB = "Camera, reference balls, chart and a dome around the selected asset"
+
+
+class ShadingDialog(QtWidgets.QDialog):
+    """Lookdev Rig: the asset's materials. The same panel as the Shading tab of Shot Rig."""
+    VIEW, TITLE, SUB = "shading", "Lookdev Rig", "The materials of an asset, published for every shot"
+
+    def __init__(self, parent=None):
+        super(ShadingDialog, self).__init__(parent or _max_main_window())
+        from . import shading_tab
+        self.setWindowTitle(presentation.title(self.TITLE))
+        self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowMinMaxButtonsHint)
+        self.setMinimumSize(700, 520)
+        self.resize(1020, 850)
+        self.setStyleSheet(STYLE + VIEW_STYLE)
+        root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        head = presentation.header(None, self.TITLE, self.SUB, ICONS.get(self.VIEW))
+        head.setStyleSheet(presentation.STYLE)
+        root.addWidget(head)
+        self.shading = shading_tab.ShadingTab(self)
+        root.addWidget(self.shading, 1)
+        saved, ok = load_settings(), False
+        geometry = saved.get("geometry_shading") or saved.get("geometry")
+        if geometry:
+            try:
+                ok = self.restoreGeometry(QtCore.QByteArray.fromBase64(geometry.encode("ascii")))
+            except Exception:  # noqa: BLE001
+                pass
+        presentation.fit(self, 1020, (self.width(), self.height()) if ok else None, positioned=bool(ok))
+
+    def refresh(self):
+        self.shading.check_updates()
+
+    def changeEvent(self, e):
+        super(ShadingDialog, self).changeEvent(e)
+        if e.type() == QtCore.QEvent.ActivationChange and self.isActiveWindow() and hasattr(self, "shading") \
+                and not QtWidgets.QApplication.activeModalWidget():
+            self.shading.check_updates()
+
+    def closeEvent(self, e):
+        save_settings(geometry_shading=bytes(self.saveGeometry().toBase64()).decode("ascii"))
+        super(ShadingDialog, self).closeEvent(e)
+
+
+_WINDOWS = {}
+VIEWS = {"library": HdriLibraryDialog, "turntable": TurntableDialog, "shading": ShadingDialog}
+
+
+def is_open():
+    """Any of the windows is on screen."""
+    for w in list(_WINDOWS.values()):
         try:
-            if _INSTANCE.isVisible():
-                _INSTANCE.refresh()
-                _INSTANCE.raise_()
-                _INSTANCE.activateWindow()
-                return _INSTANCE
-            _INSTANCE.deleteLater()
+            if w.isVisible():
+                return True
         except RuntimeError:
             pass
-    _INSTANCE = LookdevRigDialog()
-    _INSTANCE.show()
-    return _INSTANCE
+    return False
+
+
+def show(view="shading", icons=None):
+    """Opens a window; if it is already open, brings it to the front. icons: {view: pixmap} of the toolbar."""
+    ICONS.update(icons or {})
+    w = _WINDOWS.get(view)
+    if w is not None:
+        try:
+            if w.isVisible():
+                w.refresh()
+                w.raise_()
+                w.activateWindow()
+                return w
+            w.deleteLater()
+        except RuntimeError:
+            pass
+    w = _WINDOWS[view] = VIEWS[view]()
+    w.show()
+    return w

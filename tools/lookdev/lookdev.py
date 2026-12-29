@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Lookdev Rig launcher — run by the Lookdev button of the Studio Toolbar.
+Launcher of Lookdev Rig, HDRI Library and Turntable — run by the Studio Toolbar. LOOKDEV_VIEW, in this script's
+namespace, says which one: "shading" (Lookdev Rig, the default), "library" or "turntable".
 
 Builds a lookdev / turntable setup around the selection: camera framed to the asset,
 chrome ball, 18% grey ball, procedural ColorChecker and a dome light with an HDRI from the
@@ -39,20 +40,16 @@ def _launch():
 
     import studio_lookdev_max
     # Pick up script updates on the studio drive without restarting Max,
-    # but only when the dialog is not open (keeps a live window intact).
+    # but only when none of the windows is open (keeps a live window intact).
     ui_mod = sys.modules.get("studio_lookdev_max.ui")
-    dlg = getattr(ui_mod, "_INSTANCE", None) if ui_mod else None
-    try:
-        open_now = dlg is not None and dlg.isVisible()
-    except RuntimeError:
-        open_now = False
+    open_now = bool(ui_mod is not None and getattr(ui_mod, "is_open", lambda: False)())
     if not open_now:
         for name in sorted([m for m in sys.modules
                             if m == "studio_lookdev" or m.startswith("studio_lookdev.")
                             or m.startswith("studio_lookdev_max")], key=len, reverse=True):
             sys.modules.pop(name, None)
         import studio_lookdev_max  # noqa: F811
-    return studio_lookdev_max.show()
+    return studio_lookdev_max.show(globals().get("LOOKDEV_VIEW", "shading"), globals().get("LOOKDEV_ICONS"))
 
 
 window = _launch()

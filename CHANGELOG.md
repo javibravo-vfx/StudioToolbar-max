@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.16.0
+- **HDRI Library** and **Turntable** are now windows of their own (TOOLS ▾ › Lookdev). Lookdev Rig keeps the materials of an asset, like the Shading tab of Shot Rig.
+- HDRI Library: browsing never changes a turntable. Double click, or Put on the selected light, uses the HDRI or light texture on your lights. Use in Turntable sends the HDRI there.
+- Turntable: its own list of HDRIs, from the same folders and previews, next to the dome, camera and render queue. With a rig built, picking an HDRI still changes its dome.
+- TOOLS ▾ in new groups: Shot, Render, Lookdev, Camera, Exchange, Rigging and Animation. Render Passes is in Render, with Preflight. HDRI Library and Turntable can have a button on the bar.
+
 ## v4.15.0
 - Shot is now **Shot Rig**. Its first page is one list, with the arrows and icons of Render Passes: every light rig, asset, cache and render profile, who published that version, and what this shot changed, by name.
 - Shot Rig: coming back to the window no longer goes through every object of the scene. The Listener says how long each part took to open.

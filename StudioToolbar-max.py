@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.15.0"
+VERSION = "4.16.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -1624,6 +1624,14 @@ G_CACHE = _g('<path d="M2.5,4 C2.5,1.4 11.5,1.4 11.5,4 V11.5 C11.5,14.1 2.5,14.1
              '<path d="M11.6,13.6 V9.4 M9.8,11.1 L11.6,9.3 L13.4,11.1" fill="none" stroke="{a}" stroke-width="1.4" '
              'stroke-linecap="round" stroke-linejoin="round"/>')
 
+G_HDRI = _g('<circle cx="8" cy="8" r="6.3" fill="none" stroke="{b}" stroke-width="1.3"/>'
+            '<path d="M1.9,9 C4,6.6 5.6,7.6 7.3,9.2 C9,10.8 11.6,10.6 14.1,8.4 A6.3,6.3 0 0 1 1.9,9 Z" fill="{b}" opacity="0.55"/>'
+            '<circle cx="10.3" cy="5.3" r="1.7" fill="{a}"/>')
+
+G_TURNTABLE = _g('<path d="M8,1.4 L12,3.5 V7.6 L8,9.7 L4,7.6 V3.5 Z M4,3.5 L8,5.6 L12,3.5 M8,5.6 V9.7" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+                 '<path d="M2.6,9.6 C0.6,11.4 3.2,14 8,14 C12.8,14 15.4,11.4 13.4,9.6" fill="none" stroke="{a}" stroke-width="1.4" stroke-linecap="round"/>'
+                 '<path d="M11.7,9.9 L13.5,9.4 L14.1,11.3" fill="none" stroke="{a}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>')
+
 G_SHOT = _g('<path d="M1.7,5.6 L13.3,1.5 L14.3,4.3 L2.7,8.4 Z" fill="{a}" stroke="{a}" stroke-width="0.8" stroke-linejoin="round"/>'
             '<path d="M4.9,4.5 L6.9,6.9 M8.4,3.2 L10.4,5.6 M11.6,2.1 L13.2,4.1" stroke="#262626" stroke-width="1.3"/>'
             '<rect x="2.3" y="8.3" width="11.9" height="6.2" rx="0.9" fill="none" stroke="{b}" stroke-width="1.4"/>'
@@ -2705,13 +2713,39 @@ class StudioToolbar(QtWidgets.QWidget):
 
     # sections of TOOLS ▾, in order; a plugin goes in its addon.json › "category" (another name: a section of its own
     # after these; none: "Plugins", at the end)
-    TOOL_SECTIONS = ["Camera", "Exchange", "Shading", "Lighting", "Rigging", "Animation", "Scene", "Viewport"]
+    TOOL_SECTIONS = ["Shot", "Render", "Lookdev", "Camera", "Exchange", "Rigging", "Animation", "Scene"]
+    # sections until 4.15 that a plugin's addon.json can still name
+    OLD_SECTIONS = {"shading": "Lookdev", "lighting": "Lookdev", "viewport": "Scene"}
     # plugins whose addon.json predates "category"
     PLUGIN_CATEGORIES = {"max2all": "Exchange", "drivinglab": "Rigging", "studio outliner": "Scene", "studiooutliner": "Scene"}
 
     def _builtin_tool_items(self):
         """The toolbar's own tools: [(section, label, glyph, tip, slot)]."""
         return [
+            ("Shot", "Shot Rig", G_SHOT,
+             "What this shot uses and what is newer: lights, shading, caches and render settings in one window", self._open_shot),
+            ("Shot", "Light Rig", G_LIGHTRIG,
+             "Publishes the sequence's lighting from its master shot (…_0000) and syncs it into every shot, keeping each shot's overrides",
+             self._open_lightrig),
+            ("Shot", "Lookdev Rig", _svg_lookdev,
+             "Publishes the materials of an asset and syncs them into every shot, keeping each shot's overrides",
+             lambda: self._run_smart_script(PATH_LOOKDEV)),
+            ("Shot", "Cache Rig", G_CACHE,
+             "The scene's Alembic / VDB caches, their versions and the ones published after them", self._open_cacherig),
+            ("Render", "Render Passes", G_PASSES,
+             "Several renders of the same scene from a dropdown: which layers are visible, matte or off, light multipliers, "
+             "render elements and output folder of each pass", self._open_render_passes),
+            ("Render", "Preflight", G_PREFLIGHT,
+             "Checks the scene before a render: frames, size, output, missing files, caches, motion blur", self._open_preflight),
+            ("Lookdev", "HDRI Library", G_HDRI,
+             "HDRIs and light textures with previews: drag them, or put them on the selected lights", lambda: self._open_lookdev("library")),
+            ("Lookdev", "Turntable", G_TURNTABLE,
+             "Select an asset — builds camera, chrome / grey balls, colour chart and HDRI dome, and renders them", lambda: self._open_lookdev("turntable")),
+            ("Lookdev", "PBR Material Builder", _svg_pbr,
+             "Build a V-Ray or Physical Material in Slate from a texture folder",
+             lambda: self._run_smart_script(PATH_PBR)),
+            ("Lookdev", "Show Textures (toggle)", G_TEXTURES, "Toggles texture display for every material in the viewport",
+             lambda: self._run_smart_script(PATH_TEXTURES)),
             ("Camera", "Overscan", G_OVERSCAN, "Adjusts camera overscan — adds bleed area outside the render frame", self._open_overscan),
             ("Camera", "Bake Camera", G_BAKECAM,
              "Select any camera (Alembic too) — bakes its transform and FOV into a native Standard, Physical or V-Ray camera",
@@ -2724,36 +2758,17 @@ class StudioToolbar(QtWidgets.QWidget):
              "Creates what was copied in 3D Camera Pin, BackplateLab, Send To (another Max) or Nuke", self._open_paste_menu),
             ("Exchange", "Send To", _svg_copycam,
              "Sends the selection with its animation to Nuke, After Effects, Houdini or another 3ds Max", self._open_copy_cam_menu),
-            ("Shading", "PBR Material Builder", _svg_pbr,
-             "Build a V-Ray or Physical Material in Slate from a texture folder",
-             lambda: self._run_smart_script(PATH_PBR)),
-            ("Lighting", "Lookdev Rig", _svg_lookdev,
-             "Select an asset — builds camera, chrome/grey balls, colour chart and HDRI dome (turntable)",
-             lambda: self._run_smart_script(PATH_LOOKDEV)),
-            ("Lighting", "Light Rig", G_LIGHTRIG,
-             "Publishes the sequence's lighting from its master shot (…_0000) and syncs it into every shot, keeping each shot's overrides",
-             self._open_lightrig),
-            ("Lighting", "Render Passes", G_PASSES,
-             "Several renders of the same scene from a dropdown: which layers are visible, matte or off, light multipliers, "
-             "render elements and output folder of each pass", self._open_render_passes),
             ("Rigging", "Magic Tools", G_MAGIC, "Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig helpers, Realign track, Drop to surface, Camera cull", self._open_magictools),
             ("Rigging", "Super Attach", G_ATTACH, "Attaches many objects at once, in parts, keeping normals", self._open_superattach),
             ("Animation", "Studio Library", _svg_library, "Pose and animation library (shared between the toolbars)",
              lambda: self._run_smart_script(PATH_LIBRARY)),
-            ("Scene", "Shot Rig", G_SHOT,
-             "What this shot uses and what is newer: lights, shading, caches and render settings in one window", self._open_shot),
-            ("Scene", "Cache Rig", G_CACHE,
-             "The scene's Alembic / VDB caches, their versions and the ones published after them", self._open_cacherig),
-            ("Scene", "Preflight", G_PREFLIGHT,
-             "Checks the scene before a render: frames, size, output, missing files, caches, motion blur", self._open_preflight),
-            ("Viewport", "Show Textures (toggle)", G_TEXTURES, "Toggles texture display for every material in the viewport",
-             lambda: self._run_smart_script(PATH_TEXTURES)),
         ]
 
     def _plugin_category(self, data):
         c = str(data.get("category") or "").strip()
         if not c:
             c = self.PLUGIN_CATEGORIES.get(str(data.get("name", "")).strip().lower(), "")
+        c = self.OLD_SECTIONS.get(c.lower(), c)
         for sec in self.TOOL_SECTIONS:                       # same section, whatever the case
             if c.lower() == sec.lower():
                 return sec
@@ -2909,6 +2924,11 @@ class StudioToolbar(QtWidgets.QWidget):
     def _open_cacherig(self):
         return self._open_tool_window("_cacherig_win", "CacheRigDialog")
 
+    def _open_lookdev(self, view):
+        """Lookdev Rig ("shading"), HDRI Library ("library") or Turntable ("turntable")."""
+        icons = {k: menu_icon(g).pixmap(30, 30) for k, g in (("shading", _svg_lookdev), ("library", G_HDRI), ("turntable", G_TURNTABLE))}
+        self._run_smart_script(PATH_LOOKDEV, dict(LOOKDEV_VIEW=view, LOOKDEV_ICONS=icons))
+
     def _open_shot(self):
         return self._open_tool_window("_shot_win", "ShotDialog")
 
@@ -3015,7 +3035,11 @@ class StudioToolbar(QtWidgets.QWidget):
             "pbr_builder": ("PBR Material Builder", _svg_pbr, lambda: self._run_smart_script(PATH_PBR),
                             "PBR Material Builder\\nBuild a material in Slate from a texture folder"),
             "lookdev": ("Lookdev Rig", _svg_lookdev, lambda: self._run_smart_script(PATH_LOOKDEV),
-                        "Lookdev Rig\nShading of an asset · HDRI and light library · turntable"),
+                        "Lookdev Rig\nThe materials of an asset, published for every shot"),
+            "hdri_library": ("HDRI Library", G_HDRI, lambda: self._open_lookdev("library"),
+                             "HDRI Library\nHDRIs and light textures: browse, drag, put on lights"),
+            "turntable": ("Turntable", G_TURNTABLE, lambda: self._open_lookdev("turntable"),
+                          "Turntable\nCamera, balls, chart and dome around the selected asset"),
             "light_rig": ("Light Rig", G_LIGHTRIG, self._open_lightrig, "Light Rig\nThe sequence's lighting, synced into every shot"),
             "render_passes": ("Render Passes", G_PASSES, self._open_render_passes,
                               "Render Passes\nSeveral renders of the same scene: visible / matte / off, lights and output per pass"),
@@ -3835,7 +3859,8 @@ class StudioToolbar(QtWidgets.QWidget):
                                             if want else ""))
 
     # ── script runner ─────────────────────────────────────────────────────────
-    def _run_smart_script(self, path):
+    def _run_smart_script(self, path, extra=None):
+        """extra: names the script finds in its namespace (Python only)."""
         if not os.path.exists(path):
             self._set_status("Not found", "#e06060"); return
         ext = os.path.splitext(path)[1].lower()
@@ -3846,7 +3871,7 @@ class StudioToolbar(QtWidgets.QWidget):
                 raw = open(path, "rb").read()
                 try:    src = raw.decode("utf-8")
                 except UnicodeDecodeError: src = raw.decode("cp1252")
-                ctx = {"__name__": "__main__", "__file__": path, "rt": rt, "os": os}
+                ctx = dict({"__name__": "__main__", "__file__": path, "rt": rt, "os": os}, **(extra or {}))
                 exec(compile(src, path, "exec"), ctx)
                 # Keep the namespace alive: parentless top-level windows
                 # (e.g. StudioLibrary: window = ...) would be destroyed by GC

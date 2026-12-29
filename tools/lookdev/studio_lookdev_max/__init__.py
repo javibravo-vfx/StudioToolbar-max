@@ -3,6 +3,7 @@
 __version__ = "0.10.0"
 
 
-def show():
+def show(view="shading", icons=None):
+    """view: shading (Lookdev Rig), library (HDRI Library) or turntable."""
     from . import ui
-    return ui.show()
+    return ui.show(view, icons)

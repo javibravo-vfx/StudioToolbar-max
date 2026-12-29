@@ -1314,6 +1314,9 @@ def read_render():
     if not any(k.lower() == "moblur_on" for k in names):
         if isinstance(_get(r, "moblur_on"), (bool, int)):
             names.append("moblur_on")
+    for p in ("moblur_geomSamples", "moblur_duration"):         # the same: not always in V-Ray's own list
+        if not any(k.lower() == p.lower() for k in names) and isinstance(_get(r, p), (int, float)):
+            names.append(p)
     for p in names:
         if not profile_property(p):
             continue

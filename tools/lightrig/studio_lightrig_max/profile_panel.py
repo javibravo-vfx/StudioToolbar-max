@@ -1,10 +1,14 @@
 """Render tab actions and version selectors for the scene mix panel."""
 
 try:
-    from PySide6 import QtWidgets as W
+    from PySide6 import QtCore, QtGui, QtWidgets as W
 except ImportError:
-    from PySide2 import QtWidgets as W
+    from PySide2 import QtCore, QtGui, QtWidgets as W
+import re
 from . import changes, render_profiles as P
+
+
+W_COLOR = QtGui.QColor
 
 
 class ProfilePanel:
@@ -15,7 +19,9 @@ class ProfilePanel:
         self.update_buttons = {}
         self.profile_refs = {}
         self.profile_frame = None
-        grid = W.QGridLayout()
+        self.profile_holder = W.QWidget()           # the choices themselves: the list shows them and acts on them
+        self.profile_holder.hide()
+        grid = W.QGridLayout(self.profile_holder)
         for i, q in enumerate(P.MODES):
             cb = W.QComboBox()
             cb.setMinimumWidth(140)
@@ -34,8 +40,191 @@ class ProfilePanel:
                 grid.addWidget(w, i, col)
         grid.setColumnStretch(1, 2)
         grid.setColumnStretch(2, 1)
-        self.tabs.widget(1).layout().insertLayout(1, grid)
+        self.tabs.widget(1).layout().insertWidget(1, self.profile_holder)
         self.render_source.activated.connect(self.import_source)
+
+    # the settings that decide how clean and how slow a V-Ray render is, shown first when the renderer has them
+    MAIN = (
+        ("twolevel_basesubdivs", "Min subdivs"),
+        ("twolevel_finesubdivs", "Max subdivs"),
+        ("twolevel_threshold", "Noise threshold"),
+        ("progressive_minsamples", "Min subdivs · progressive"),
+        ("progressive_maxsamples", "Max subdivs · progressive"),
+        ("progressive_noise_threshold", "Noise threshold · progressive"),
+        ("progressive_max_render_time", "Render time · progressive"),
+        ("gi_on", "Global illumination"),
+        ("lightcache_subdivs", "Light cache subdivs"),
+        ("moblur_on", "Motion blur"),
+        ("moblur_geomsamples", "Motion blur samples"),
+        ("moblur_duration", "Motion blur duration"),
+        ("dof_on", "Depth of field"),
+    )
+    STATUS = dict(
+        ok=("As in the profile", "#82c693"),
+        changed=("Changed here", "#efb75a"),
+        override=("Kept as this shot's", "#59d3d4"),
+        missing=("Missing here", "#f28378"),
+        extra=("Only in this shot", "#a2a2a2"),
+    )
+
+    def main_setting(self, key):
+        """(order, name) of a setting that goes in Quality, or None."""
+        prop = self.RR.label(key)
+        for i, (k, name) in enumerate(self.MAIN):
+            if prop.lower() == k:
+                return i, name
+        at = prop.lower().find("firefly")           # V-Ray 7's, by its word: how it is called changed between versions
+        if at < 0:
+            return None
+        rest = re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", prop[at + 7 :]).lower().split()
+        rest = [w for w in rest if w not in ("removal", "remover", "on", "enabled", "enable")]
+        return len(self.MAIN), "Firefly removal" + (" " + " ".join(rest) if rest else "")
+
+    def fill_render(self):
+        """The list of the Render tab: the profiles, then the settings of the quality that is on."""
+        t, icons = self.rtree, getattr(self, "ROW_ICONS", {})
+        rows = list(enumerate(self.rrows))
+        t.headerItem().setText(4, "In the profile" if self.profile_frame else "Should be")
+        t.begin()
+        try:
+            self._fill_profiles(t, icons)
+            self._engine_row(t, icons)
+
+            def group(name, key):
+                return t.row(None, (name,), "render/" + key, icons.get(key), bold=True)
+
+            def add(parent, i, r, name=None):
+                text, color = self.STATUS[r["status"]]
+                if r["status"] == "ok" and not self.profile_frame:
+                    text = "As it should be"
+                it = t.row(parent, (name or self.RR.label(r["key"]), "", text, self.value_text(r["key"], r["have"]),
+                                    self.value_text(r["key"], r["want"])), "render/" + r["key"], icons.get("dot"))
+                it.setForeground(2, W_COLOR(color))
+                it.setForeground(3, W_COLOR("#dedede"))
+                it.setToolTip(0, self.RR.label(r["key"]))
+                if r["section"] == "Passes" and r["changed"]:
+                    it.setToolTip(3, "Differs in: " + ", ".join(r["changed"]))
+                it.setData(0, QtCore.Qt.UserRole, i)
+                return it
+
+            size = [(i, r) for i, r in rows if r["section"] == "Resolution"]
+            head = group("Size", "size")
+            osc = self._overscan()
+            if osc:
+                have = self.RR.flat(self.S.read_render()).get(self.RR.RES)
+                it = t.row(head, ("Resolution", "", "Overscan", self.value_text(self.RR.RES, have), f"Set by the Overscan Modifier on {osc}"),
+                           "render/overscan", icons.get("dot"))
+                it.setForeground(2, W_COLOR("#59d3d4"))
+            for i, r in size:
+                add(head, i, r)
+            t.fold(head)
+
+            render = [(i, r) for i, r in rows if r["section"] == "Renderer"]
+            main = sorted((self.main_setting(r["key"]), i, r) for i, r in render if self.main_setting(r["key"]))
+            kept = {r["key"] for r in self.rrows}
+            scene = self.RR.flat(self.S.read_render())
+            apart = sorted((self.main_setting(k), k) for k in scene if k.startswith(self.RR.RP) and k not in kept and self.main_setting(k))
+            if main or apart:
+                head = group("Quality", "quality")
+                for (_at, name), i, r in main:
+                    add(head, i, r, name)
+                for (_at, name), k in apart:            # the profile was published without it
+                    it = t.row(head, (name, "", "Not in the profile" if self.profile_frame else "Only in this shot", self.value_text(k, scene[k]), "—"),
+                               "render/" + k, icons.get("dot"))
+                    it.setForeground(2, W_COLOR("#a2a2a2"))
+                    it.setForeground(3, W_COLOR("#dedede"))
+                t.fold(head)
+            rest = [x for x in render if not self.main_setting(x[1]["key"])]
+            differ = [x for x in rest if x[1]["status"] != "ok"]
+            same = [x for x in rest if x[1]["status"] == "ok"]
+            if rest:
+                head = group("Other settings", "settings")
+                for i, r in differ:
+                    add(head, i, r)
+                if same:
+                    more = t.row(head, (f"{len(same)} settings", "", self.STATUS["ok"][0] if self.profile_frame else "As it should be"), "render/same", icons.get("dot"))
+                    more.setForeground(2, W_COLOR(self.STATUS["ok"][1]))
+                    for i, r in same:
+                        add(more, i, r)
+                    t.fold(more, False)
+                t.fold(head)
+            passes = [(i, r) for i, r in rows if r["section"] == "Passes"]
+            if passes:
+                head = group("Render elements", "passes")
+                for i, r in passes:
+                    add(head, i, r)
+                t.fold(head)
+        finally:
+            t.end()
+
+    def _engine_row(self, t, icons):
+        """Which renderer it is, V-Ray or V-Ray GPU and its version, and whether the profile was made with it."""
+        name = self.rig_ui.engine_name
+        have = self.S.renderer_name()
+        want = ((self.profile_frame or {}).get("render") or {}).get("renderer_class") or ""
+        same_kind = ("gpu" in have.lower()) == ("gpu" in want.lower()) and have[:4].lower() == want[:4].lower()
+        text, color = (("", "#a2a2a2") if not want else ("As in the profile", "#82c693") if have == want
+                       else ("Another version", "#efb75a") if same_kind else ("Another engine", "#f28378"))
+        head = t.row(None, ("Engine", "", text, name(have) or "—", name(want) if want else ""), "render/engine", icons.get("engine"), bold=True)
+        head.setForeground(2, W_COLOR(color))
+        head.setForeground(3, W_COLOR("#dedede"))
+
+    def value_text(self, key, value):
+        if value is None:
+            return "—"
+        if key == self.RR.RES:
+            return "%d × %d" % tuple(value[:2])
+        if isinstance(value, bool):
+            return "on" if value else "off"
+        if isinstance(value, dict) and "enabled" in value:
+            return "on" if value["enabled"] else "off"
+        return self._short(value)
+
+    def _fill_profiles(self, t, icons):
+        """Preview and Final: the version each one uses, what is newer, and its buttons."""
+        head = t.row(None, ("Profiles",), "render/profile", icons.get("profile"), bold=True)
+        now = self._quality()
+        pins = P.state(self.S)["pins"]
+        for q in reversed(P.MODES):
+            ref, box = self.profile_refs.get(q), self.profile_boxes[q]
+            made = size = ""
+            latest = box.itemData(0) if ref else None
+            pending = bool(ref and pins.get(q) != ref)
+            newer = bool(ref and latest and ref[1] < latest)
+            if ref:
+                try:
+                    d = P.load(self.ctx, q, ref)
+                    made = "  ·  ".join(x for x in (d["shot"], d["author"], str(d["saved"])[:16].replace("T", " "), d["note"]) if x)
+                    size = self.value_text(self.RR.RES, d["frame"]["render"].get("resolution"))
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+            text, color = (
+                (f"v{latest:03d} available", "#efb75a") if newer
+                else ("Sync to use it here", "#efb75a") if pending
+                else ("Latest version", "#82c693") if ref
+                else ("Not published yet", "#a2a2a2")
+            )
+            it = t.row(head, (f"{ref[0]}  ·  {q.capitalize()}" if ref else q.capitalize(), "", text,
+                              "  ·  ".join(x for x in ("in use" if q == now else "", size) if x), made), "render/" + q, icons.get("profile"))
+            it.setForeground(2, W_COLOR(color))
+            if ref:
+                pick = W.QComboBox()
+                pick.setToolTip("Another version of the profile. Sync render applies it")
+                for i in range(box.count()):
+                    pick.addItem(f"v{box.itemData(i):03d}" + ("  latest" if i == 0 and box.count() > 1 else ""), box.itemData(i))
+                pick.setCurrentIndex(box.currentIndex())
+                pick.activated.connect(lambda i, q=q: QtCore.QTimer.singleShot(0, lambda: self._pick_version(q, i)))
+                t.setItemWidget(it, 1, pick)
+            buttons = [("Update…", lambda q=q: self.sync_profile(q, latest=True), True)] if newer else []
+            if q == now and self.publish_buttons[q].isEnabled():
+                buttons.append(("Publish…", lambda q=q: self.publish_profile(q), False))
+            if buttons:
+                t.button(it, 5, *buttons)
+        t.fold(head)
+
+    def _pick_version(self, q, i):
+        self.profile_boxes[q].setCurrentIndex(i)
+        self.choose_version(q)
 
     def add_profiles(self, box):
         profiles, shots = P.names(self.ctx)

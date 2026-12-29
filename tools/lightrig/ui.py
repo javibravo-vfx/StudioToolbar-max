@@ -27,14 +27,10 @@ class LightRigRenderControls:
     def _build_render_tabs(self):
         page = QtWidgets.QWidget(); c = QtWidgets.QVBoxLayout(page); c.setContentsMargins(0, 8, 0, 0); c.setSpacing(6)
         self.tabs.addTab(page, "Render")
-        self.rtree = QtWidgets.QTreeWidget()
-        self.rtree.setHeaderLabels(["Setting", "Status", "This shot → should be"])
-        self.rtree.setUniformRowHeights(True)
+        self.rtree = self._render_tree()
         self.rtree.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        self.rtree.setColumnWidth(0, 230); self.rtree.setColumnWidth(1, 95)
         self.rtree.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.rtree.customContextMenuRequested.connect(self._render_menu)
-        self.rtree.header().setStretchLastSection(True)
         c.addWidget(self.rtree, 1)
         row = QtWidgets.QHBoxLayout()
         self.rsum_lbl = self.label("", "result"); row.addWidget(self.rsum_lbl, 1)
@@ -65,6 +61,14 @@ class LightRigRenderControls:
         c.addStretch()
         c.addWidget(self._hint("The project standard is the same for every sequence and shot, so comp's templates work "
                                "everywhere. The Preview profile is kept as what changes from Final, so it follows the Final."))
+
+    def _render_tree(self):
+        t = QtWidgets.QTreeWidget()
+        t.setHeaderLabels(["Setting", "Status", "This shot → should be"])
+        t.setUniformRowHeights(True)
+        t.setColumnWidth(0, 230); t.setColumnWidth(1, 95)
+        t.header().setStretchLastSection(True)
+        return t
 
     def _hint(self, text):
         l = self.label(text, "hint"); l.setWordWrap(True)
@@ -2622,4 +2626,7 @@ def SceneLightsDialog(parent=None):
     S,_ = _lightrig_modules()
     from studio_lightrig_max import panel
     LightRigDialog.MIX_ICON = G_LIGHTRIG
+    LightRigDialog.ROW_ICONS = {k: menu_icon(g, base="#a8a8a8", accent=a) for k, g, a in (
+        ("profile", G_RENDER, IC_ACCENT), ("size", G_OVERSCAN, IC_ACCENT), ("quality", G_QUALITY, IC_ACCENT),
+        ("settings", G_GEAR, IC_ACCENT), ("engine", G_ENGINE, IC_ACCENT), ("passes", G_PASSES, IC_ACCENT), ("dot", G_DOT, IC_ACCENT))}
     return panel.build(StmToolDialog,LightRigDialog,S,presentation)(parent)

@@ -44,6 +44,7 @@ B.root = root; B.proj = proj; B.T.root = root
 RIG = "ERSO_5027_3100_AMB"
 publish(root, RIG, [1.0, 2.0, 3.0]); publish(root, RIG, [1.0, 2.5, 3.0])
 Classic = stm.LightRigDialog; Classic.MIX_ICON = stm.G_LIGHTRIG
+Classic.ROW_ICONS = {k: stm.menu_icon(g, base="#a8a8a8") for k, g in dict(profile=stm.G_RENDER, size=stm.G_OVERSCAN, quality=stm.G_QUALITY, settings=stm.G_GEAR, passes=stm.G_PASSES, dot=stm.G_DOT, engine=stm.G_ENGINE).items()}
 CTX = dict(shot="ERSO_5027_3100", root=root, project_dir=proj, seq="5027", project_root=str(Path(proj) / "look"), seq_root=None, projects=str(Path(proj) / "set"), project="ERSO")
 Classic._context = lambda self: dict(CTX)
 stm.SceneLightsDialog = lambda parent=None: panel.build(stm.StmToolDialog, Classic, L, stm_rig_ui)(parent)
@@ -186,6 +187,52 @@ PASS[0] = "FX"; d.draw(); pump()
 check("a render pass on is said", d.pass_bar.isVisible() and "FX" in d.pass_lbl.text()); grab(d, "7_pass")
 stm._passes_module = lambda fresh=False: NS(switch=lambda n: PASS.__setitem__(0, n) or [])
 d.to_base(); check("Back to Base", not d.pass_bar.isVisible() and PASS[0] == "")
+
+# ── the Render list ──
+d.go("Render"); pump()
+t = d.light.rtree
+tops = lambda: {t.topLevelItem(i).text(0): t.topLevelItem(i) for i in range(t.topLevelItemCount())}
+prof = {k.text(0): k for k in kids(tops()["Profiles"])}
+check("Render: its groups", list(tops())[:4] == ["Profiles", "Engine", "Size", "Quality"] and "Other settings" in tops(), list(tops()))
+check("Render: its icons", all(not i.icon(0).isNull() for i in tops().values()))
+check("Render: both profiles, with their state", prof["ERSO  ·  Final"].text(2) == "Latest version" and "in use" in prof["ERSO  ·  Final"].text(3) and prof["Preview"].text(2) == "Not published yet", [(k, v.text(2)) for k, v in prof.items()])
+VRAY.noise = 0.5; d.light._refresh_render()
+rest = {k.text(0): k for k in kids(tops()["Other settings"])}
+check("Render: what differs, with both values", (rest["noise"].text(2), rest["noise"].text(3), rest["noise"].text(4)) == ("Changed here", "0.5", "0.01"), [[k.text(c) for c in range(5)] for k in rest.values()])
+VRAY.moblur_geomSamples = 5; VRAY.imageSampler_fireflyRemoval_on = True; VRAY.fireflyRemovalStrength = 0.5; d.light._refresh_render()
+q = [k.text(0) for k in kids(tops()["Quality"])]
+check("Render: motion blur samples and fireflies in Quality", q[-2:] == ["Firefly removal", "Firefly removal strength"] and q.index("Motion blur samples") == q.index("Motion blur") + 1, q)
+check("Render: their values", {k.text(0): k.text(3) for k in kids(tops()["Quality"])}["Motion blur samples"] == "5")
+del VRAY.moblur_geomSamples, VRAY.imageSampler_fireflyRemoval_on, VRAY.fireflyRemovalStrength; d.light._refresh_render()
+rest = {k.text(0): k for k in kids(tops()["Other settings"])}
+check("Render: the rest folded in one row", any(n.endswith(" settings") and not k.isExpanded() and k.childCount() for n, k in rest.items()), list(rest))
+rest["noise"].setSelected(True); check("Render: a row still stands for its setting", d.light._render_keys_selected() == ["r:noise"], d.light._render_keys_selected())
+VRAY.noise = 0.01
+box = t.itemWidget({k.text(0): k for k in kids(tops()["Profiles"])}["ERSO  ·  Final"], 1)
+box.setCurrentIndex(1); box.activated.emit(1); pump(); pump()
+final = {k.text(0): k for k in kids(tops()["Profiles"])}["ERSO  ·  Final"]
+check("Render: another version, chosen in its row", d.light.profile_refs["final"] == ["ERSO", 1] and final.text(2) == "v002 available", (d.light.profile_refs, final.text(2)))
+cell = t.itemWidget(final, 5); check("Render: its buttons", [b.text() for b in cell.findChildren(W.QPushButton)] == ["Update…", "Publish…"])
+d.light._load_sources("current")
+
+import stm_rig_ui
+check("the renderer's name", [stm_rig_ui.engine_name(c) for c in ("V_Ray_7__update_3_1", "V_Ray_GPU_7__update_3", "V_Ray_6_Hotfix_3", "Arnold", "")]
+      == ["V-Ray CPU 7 · update 3.1", "V-Ray GPU 7 · update 3", "V-Ray CPU 6 Hotfix 3", "Arnold", ""], [stm_rig_ui.engine_name(c) for c in ("V_Ray_7__update_3_1", "V_Ray_GPU_7__update_3", "V_Ray_6_Hotfix_3")])
+check("the renderer at the top and in Render", d.engine.text() == "VRay CPU" and tops()["Engine"].text(2) == "As in the profile", (d.engine.text(), tops()["Engine"].text(2)))
+VRAY.kind = "V_Ray_GPU_7__update_3"; d._back(); d.light._refresh_render()
+check("another renderer", d.engine.text() == "V-Ray GPU 7 · update 3" and tops()["Engine"].text(2) == "Another engine", (d.engine.text(), tops()["Engine"].text(2)))
+VRAY.kind = "VRay"; d._back(); d.light._refresh_render()
+
+# ── columns and folders stay as they were left ──
+d.go("Shot"); d.view.setColumnWidth(0, 411); heads()[2].setExpanded(False)
+d.light.list.setColumnWidth(0, 277); d.caches.view.setColumnWidth(0, 333); d.shading.t_mat.setColumnWidth(0, 301); t.setColumnWidth(0, 345)
+tops()["Size"].setExpanded(False); d.light._refresh_render(); check("a refresh keeps what is folded", not tops()["Size"].isExpanded())
+size = (d.width(), d.height()); d.close(); pump()
+d = mgr._open_shot(); pump(); t = d.light.rtree
+check("columns as they were left", (d.view.columnWidth(0), d.light.list.columnWidth(0), d.caches.view.columnWidth(0), d.shading.t_mat.columnWidth(0), t.columnWidth(0)) == (411, 277, 333, 301, 345),
+      (d.view.columnWidth(0), d.light.list.columnWidth(0), d.caches.view.columnWidth(0), d.shading.t_mat.columnWidth(0), t.columnWidth(0)))
+check("folders as they were left", not heads()[2].isExpanded() and heads()[0].isExpanded()); d.go("Render"); pump(); check("also in Render", not tops()["Size"].isExpanded())
+d.go("Shot"); heads()[2].setExpanded(True); pump()
 
 # ── another scene, and a tool that fails ──
 stm.rt.maxFileName = "other.max"; L.rt.maxFileName = "other.max"; scan.clear(); d._back()

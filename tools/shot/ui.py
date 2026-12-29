@@ -9,14 +9,9 @@ their own windows can be used in parallel.
 Loaded by StudioToolbar-max.py when it starts: this file runs in the toolbar's namespace, so it uses the toolbar's
 widgets, colours and glyphs, SceneLightsDialog and CacheRigDialog without importing them. Not meant to be run on its own.
 """
+import json
 import time
 import stm_rig_ui
-
-G_RENDER = _g('<rect x="1.6" y="4.4" width="12.8" height="8.8" rx="1.4" fill="none" stroke="{b}" stroke-width="1.2"/>'
-              '<path d="M5.2,4.4 L6.2,2.6 H9.8 L10.8,4.4" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
-              '<circle cx="8" cy="8.8" r="2.5" fill="none" stroke="{a}" stroke-width="1.4"/>')
-
-G_DOT = _g('<circle cx="8" cy="8" r="2.6" fill="{b}"/>')
 
 
 def shot_rows(lights=None, shading=None, caches=None, render=None):
@@ -104,62 +99,13 @@ def shot_rows(lights=None, shading=None, caches=None, render=None):
     return out
 
 
-class _ShotTree(QtWidgets.QTreeWidget):
-    """The list of Light Rig with an arrow and an icon on each row, like the layers of Render Passes."""
-    ROW = 28
-
-    def __init__(self, heads, widths):
-        super().__init__()
-        self.setHeaderLabels(heads); self.setUniformRowHeights(True); self.setIndentation(18)
-        self.setIconSize(QtCore.QSize(16, 16)); self.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
-        self.setExpandsOnDoubleClick(False); self.setAllColumnsShowFocus(True)
-        self.setItemDelegate(_VersionDelegate(self))
-        h = self.header(); h.setSectionsMovable(False); h.setStretchLastSection(False); h.setMinimumSectionSize(40)
-        for i, w in enumerate(widths):
-            if w > 0: self.setColumnWidth(i, w)
-            else: h.setSectionResizeMode(i, QtWidgets.QHeaderView.Stretch)
-
-    def drawBranches(self, p, rect, index):
-        if not self.model().hasChildren(index): return
-        p.save(); p.setRenderHint(QtGui.QPainter.Antialiasing); p.setPen(QtCore.Qt.NoPen); p.setBrush(QtGui.QColor("#d8d8d8"))
-        x, y = rect.right() - 8, rect.center().y() + 1
-        pts = ((-4, -3), (6, -3), (1, 4)) if self.isExpanded(index) else ((-2, -5), (-2, 5), (5, 0))
-        p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x + a, y + b) for a, b in pts])); p.restore()
-
-
-class _VersionDelegate(QtWidgets.QStyledItemDelegate):
-    """The version as a teal label. The rest, plain text."""
-    def sizeHint(self, opt, index): return QtCore.QSize(super().sizeHint(opt, index).width(), _ShotTree.ROW)
-
-    def initStyleOption(self, opt, index):
-        super().initStyleOption(opt, index)
-        if index.column() == 0: opt.textElideMode = QtCore.Qt.ElideMiddle     # the end of a file name has its version
-
-    def paint(self, p, opt, index):
-        opt = QtWidgets.QStyleOptionViewItem(opt); opt.state &= ~QtWidgets.QStyle.State_Selected & ~QtWidgets.QStyle.State_MouseOver
-        text = str(index.data() or "")
-        if index.column() != 1 or not text.startswith("v"): return super().paint(p, opt, index)
-        w = opt.fontMetrics.horizontalAdvance(text) + 16
-        r = QtCore.QRectF(opt.rect.left() + 2.5, opt.rect.top() + 4.5, min(w, opt.rect.width() - 6), opt.rect.height() - 9)
-        p.save(); p.setRenderHint(QtGui.QPainter.Antialiasing)
-        p.setPen(QtGui.QPen(QtGui.QColor("#2f7d86"), 1)); p.setBrush(QtGui.QColor("#263639")); p.drawRoundedRect(r, 2, 2)
-        p.setPen(QtGui.QColor(IC_ACCENT)); p.setFont(opt.font); p.drawText(r, QtCore.Qt.AlignCenter, text); p.restore()
-
-
 class ShotDialog(StmToolDialog):
     PAGES = ("Shot", "Lights", "Shading", "Caches", "Render")
     TITLE = "Shot Rig"
     GLYPHS = {"Shot": G_SHOT, "Lights": G_LIGHTRIG, "Shading": _svg_lookdev, "Caches": G_CACHE, "Render": G_RENDER}
     COLORS = {"ok": "#82c693", "update": "#efb75a", "problem": "#f28378", "none": "#9a9a9a"}
     EXTRA = """
-        QTreeWidget#shot_list { font-size: 9pt; }
-        QTreeWidget#shot_list::item { padding: 0 3px; }
-        QTreeWidget#shot_list::item:selected, QTreeWidget#shot_list::branch:selected { background-color: #265460; }
-        QWidget#row_cell { background: transparent; }
         QDialog, QWidget#page, QStackedWidget, QStackedWidget > QWidget#shot_page { background: #282828; }
-        QPushButton#row_update { color: #efb75a; background: #2a2a2a; border: 1px solid #8a6a2c; padding: 4px 11px; font-size: 8.5pt; }
-        QPushButton#row_update:hover { background: #3c3524; }
         QTabBar { background: #282828; }
         QTabBar::tab { background: transparent; color: #a8a8a8; padding: 8px 16px; border: none; border-bottom: 2px solid transparent; font-size: 9.5pt; }
         QTabBar::tab:selected { color: #ffffff; border-bottom-color: #4ec9c9; }
@@ -173,12 +119,16 @@ class ShotDialog(StmToolDialog):
         super().__init__(G_SHOT, self.TITLE, "Everything this shot uses, and what is newer", parent)
         self.host = parent
         self.light = self.shading = self.caches = None
-        self.errors, self.rows, self._scene, self._ready, self.closed, self.opened, self._slow = {}, [], None, False, set(), set(), False
+        self.errors, self.rows, self._scene, self._ready, self._slow = {}, [], None, False, False
         self.setStyleSheet(self.styleSheet() + self.EXTRA)
         self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowMinMaxButtonsHint)
         outer = self.layout()
         outer.itemAt(outer.count() - 1).widget().hide()       # the footer: each page has its own
         self.body.setContentsMargins(0, 0, 0, 0); self.body.setSpacing(0)
+        self.engine = QtWidgets.QLabel(); self.engine.setToolTip("Active renderer")
+        self.engine.setStyleSheet("color: #4ec9c9; border: 1px solid #2f7d86; border-radius: 2px; padding: 2px 8px; background: #263639;")
+        outer.itemAt(0).widget().layout().addWidget(self.engine, 0, QtCore.Qt.AlignVCenter)
+        self._show_engine()
         self.top = QtWidgets.QVBoxLayout(); self.top.setContentsMargins(16, 12, 16, 4); self.body.addLayout(self.top)
         self.bar = QtWidgets.QTabBar(); self.bar.setDrawBase(False); self.bar.setExpanding(False)
         for name in self.PAGES: self.bar.addTab(name)
@@ -200,6 +150,7 @@ class ShotDialog(StmToolDialog):
         took = []
         for which in ("light", "caches", "shading"):
             start = time.time(); self._build(which); took.append(f"{which} {time.time() - start:.1f} s")
+        self._remember()
         self._ready = True
         self._scene = self._file()
         start = time.time(); self.draw(); took.append(f"list {time.time() - start:.1f} s")
@@ -278,11 +229,9 @@ class ShotDialog(StmToolDialog):
         b = QtWidgets.QPushButton("Back to Base"); b.setAutoDefault(False); b.clicked.connect(lambda *_: self.to_base()); h.addWidget(b)
         self.pass_bar.hide(); v.addWidget(self.pass_bar)
         box = QtWidgets.QFrame(); box.setObjectName("card"); c = QtWidgets.QVBoxLayout(box); c.setContentsMargins(12, 12, 12, 12); v.addWidget(box, 1)
-        self.view = _ShotTree(["In this shot", "Version", "Status", "Contents", "Published", ""], (0, 78, 170, 190, 0, 96))
-        self.view.setObjectName("shot_list"); self.view.setStyleSheet(stm_rig_ui.LIST + self.EXTRA); c.addWidget(self.view, 1)
+        self.view = stm_rig_ui.RigTree(["In this shot", "Version", "Status", "Contents", "Published", ""], (330, 78, 170, 190, 0, 100), stretch=(4,))
+        self.view.setFocusPolicy(QtCore.Qt.NoFocus); self.view.setStyleSheet(self.view.styleSheet() + stm_rig_ui.ROW_BUTTONS); c.addWidget(self.view, 1)
         self.view.itemDoubleClicked.connect(lambda it, _c: self.open_row(it.data(0, QtCore.Qt.UserRole)))
-        self.view.itemCollapsed.connect(lambda it: self._folded(it, False))
-        self.view.itemExpanded.connect(lambda it: self._folded(it, True))
         row = QtWidgets.QHBoxLayout(); row.setSpacing(8)
         self.info = self.label("", "result"); self.info.setWordWrap(True); row.addWidget(self.info, 1)
         row.addWidget(self.flat_button("Refresh", lambda: self.refresh(), "Reads the scene and the published versions again"))
@@ -299,36 +248,32 @@ class ShotDialog(StmToolDialog):
     def draw(self, scan=True):
         """Fills the first page with what the tools have already read. scan: looks for the scene's assets again."""
         start = time.time()
+        self._show_engine()
         self.rows = shot_rows(self._read("Lights", self.light.rig_status) if self.light and self.light.model else None,
                               self._read("Shading", lambda: self.shading.status(scan)) if self.shading else None,
                               self.caches.rows if self.caches else None,
                               self._read("Render", self.light.render_status) if self.light and self.light.model else None)
         newer = [r for r in self.rows if r["state"] == "update"]
-        at = self.view.verticalScrollBar().value()
-        self.view.blockSignals(True); self.view.clear()
+        self.view.begin()
         for i, name in enumerate(self.PAGES[1:], 1):
             mine = [r for r in self.rows if r["part"] == name]
             n = sum(r["state"] == "update" for r in mine); bad = sum(r["state"] == "problem" for r in mine)
             self.bar.setTabIcon(i, self._icon(name, "problem" if bad else "update" if n else ""))
-            head = self._line(self.view, dict(part=name, key=None), (name,), name, self.GLYPHS[name], IC_ACCENT)
-            f = head.font(0); f.setBold(True); head.setFont(0, f); head.setForeground(0, QtGui.QColor("#ffffff"))
+            head = self._line(None, dict(part=name, key=None), (name,), name, self.GLYPHS[name], IC_ACCENT, bold=True)
             for r in mine:
-                key = f"{name}/{r['name']}"
+                key = name + "/" + re.sub(r"[vV]\d+", "v", r["name"])            # a new version is still the same row
                 it = self._line(head, r, (r["name"], r["version"] if r["version"] != "—" else "", r["text"], r["detail"], r["made"]), key, self.GLYPHS[name])
                 local = "local change" in r["text"] and r["state"] == "ok"
                 it.setForeground(2, QtGui.QColor("#59d3d4" if local else self.COLORS[r["state"]]))
                 it.setToolTip(0, r["tip"] or r["name"])
                 if r["state"] == "update":
-                    b = QtWidgets.QPushButton("Update…"); b.setObjectName("row_update"); b.setAutoDefault(False)
-                    b.clicked.connect(lambda _=False, row=r: self.update_rows([row]))
-                    cell = QtWidgets.QWidget(); cell.setObjectName("row_cell"); l = QtWidgets.QHBoxLayout(cell); l.setContentsMargins(0, 3, 6, 3); l.addStretch(); l.addWidget(b)
-                    self.view.setItemWidget(it, 5, cell)
+                    self.view.button(it, 5, ("Update…", lambda row=r: self.update_rows([row]), True))
                 for what, how in r["inside"]:
                     sub = self._line(it, r, (what, "", how), key + "/" + what, G_LIGHT if name == "Lights" else G_DOT)
-                    sub.setForeground(0, QtGui.QColor("#a6a6a6")); sub.setForeground(2, QtGui.QColor("#a6a6a6")); sub.setToolTip(2, how)
-                it.setExpanded(key in self.opened)                        # what this shot changed: folded until asked for
-            head.setExpanded(name not in self.closed)
-        self.view.blockSignals(False); self.view.verticalScrollBar().setValue(at)
+                    for c in (0, 2): sub.setForeground(c, QtGui.QColor("#a6a6a6"))
+                self.view.fold(it, False)                                 # what this shot changed: folded until asked for
+            self.view.fold(head, True)
+        self.view.end()
         self.bar.setTabIcon(0, self._icon("Shot", ""))
         self.btn_all.setEnabled(bool(newer))
         self.btn_all.setText(f"Update all  ·  {len(newer)}" if newer else "Update all")
@@ -337,16 +282,9 @@ class ShotDialog(StmToolDialog):
         self.pass_lbl.setText(f"The render pass {on} is on: some layers can be off or matte, and the lights can have other values." if on else "")
         self._slow = time.time() - start > 0.5
 
-    def _folded(self, it, on):
-        key = it.data(0, QtCore.Qt.UserRole + 1)
-        if it.parent() is None: (self.closed.discard if on else self.closed.add)(key)
-        else: (self.opened.add if on else self.opened.discard)(key)
-
-    def _line(self, parent, r, texts, key, glyph, accent="#a8a8a8"):
-        it = QtWidgets.QTreeWidgetItem(parent, list(texts))
-        it.setIcon(0, menu_icon(glyph, base="#d0d0d0" if accent == IC_ACCENT else "#a8a8a8", accent=accent))
-        it.setData(0, QtCore.Qt.UserRole, r); it.setData(0, QtCore.Qt.UserRole + 1, key)
-        for c in (3, 4): it.setForeground(c, QtGui.QColor("#969696")); it.setToolTip(c, it.text(c))
+    def _line(self, parent, r, texts, key, glyph, accent="#a8a8a8", bold=False):
+        it = self.view.row(parent, texts, key, menu_icon(glyph, base="#d0d0d0" if bold else "#a8a8a8", accent=accent), bold)
+        it.setData(0, QtCore.Qt.UserRole, r)
         return it
 
     def _icon(self, name, state):
@@ -375,6 +313,13 @@ class ShotDialog(StmToolDialog):
         except RuntimeError:                                 # closed meanwhile
             pass
 
+    def _show_engine(self):
+        try:
+            name = stm_rig_ui.engine_name(self.light.S.renderer_name() if self.light else rt.classOf(rt.renderers.current))
+        except Exception:
+            name = ""
+        self.engine.setText(name); self.engine.setVisible(bool(name))
+
     def refresh(self):
         self.info.setText("")
         if self.light: self.light.refresh()
@@ -393,6 +338,7 @@ class ShotDialog(StmToolDialog):
         list takes long, Refresh does it."""
         try:
             if not self.isVisible(): return
+            self._show_engine()
             other = self._file() != self._scene
             if self._slow and not other: return
             if self.caches:
@@ -456,12 +402,46 @@ class ShotDialog(StmToolDialog):
             text = f"Render pass not changed: {e}"
         self.refresh(); self.info.setText(text)
 
-    # ── size and place as they were left ──
+    # ── size, place, columns and folders as they were left ──
+    def _lists(self):
+        """{name: list} of every page."""
+        out = {"shot": self.view}
+        if self.light: out.update(lights=self.light.list, instances=self.light.instances, render=self.light.rtree)
+        if self.shading: out.update(materials=self.shading.t_mat, objects=self.shading.t_obj)
+        if self.caches: out.update(caches=self.caches.view)
+        return out
+
+    def _remember(self):
+        try:
+            saved = json.loads(self._settings().value("lists") or "{}")
+        except Exception:
+            saved = {}
+        self._saver = QtCore.QTimer(self); self._saver.setSingleShot(True); self._saver.setInterval(700)
+        self._saver.timeout.connect(self._save_lists)
+        for name, t in self._lists().items():
+            if isinstance(t, stm_rig_ui.RigTree): t.restore(saved.get(name)); t.changed.connect(self._saver.start)
+            else:
+                stm_rig_ui.set_widths(t, saved.get(name))
+                t.header().sectionResized.connect(lambda *_: self._saver.start())
+
+    def _save_lists(self):
+        try:
+            st = self._settings()
+            saved = json.loads(st.value("lists") or "{}")
+            for name, t in self._lists().items():
+                now = t.state() if isinstance(t, stm_rig_ui.RigTree) else stm_rig_ui.widths(t)
+                now["cols"] = dict((saved.get(name) or {}).get("cols") or {}, **now["cols"])     # a hidden column keeps its own
+                saved[name] = now
+            st.setValue("lists", json.dumps(saved))
+        except Exception as e:
+            print(f"[Shot Rig] columns not saved: {e}")
+
     def _settings(self): return QtCore.QSettings("StudioToolbar", "Shot")
 
     def hideEvent(self, e):
         try:
             self._settings().setValue("geometry", self.saveGeometry())
+            if self._ready: self._save_lists()
         except Exception:
             pass
         super().hideEvent(e)

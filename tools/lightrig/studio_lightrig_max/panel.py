@@ -1299,7 +1299,6 @@ def build(Base, Classic, S, presentation):
 
         def _build_pages(self):
             self._build_render_tabs()
-            self.rtree.setStyleSheet(self.list.styleSheet())
             row = W.QHBoxLayout()
             row.addWidget(self.label("Render source", "field_lbl"))
             self.render_source = W.QComboBox()
@@ -1325,11 +1324,21 @@ def build(Base, Classic, S, presentation):
                 QPushButton:pressed { background:#dd9438; }
             """ if pending else self._normal_sync_style)
 
+        ROW_ICONS = getattr(Classic, "ROW_ICONS", {})
+        rig_ui = presentation
+
+        def _render_tree(self):
+            t = presentation.RigTree(["Setting", "Version", "Status", "In this shot", "In the profile", ""],
+                                     (270, 104, 150, 160, 0, 176), stretch=(4,))
+            t.setStyleSheet(t.styleSheet() + presentation.ROW_BUTTONS)
+            return t
+
         def _refresh_render(self):
             if not self.source_error:
                 try:
                     self.show_profiles()
                     Classic.RenderControls._refresh_render(self)
+                    self.fill_render()
                 except Exception as exc:
                     self.rsum_lbl.setText(str(exc))
                     self.rtree.clear()

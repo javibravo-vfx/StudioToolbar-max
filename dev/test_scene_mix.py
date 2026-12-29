@@ -270,7 +270,10 @@ def interface(root):
     assert p.btn_prev.isChecked() and scene["resolution"][:2] == [960, 540]
     p.chk_pv_passes.click()
     p.tabs.setCurrentIndex(1)
-    assert p.rtree.topLevelItemCount() == 3
+    groups = [p.rtree.topLevelItem(i).text(0) for i in range(p.rtree.topLevelItemCount())]
+    want = {"Resolution": "Size", "Renderer": "Other settings", "Passes": "Render elements"}
+    assert groups[:3] == ["Profiles", "Engine", "Size"], groups
+    assert {want[r["section"]] for r in p.rrows} - {"Size"} == set(groups[3:]) - {"Quality"}, (groups, p.rrows)
     p.render_source.setCurrentIndex(1)
     assert p.rig
     p.tabs.setCurrentIndex(2)

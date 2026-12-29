@@ -4,7 +4,7 @@ try:
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets as W
 
-VERSION = "4.16.0"
+VERSION = "4.17.0"
 
 STYLE = """
 QWidget#rigPage, QWidget#page, QWidget#rigArea, QWidget#footer {background:#282828; color:#dedede;}
@@ -40,6 +40,181 @@ LIST = """
     QTreeWidget::item {padding:4px 3px;}
     QTreeWidget::item:selected {background-color:#265460; color:white;}
     QHeaderView::section {padding:5px; color:#bbbbbb; background-color:#282a2c; border:none; border-bottom:1px solid #414345;}
+"""
+
+
+KEY = QtCore.Qt.UserRole + 1                 # of a row: its name in the memory of what is folded
+
+
+class RigTree(W.QTreeWidget):
+    """The list of the rig windows with folders: an arrow, an icon and the name; the version as a teal label (column 1).
+    Remembers what was folded and the width of its columns: state() and restore()."""
+    ROW = 28
+    changed = QtCore.Signal()
+
+    def __init__(self, heads, widths, stretch=()):
+        super().__init__()
+        self.folds, self._filling = {}, False
+        self.setHeaderLabels(heads)
+        self.setUniformRowHeights(True)
+        self.setIndentation(18)
+        self.setIconSize(QtCore.QSize(16, 16))
+        self.setVerticalScrollMode(W.QAbstractItemView.ScrollPerPixel)
+        self.setExpandsOnDoubleClick(False)
+        self.setItemDelegate(_VersionDelegate(self))
+        self.setStyleSheet(LIST + "QTreeWidget::item {padding:0 3px;} QTreeWidget::branch:selected {background-color:#265460;}")
+        h = self.header()
+        h.setSectionsMovable(False)
+        h.setStretchLastSection(False)
+        h.setMinimumSectionSize(40)
+        for i, w in enumerate(widths):
+            if i in stretch:
+                h.setSectionResizeMode(i, W.QHeaderView.Stretch)
+            else:
+                self.setColumnWidth(i, w)
+        h.sectionResized.connect(lambda *_: self.changed.emit())
+        self.itemCollapsed.connect(lambda it: self._folded(it, False))
+        self.itemExpanded.connect(lambda it: self._folded(it, True))
+
+    def _folded(self, it, on):
+        if not self._filling and it.data(0, KEY):
+            self.folds[it.data(0, KEY)] = on
+            self.changed.emit()
+
+    def begin(self):
+        """Before filling it again."""
+        self._filling, self._at = True, self.verticalScrollBar().value()
+        self.clear()
+
+    def end(self):
+        self._filling = False
+        self.verticalScrollBar().setValue(self._at)
+
+    def row(self, parent, texts, key, icon=None, bold=False, open=None):
+        """open: unfolded unless it was left folded, and the other way round. None: it holds nothing."""
+        it = W.QTreeWidgetItem(self if parent is None else parent, [str(t) for t in texts])
+        it.setData(0, KEY, key)
+        if icon is not None:
+            it.setIcon(0, icon)
+        if bold:
+            f = it.font(0)
+            f.setBold(True)
+            it.setFont(0, f)
+            it.setForeground(0, QtGui.QColor("#ffffff"))
+        for c in range(3, self.columnCount()):
+            it.setForeground(c, QtGui.QColor("#a2a2a2"))
+        for c in range(len(texts)):
+            it.setToolTip(c, str(texts[c]))
+        return it
+
+    def fold(self, it, open=True):
+        """After its rows are in: unfolded or not, as it was left."""
+        it.setExpanded(self.folds.get(it.data(0, KEY), open))
+
+    def button(self, it, col, *buttons):
+        cell = W.QWidget()
+        cell.setObjectName("row_cell")
+        line = W.QHBoxLayout(cell)
+        line.setContentsMargins(0, 2, 6, 2)
+        line.setSpacing(6)
+        line.addStretch()
+        for text, slot, main in buttons:
+            b = W.QPushButton(text)
+            b.setObjectName("row_update" if main else "row_button")
+            b.setAutoDefault(False)
+            # the click can fill the list again, which deletes this button: once the click is over
+            b.clicked.connect(lambda *_, f=slot: QtCore.QTimer.singleShot(0, f))
+            line.addWidget(b)
+        self.setItemWidget(it, col, cell)
+        return cell
+
+    def drawBranches(self, p, rect, index):
+        if not self.model().hasChildren(index):
+            return
+        p.save()
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        p.setPen(QtCore.Qt.NoPen)
+        p.setBrush(QtGui.QColor("#d8d8d8"))
+        x, y = rect.right() - 8, rect.center().y() + 1
+        pts = ((-4, -3), (6, -3), (1, 4)) if self.isExpanded(index) else ((-2, -5), (-2, 5), (5, 0))
+        p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x + a, y + b) for a, b in pts]))
+        p.restore()
+
+    def state(self):
+        return dict(widths(self), folds={k: v for k, v in list(self.folds.items())[-200:]})
+
+    def restore(self, saved):
+        set_widths(self, saved)
+        self.folds.update((saved or {}).get("folds") or {})
+        self._filling = True                                    # rows already in the list
+        for it in self.findItems("", QtCore.Qt.MatchContains | QtCore.Qt.MatchRecursive):
+            if it.data(0, KEY) in self.folds:
+                it.setExpanded(self.folds[it.data(0, KEY)])
+        self._filling = False
+
+
+class _VersionDelegate(W.QStyledItemDelegate):
+    def sizeHint(self, opt, index):
+        return QtCore.QSize(super().sizeHint(opt, index).width(), RigTree.ROW)
+
+    def initStyleOption(self, opt, index):
+        super().initStyleOption(opt, index)
+        if index.column() == 0:
+            opt.textElideMode = QtCore.Qt.ElideMiddle        # the end of a file name has its version
+
+    def paint(self, p, opt, index):
+        text = str(index.data() or "")
+        if index.column() != 1 or not text.startswith("v"):
+            return super().paint(p, opt, index)
+        w = opt.fontMetrics.horizontalAdvance(text) + 16
+        r = QtCore.QRectF(opt.rect.left() + 2.5, opt.rect.top() + 4.5, min(w, opt.rect.width() - 6), opt.rect.height() - 9)
+        p.save()
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        p.setPen(QtGui.QPen(QtGui.QColor("#2f7d86"), 1))
+        p.setBrush(QtGui.QColor("#263639"))
+        p.drawRoundedRect(r, 2, 2)
+        p.setPen(QtGui.QColor("#4ec9c9"))
+        p.setFont(opt.font)
+        p.drawText(r, QtCore.Qt.AlignCenter, text)
+        p.restore()
+
+
+def engine_name(cls):
+    """The renderer's class as it is read: V_Ray_GPU_7__update_3_1 is "V-Ray GPU 7 · update 3.1"; V-Ray that isn't GPU says CPU."""
+    text = str(cls or "").replace("V_Ray", "V-Ray")
+    text, _s, update = text.partition("__")
+    text = re.sub(r"(?<=\d)_(?=\d)", ".", text).replace("_", " ").strip()
+    update = re.sub(r"(?<=\d)_(?=\d)", ".", update).replace("_", " ").strip()
+    if re.match(r"v-?ray", text, re.I) and "gpu" not in text.lower():
+        text = re.sub(r"^(v-?ray)", r"\1 CPU", text, flags=re.I)
+    return text + (f" · {update}" if update else "")
+
+
+def widths(tree):
+    """{"cols": {name: width}} of the columns of any list that can be dragged and are shown."""
+    h = tree.header()
+    n = tree.columnCount()
+    skip = {n - 1} if h.stretchLastSection() else set()
+    return {"cols": {tree.headerItem().text(i) or str(i): h.sectionSize(i) for i in range(n)
+                     if i not in skip and not tree.isColumnHidden(i) and h.sectionResizeMode(i) == W.QHeaderView.Interactive}}
+
+
+def set_widths(tree, saved):
+    cols = (saved or {}).get("cols") or {}
+    for i in range(tree.columnCount()):
+        w = cols.get(tree.headerItem().text(i) or str(i))
+        if w and tree.header().sectionResizeMode(i) == W.QHeaderView.Interactive:
+            tree.setColumnWidth(i, max(40, min(2000, int(w))))
+
+
+# buttons inside those lists
+ROW_BUTTONS = """
+    QWidget#row_cell {background:transparent;}
+    QPushButton#row_update, QPushButton#row_button {background:#2a2a2a; padding:2px 11px; font-size:8.5pt; border-radius:3px;}
+    QPushButton#row_update {color:#efb75a; border:1px solid #8a6a2c;}
+    QPushButton#row_update:hover {background:#3c3524;}
+    QPushButton#row_button {color:#d0d0d0; border:1px solid #4a4a4a;}
+    QPushButton#row_button:hover {border-color:#4ec9c9;}
 """
 
 

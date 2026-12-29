@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.17.0
+- Shot Rig remembers the width of the columns of every list, and which folders were left open or closed.
+- Shot Rig, Light Rig: the Render tab is a list like the first page. The Preview and Final profiles are on top, each with its version, who published it and its buttons. Then the size, the quality settings (subdivs, noise, light cache, motion blur and its samples, firefly removal…), what differs from the profile and the render elements, with the value in this shot next to the one in the profile. The settings that are the same are folded in one row.
+- Shot Rig shows the active renderer at the top right, V-Ray CPU or GPU and its version. In Render it is compared with the one the profile was published with.
+
 ## v4.16.0
 - **HDRI Library** and **Turntable** are now windows of their own (TOOLS ▾ › Lookdev). Lookdev Rig keeps the materials of an asset, like the Shading tab of Shot Rig.
 - HDRI Library: browsing never changes a turntable. Double click, or Put on the selected light, uses the HDRI or light texture on your lights. Use in Turntable sends the HDRI there.

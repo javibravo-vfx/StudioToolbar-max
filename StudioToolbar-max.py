@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.16.0"
+VERSION = "4.17.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -1631,6 +1631,15 @@ G_HDRI = _g('<circle cx="8" cy="8" r="6.3" fill="none" stroke="{b}" stroke-width
 G_TURNTABLE = _g('<path d="M8,1.4 L12,3.5 V7.6 L8,9.7 L4,7.6 V3.5 Z M4,3.5 L8,5.6 L12,3.5 M8,5.6 V9.7" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
                  '<path d="M2.6,9.6 C0.6,11.4 3.2,14 8,14 C12.8,14 15.4,11.4 13.4,9.6" fill="none" stroke="{a}" stroke-width="1.4" stroke-linecap="round"/>'
                  '<path d="M11.7,9.9 L13.5,9.4 L14.1,11.3" fill="none" stroke="{a}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>')
+
+G_RENDER = _g('<rect x="1.6" y="4.4" width="12.8" height="8.8" rx="1.4" fill="none" stroke="{b}" stroke-width="1.2"/>'
+                       '<path d="M5.2,4.4 L6.2,2.6 H9.8 L10.8,4.4" fill="none" stroke="{b}" stroke-width="1.2" stroke-linejoin="round"/>'
+                       '<circle cx="8" cy="8.8" r="2.5" fill="none" stroke="{a}" stroke-width="1.4"/>')
+G_QUALITY = _g('<path d="M2,12.4 H14 M2,8 H14 M2,3.6 H14" stroke="{b}" stroke-width="1.2" stroke-linecap="round"/>'
+                        '<circle cx="5" cy="3.6" r="1.9" fill="{a}"/><circle cx="10.6" cy="8" r="1.9" fill="{a}"/><circle cx="7" cy="12.4" r="1.9" fill="{a}"/>')
+G_ENGINE = _g('<rect x="4" y="4" width="8" height="8" rx="1" fill="none" stroke="{b}" stroke-width="1.2"/><rect x="6.4" y="6.4" width="3.2" height="3.2" fill="{a}"/>'
+              '<path d="M6,1.8 V4 M10,1.8 V4 M6,12 V14.2 M10,12 V14.2 M1.8,6 H4 M1.8,10 H4 M12,6 H14.2 M12,10 H14.2" stroke="{b}" stroke-width="1.2" stroke-linecap="round"/>')
+G_DOT = _g('<circle cx="8" cy="8" r="2.4" fill="{b}"/>')
 
 G_SHOT = _g('<path d="M1.7,5.6 L13.3,1.5 L14.3,4.3 L2.7,8.4 Z" fill="{a}" stroke="{a}" stroke-width="0.8" stroke-linejoin="round"/>'
             '<path d="M4.9,4.5 L6.9,6.9 M8.4,3.2 L10.4,5.6 M11.6,2.1 L13.2,4.1" stroke="#262626" stroke-width="1.3"/>'

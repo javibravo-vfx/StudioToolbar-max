@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.22.2
+- VDB Volumes: the color of the volumes is read (it showed grey, with an error at the bottom).
+
 ## v4.22.1
 - VDB Volumes: the list came out empty in scenes that do have VDB volumes. They are found by their properties now.
 - A volume with a value that can't be read is listed anyway, and the window says what failed. **Presets ▾ › Copy values** also works with the list empty.

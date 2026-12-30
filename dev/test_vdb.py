@@ -118,6 +118,11 @@ DEF.pop("stepk"); keep = p.p.pop("stepk"); w.q[2].click(); check("a volume witho
 E._steps = None; w.q[2].click(); check("another V-Ray: the same", w.note_lbl.text().startswith("!") and len(w.vols) == 3)
 DEF["stepk"] = 90.0; p.p["stepk"] = keep; E._steps = None
 item = [i for i in mgr._builtin_tool_items() if i[1] == "VDB Volumes"]; check("in the TOOLS menu", len(item) == 1)
+class Wrapped:
+    def __init__(self, s): self.s = s
+    def __str__(self): return self.s
+check("color without .r, as V-Ray's in Max", [E.rgb_of(Wrapped(s)) for s in ("(color 128 112 87)", "(color 128 112.4 87 255)", "[0.5,0.25,1]", "[128,112,87]")]
+      == [(128, 112, 87), (128, 112, 87), (128, 64, 255), (128, 112, 87)])
 class NoColor:
     r = property(lambda s: 1 / 0)
 keep = p.p["simple_color"]; p.p["simple_color"] = NoColor(); w._say(""); w.refresh()

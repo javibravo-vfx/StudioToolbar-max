@@ -187,6 +187,17 @@ def put(n, k, v):
         print(f"[VDB Volumes] {n.name}.{k}: {e}"); return False
 
 
+def rgb_of(c):
+    """(r, g, b) 0-255. V-Ray gives its color wrapped in a way that has no .r from Python: then its text is read,
+    (color 128 112 87) or [0.5,0.44,0.34]."""
+    try: v = [float(c.r), float(c.g), float(c.b)]
+    except AttributeError:
+        text = str(c); v = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", text)][:3]
+        if len(v) < 3: raise VdbError("Color not understood: " + text)
+        if text.lstrip().startswith("[") and max(v) <= 1.0: v = [x * 255 for x in v]
+    return tuple(max(0, min(255, int(round(x)))) for x in v)
+
+
 def available():
     return bool(rt.execute("VRayVolumeGrid != undefined"))
 
@@ -254,7 +265,7 @@ def read(n, known=None):
             errors.append(f"{type(e).__name__}: {e}"); return default
     def rgb():
         c = get(n, COLOR)
-        return (128, 128, 128) if c is None else tuple(max(0, min(255, int(round(float(x))))) for x in (c.r, c.g, c.b))
+        return (128, 128, 128) if c is None else rgb_of(c)
     base = safe(lambda: base_opacity(n), 0.0)
     path = safe(lambda: str(get(n, INPUT, "") or ""), "")
     chan = safe(lambda: str(get(n, MAP, "")), ""); motion, tip = "none", ""

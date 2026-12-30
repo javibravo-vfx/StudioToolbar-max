@@ -34,7 +34,7 @@ class _VdbDelegate(QtWidgets.QStyledItemDelegate):
         if col == 2:
             p.setPen(QtGui.QPen(QtGui.QColor("#6a6a6a"), 1)); p.setBrush(QtGui.QColor(*index.data(QtCore.Qt.UserRole)))
             p.drawRoundedRect(QtCore.QRectF(r.left() + 10, r.center().y() - 7.5, 44, 16), 3, 3); p.restore(); return
-        if col == 6:
+        if col == 7:
             p.setPen(QtCore.Qt.NoPen); p.setBrush(QtGui.QColor(index.data(QtCore.Qt.UserRole)))
             p.drawEllipse(QtCore.QPointF(r.left() + 15, r.center().y() + 1), 4, 4); left = 26
         p.setPen(txt); p.drawText(r.adjusted(left, 0, -6, 0), QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft, str(index.data()))
@@ -50,7 +50,7 @@ class VdbDialog(StmToolDialog):
                ("Fast", "Approximate: the light spreads inside. Much brighter: lower Brightness"),
                ("Full", "Ray traced: the slowest. Much brighter: lower Brightness"))
     MOTION = {"ok": ("Connected", "#5fc98a"), "none": ("No velocity", "#7a7a7a"), "off": ("Not connected", "#e58a5a"), "missing": ("Files missing", "#e06060")}
-    COLS = ("", "Volume", "Color", "Brightness", "Opacity", "Quality", "Motion blur")
+    COLS = ("", "Volume", "Color", "Brightness", "Opacity", "Quality", "Scattering", "Motion blur")
 
     def __init__(self, parent=None):
         super().__init__(G_VDB, "VDB Volumes", "Dust and smoke in V-Ray: load the sequences and give them their look", parent)
@@ -73,7 +73,7 @@ class VdbDialog(StmToolDialog):
             QSlider::handle:horizontal {{ width:14px; height:14px; margin:-5px 0; border-radius:7px; background:#e4e4e4; }}
             QSlider::handle:horizontal:hover {{ background:{IC_ACCENT}; }}
             QSlider::handle:horizontal:disabled {{ background:#5a5a5a; }}""")
-        self.resize(820, 700)
+        self.resize(880, 700)
         self.refresh(first=True)
 
     # ── build ────────────────────────────────────────────────────────────────
@@ -86,7 +86,7 @@ class VdbDialog(StmToolDialog):
         t.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows); t.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         h = t.horizontalHeader(); h.setHighlightSections(False); h.setDefaultAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter); h.setMinimumSectionSize(30)
         h.setSectionResizeMode(QtWidgets.QHeaderView.Fixed); h.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
-        for i, w in ((0, 34), (2, 68), (3, 98), (4, 82), (5, 84), (6, 128)): t.setColumnWidth(i, w)
+        for i, w in ((0, 34), (2, 68), (3, 98), (4, 82), (5, 78), (6, 92), (7, 128)): t.setColumnWidth(i, w)
         t.setMinimumHeight(152)
         t.setStyleSheet("QTableWidget{background:#282828;border:1px solid #454545;font-size:9pt;outline:0;}"
                         "QHeaderView{background:#3a3a3a;border:none;} QHeaderView::section{background:#3a3a3a;color:#dcdcdc;border:none;border-bottom:1px solid #505050;padding:5px 8px;font-size:8.5pt;}")
@@ -186,9 +186,9 @@ class VdbDialog(StmToolDialog):
         for r, d in enumerate(self.vols):
             text, dot = self.MOTION[d["vel"]]
             for col, (x, data) in enumerate((("", None), (d["name"], None), ("", d["color"]), (f"{d['bright']:.3f}", None),
-                                             (f"× {d['opac']:.2f}", None), (d["qual"], None), (text, dot))):
+                                             (f"× {d['opac']:.2f}", None), (d["qual"], None), (d["scat"], None), (text, dot))):
                 it = QtWidgets.QTableWidgetItem(x); it.setData(QtCore.Qt.UserRole, data)
-                it.setData(QtCore.Qt.UserRole + 1, d["off"] or d["layer_off"]); it.setToolTip(d["tip"] if col in (1, 6) else ""); t.setItem(r, col, it)
+                it.setData(QtCore.Qt.UserRole + 1, d["off"] or d["layer_off"]); it.setToolTip(d["tip"] if col in (1, 7) else ""); t.setItem(r, col, it)
             if d["handle"] in keep:
                 sm.select(t.model().index(r, 0), QtCore.QItemSelectionModel.Select | QtCore.QItemSelectionModel.Rows)
         self._busy = False

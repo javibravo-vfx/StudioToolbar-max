@@ -99,6 +99,7 @@ w._put("opac", 2.0); check("opacity: relative", near(p.p["smoketransp"], 0.12211
 w._put("opac", 100.0); check("opacity: never over 1", by["FX_VDB_2700_bruma"].p["smoketransp"] == 1.0); w._put("opac", 1.0)
 w.q[0].click(); check("Draft", p.p["stepk"] == 150 and p.p["lightcache"] is True and w.vols[1]["qual"] == "Draft")
 w.q[2].click(); w.s[1].click(); check("Sharp, scattering", p.p["shadstepk"] == 100 and p.p["noscatter"] == 2 and w.q[2].isChecked() and w.s[1].isChecked())
+check("the list shows the scattering of each one", [w.table.item(r, 6).text() for r in range(3)] == [d["scat"] for d in w.vols] and w.table.item(1, 6).text() == "Fast" and w.table.item(1, 7).text() == "Connected")
 w.s[0].click(); p.p["stepk"] = 70.0; w.refresh(); check("steps by hand: Custom", w.vols[1]["qual"] == "Custom"); w.q[2].click()
 w._clicked(1, 0); check("eye", p.isHidden and not by["FX_VDB_2700_bruma"].isHidden); w._clicked(1, 0)
 p.p["usrchmap"] = "2,density;"; w.refresh(); check("velocity lost: told", w.vols[1]["vel"] == "off")
@@ -133,6 +134,6 @@ check("empty list: the report says what it sees", "found: []" in rep and "input 
 if PREFIX:
     w._say(""); w.table.selectAll(); w._put("color", (128, 108, 60)); w._put("bright", 0.07); w.q[2].click()
     for i in range(5): app.processEvents()
-    w.grab().save(PREFIX + "vdb_all.png"); pick(2); w._put("color", (134, 84, 56)); w._put("opac", 0.6); app.processEvents(); w.grab().save(PREFIX + "vdb_one.png")
+    w.grab().save(PREFIX + "vdb_all.png"); pick(2); w.s[1].click(); w._put("color", (134, 84, 56)); w._put("opac", 0.6); app.processEvents(); w.grab().save(PREFIX + "vdb_one.png")
 w.close()
 print(f"\n{len(fails)} failures", fails)

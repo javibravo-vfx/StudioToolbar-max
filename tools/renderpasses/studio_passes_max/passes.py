@@ -664,6 +664,14 @@ def _safe(name):
 RAW = (("output_saveRawFile", "output_rawFileName"), ("output_splitgbuffer", "output_splitfilename"))
 
 
+def _absolute(path):
+    """Max can make V-Ray's paths relative to the project, and then V-Ray writes the file names in capitals."""
+    if not path or re.match(r"[A-Za-z]:|[\\/]{2}|/", path):
+        return path
+    project = str(rt.pathConfig.getCurrentProjectFolder() or "")
+    return os.path.normpath(os.path.join(project, path.replace("\\", os.sep))) if project else path
+
+
 def _outputs():
     """Every output path of the scene, by key."""
     out = {"file": str(rt.rendOutputFilename or "")}
@@ -672,7 +680,7 @@ def _outputs():
         try:
             v = getattr(r, prop)
             if isinstance(v, str):
-                out[prop] = v
+                out[prop] = _absolute(v)
         except Exception:  # noqa: BLE001
             pass
     m = _elements_mgr()
@@ -691,6 +699,10 @@ def _write_output(key, value):
             _elements_mgr().SetRenderElementFilename(i, value)
     else:
         setattr(rt.renderers.current, key, value)
+
+
+def _same_path(a, b):
+    return a is not None and a.replace("\\", "/").lower() == b.replace("\\", "/").lower()
 
 
 def output_reference(outs):
@@ -735,7 +747,7 @@ def _base_outputs(st):
     """Puts the outputs back. A path changed meanwhile (Set Render) is the new Base."""
     now = _outputs()
     for key, (base, applied) in (st.get("out") or {}).items():
-        if key in now and now[key] == applied:
+        if key in now and _same_path(now[key], applied):
             _write_output(key, base)
     st["out"] = {}
 
@@ -1118,7 +1130,7 @@ def base_reference():
     """The Base output path, whatever pass is on."""
     st, outs = load(), _outputs()
     for key, (base, applied) in (st.get("out") or {}).items():
-        if outs.get(key) == applied:
+        if _same_path(outs.get(key), applied):
             outs[key] = base
     return output_reference(outs)
 
@@ -1157,9 +1169,10 @@ def render_passes(names, camera, still=False, scale=100, progress=None):
             if scale != 100:
                 rt.renderWidth = max(1, int(round(size[0] * scale / 100.0)))
                 rt.renderHeight = max(1, int(round(size[1] * scale / 100.0)))
-            # V-Ray's raw / split outputs save on their own: no second file unless Save File is on
-            own = any(getattr(rt.renderers.current, flag, False) for flag, _p in RAW)
-            target = path if (rt.rendSaveFile or not own) else ""
+            # the V-Ray Frame Buffer (raw / split outputs) saves on its own: Max would write the same frames again
+            r = rt.renderers.current
+            own = getattr(r, "output_on", True) and any(getattr(r, flag, False) for flag, _p in RAW)
+            target = "" if own else path
             for a, b in spans:
                 cancelled = _render(camera, target, a, b, nth)
                 if cancelled:

@@ -107,7 +107,7 @@ rt.LayerManager = types.SimpleNamespace(getLayerFromName=lambda n: Layer.all.get
 OUTDIR = os.path.join(tempfile.mkdtemp(), "ERSO_5027_3100_WAN_lighting_v012"); os.makedirs(OUTDIR)
 BASE_OUT = os.path.join(OUTDIR, "ERSO_5027_3100_WAN_lighting_v012_.exr")
 rt.rendOutputFilename, rt.rendSaveFile = BASE_OUT, True
-REN = types.SimpleNamespace(cls="V_Ray_7", output_saveRawFile=True, output_rawFileName=BASE_OUT,
+REN = types.SimpleNamespace(cls="V_Ray_7", output_on=False, output_saveRawFile=True, output_rawFileName=BASE_OUT,
                             output_splitgbuffer=False, output_splitfilename="")
 rt.renderers = types.SimpleNamespace(current=REN)
 MGR = Mgr([El("VRayDiffuseFilter"), El("LS_farol"), El("VRayCryptomatte"), El("VRayZDepth", False)])
@@ -222,6 +222,11 @@ RENDERS.clear(); P.render_passes(["AMB"], cam, still=True, scale=50)
 check("preview: one frame, half size, apart from the finals", "frame:1019" in RENDERS[0]["cmd"] and os.path.join("_preview", "AMB") in RENDERS[0]["cmd"] and RENDERS[0]["w"] == 960 and rt.renderWidth == 1920, RENDERS[0]["cmd"])
 RENDERS.clear(); CANCEL[0] = 2; res = P.render_passes(["AMB", "VEG", "FX"], cam); CANCEL[0] = 0
 check("cancel: stops the queue and goes back to Base", res["cancelled"] and len(RENDERS) == 2 and len(res["done"]) == 1 and snapshot() == base)
+RENDERS.clear(); REN.output_on = True; RAWS = []; was_exec = rt.execute
+rt.execute = lambda s: (RAWS.append(REN.output_rawFileName) if "render camera" in s else None, was_exec(s))[1]
+P.render_passes(["AMB", "VEG"], cam); rt.execute = was_exec
+check("render: with the V-Ray Frame Buffer saving, Max doesn't save too, even with Save File on", rt.rendSaveFile and all("outputfile" not in x["cmd"] for x in RENDERS) and RAWS[1].endswith(os.path.join("VEG", "ERSO_5027_3100_WAN_lighting_VEG_v012_.exr")), str(RAWS))
+REN.output_on = False
 check("no renders yet: nothing to overwrite (folders alone don't count)", P.existing(["AMB"]) == [])
 open(os.path.join(OUTDIR, "AMB", "x.exr"), "w").close(); check("renders there: asks", P.existing(["AMB", "VEG"]) == ["AMB"])
 
@@ -359,6 +364,22 @@ QM.critical = staticmethod(lambda *a, **k: boxes.append(a[-1])); QM.information 
 P.switch("", lambda st: P.find(st, "VEG").update(lights={"*": {"mult": 1.5}, "fill_apagada": {"on": True}, "baliza": {"on": False}}))
 QS = stm.QtCore.QSettings
 for f in (QS.NativeFormat, QS.IniFormat): QS.setPath(f, QS.UserScope, tempfile.mkdtemp())
+flags = (REN.output_on, REN.output_saveRawFile, REN.output_splitgbuffer); got = []
+for f in ((True, True, False), (True, False, True), (True, False, False), (False, True, False)):
+    REN.output_on, REN.output_saveRawFile, REN.output_splitgbuffer = f; got.append(mgr._vfb_saves())
+check("Set Render: knows when the V-Ray Frame Buffer saves", got == [True, True, False, False], str(got)); REN.output_on, REN.output_saveRawFile, REN.output_splitgbuffer = flags
+REN.output_on, REN.output_saveRawFile, REN.output_splitgbuffer, REN.fileName_addDot = True, True, True, True; keep_raw = REN.output_rawFileName
+mgr._set_renderer_outputs("T:\\VFX-ERSO\\3_publish\\ERSO_lighting_v010", "ERSO_lighting_v010", "_")
+check("Set Render: no dot before the frame, absolute path", REN.output_rawFileName == REN.output_splitfilename == os.path.join("T:\\VFX-ERSO\\3_publish\\ERSO_lighting_v010", "ERSO_lighting_v010_.exr") and REN.fileName_addDot is False, REN.output_rawFileName)
+REN.fileName_addDot = True; mgr._set_renderer_outputs("T:/x", "ERSO_lighting_v010", ""); check("Set Render: without a separator the dot stays", REN.fileName_addDot is True)
+proj = rt.pathConfig.getCurrentProjectFolder; rt.pathConfig.getCurrentProjectFolder = lambda: "/T/VFX-ERSO/3D/8_lighting"
+REN.output_rawFileName, REN.output_splitfilename = "..\\3_publish\\Shot_v010_.exr", "T:\\x\\Shot_.exr"
+check("Render Passes: reads a relative V-Ray path as absolute", P._outputs()["output_rawFileName"] == "/T/VFX-ERSO/3D/3_publish/Shot_v010_.exr" and P._outputs()["output_splitfilename"] == "T:\\x\\Shot_.exr", str(P._outputs()))
+mgr._absolute_vray_outputs(); check("on open: V-Ray's relative path goes back to absolute, with its capitals", REN.output_rawFileName == "/T/VFX-ERSO/3D/3_publish/Shot_v010_.exr" and REN.output_splitfilename == "T:\\x\\Shot_.exr", REN.output_rawFileName)
+rt.pathConfig.getCurrentProjectFolder = proj
+check("Render Passes: \\ and / are the same path", P._same_path("T:\\VFX\\a.exr", "T:/VFX/a.exr") and not P._same_path(None, "x"))
+REN.output_rawFileName, REN.output_splitfilename = keep_raw, ""; REN.output_on, REN.output_saveRawFile, REN.output_splitgbuffer = flags
+for i in range(len(MGR.files)): MGR.files[i] = ""
 w = mgr._open_render_passes(); P = w.P
 check("window opens", w is not None and w.pass_cb.count() == 4 and not boxes, str(boxes))
 def shot(n):

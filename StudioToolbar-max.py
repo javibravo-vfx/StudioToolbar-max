@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.21.1"
+VERSION = "4.21.2"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -4353,6 +4353,22 @@ class StudioToolbar(QtWidgets.QWidget):
             self._set_status("Paths restored", "#70aa70")
         elif result == "skipped":
             self._set_status("Paths skipped", "#d4a017")
+        self._absolute_vray_outputs()
+
+    def _absolute_vray_outputs(self):
+        """Max can turn V-Ray's output paths into relative ones (..\\publish\\…) when they are inside the project, and then
+        V-Ray writes the file names in capitals. Puts them back as absolute. An absolute path isn't touched."""
+        r = rt.renderers.current
+        for prop in ("output_rawFileName", "output_splitfilename"):
+            try:
+                v = getattr(r, prop, None)
+                if not isinstance(v, str) or not v or re.match(r"[A-Za-z]:|[\\/]{2}", v): continue
+                project = str(rt.pathConfig.getCurrentProjectFolder() or "")
+                if project:
+                    setattr(r, prop, os.path.normpath(os.path.join(project, v.replace("\\", os.sep))))
+                    print(f"[STM Render] {prop}: {v} → {getattr(r, prop)}")
+            except Exception as e:
+                print(f"[STM Render] {prop}: {e}")
 
     def set_save_only(self):
         try:
@@ -4404,14 +4420,22 @@ class StudioToolbar(QtWidgets.QWidget):
             pub_dir  = os.path.join(publish_base, folder_name)
             exr_name = f"{folder_name}{cfg.get('render_sep', '_')}.exr"
             os.makedirs(pub_dir, exist_ok=True)
-            rt.rendSaveFile       = True
+            vfb = self._vfb_saves()
+            rt.rendSaveFile       = not vfb          # V-Ray writes the files: Max would save them again
             rt.rendOutputFilename = os.path.join(pub_dir, exr_name)
             extra = self._set_renderer_outputs(pub_dir, folder_name, cfg.get('render_sep', '_'))
             retarget_render_passes()             # a render pass is on: it keeps its own folder, in the new one
             self._set_status("Render set" + (f" +{extra}" if extra else ""), "#70aa70",
-                             os.path.join(pub_dir, exr_name))
+                             os.path.join(pub_dir, exr_name) + ("\nSaved by the V-Ray Frame Buffer: Save File of Max is off" if vfb else ""))
         except Exception as e:
             self._set_status("SET RENDER Error", "#e06060"); print(e)
+
+    def _vfb_saves(self):
+        """If the V-Ray Frame Buffer saves the render on its own (raw image file or separate channels)."""
+        r = rt.renderers.current
+        rclass = str(rt.classOf(r)).lower()
+        return (("v_ray" in rclass or "vray" in rclass) and bool(getattr(r, "output_on", True))
+                and any(bool(getattr(r, k, False)) for k in ("output_saveRawFile", "output_splitgbuffer")))
 
     def _set_renderer_outputs(self, pub_dir, base, sep):
         """Point the outputs the renderer writes on its own to publish.
@@ -4436,11 +4460,15 @@ class StudioToolbar(QtWidgets.QWidget):
         # V-Ray VFB: Raw image file and Separate render channels
         if "v_ray" in rclass or "vray" in rclass:
             try:
+                path = os.path.join(pub_dir, f"{base}{sep}.exr")
+                # Dot-delimited frame number: the name already ends with its separator (v010_1001, not v010_.1001)
+                if sep and self._vfb_saves() and getattr(r, "fileName_addDot", False):
+                    r.fileName_addDot = False
                 if getattr(r, "output_saveRawFile", False):
-                    r.output_rawFileName = os.path.join(pub_dir, f"{base}{sep}.exr")
+                    r.output_rawFileName = path
                     done.append("vray:raw")
                 if getattr(r, "output_splitgbuffer", False):
-                    r.output_splitfilename = os.path.join(pub_dir, f"{base}{sep}.exr")
+                    r.output_splitfilename = path
                     done.append("vray:split")
             except Exception as e:
                 print(f"[STM Render] V-Ray: {e}")

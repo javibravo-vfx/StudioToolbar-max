@@ -1,5 +1,11 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.21.2
+- Set Render: when the V-Ray Frame Buffer saves the render (raw image file or separate channels), Max's Save File stays off, so the frames aren't saved twice. Without them, it turns Save File on as always.
+- Render Passes: the same, also in scenes where Save File was left on.
+- Set Render switches off V-Ray's **Dot-delimited frame number**: the name already ends with its separator (`v010_1001.exr`).
+- V-Ray's output paths stay absolute. Max can make them relative to the project (`..\publish\…`), and then V-Ray writes the file names in capitals: they are put back when the scene is opened, and by Render Passes.
+
 ## v4.21.1
 - Render Passes: clearer names for the rules of the objects: **Visible, Matte, Invisible to cam, Shadow catcher, Hide** (they were Invisible, Shadow and Off). They do the same, and the passes and presets already made keep working. Lights and render elements still say Off.
 

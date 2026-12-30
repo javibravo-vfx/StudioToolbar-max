@@ -132,7 +132,11 @@ An add-on's `addon.json`:
 Several renders of the same scene (the main object, its surroundings, FX…) from one dropdown. **Base** is the scene as you work on it.
 
 1. **Set Render** first: the passes save inside that version, one folder each (`…_v012\ENV\SHOT_lighting_ENV_v012_.exr`).
-2. **Presets ▾ › HERO · ENV · FX** makes three passes and guesses the rules from the layer names, or **+ Pass**. Red cells need a rule.
+2. **Presets ▾** makes the passes and guesses the rules from the layer names, or **+ Pass**. Red cells need a rule.
+   - *MAIN · FX · FG*: all CG. The whole scene in one render, the dust and smoke, and what is close to the camera (layers with `cerca`, `near`, `fg` or `foreground`). In Nuke: MAIN, FX **over**, FG **over**.
+   - *HERO · ENV · FX*: all CG, with the main object apart.
+   - *HERO · SHADOW · LIGHT · FX*: over a real plate.
+   - *Saved*: the ones you saved from a scene, for the project or only for you.
 3. Choose a pass in the dropdown: the scene changes. **Objects**: *Visible*, *Matte* (V-Ray matte, alpha -1: cuts a hole), *Invisible to cam* (the camera doesn't see it, what is behind renders whole, and it still casts shadows), *Shadow catcher* (only the shadow it receives), *Hide* (not in the render, not even its shadow). Volume grids can't be a matte or invisible: they are hidden. A layer that is off in Base is switched on by the passes that give it a rule; without one it stays off.
 4. **Lights**: multipliers relative to Base. A light adjusted by hand while a pass is on becomes that pass's own; anything else you change (animation, transforms) is common to every pass.
 5. **Materials**: *+ Layer…* or *+ Selected objects*, then the material it wears in each pass. *Clay* is a grey that keeps the cut-out of leaves and grass. Editing a material changes it in every pass that uses it.

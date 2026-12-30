@@ -863,6 +863,13 @@ class RenderPassesDialog(StmToolDialog):
         if self._replace_ok():
             self._do(lambda: self.P.switch("", lambda st: st.update(passes=passes, mat_rows=[])), text)
 
+    def _load_main(self):
+        if not self._replace_ok(): return
+        def fn():
+            passes, notes = self.P.main_starter(self.layers)
+            return self.P.switch("", lambda st: st.update(passes=passes, mat_rows=[])) + notes
+        self._do(fn, "Check the rules: they come from the layer names")
+
     def _load_plate(self):
         if not self._replace_ok(): return
         def fn():
@@ -898,13 +905,15 @@ class RenderPassesDialog(StmToolDialog):
     def _preset_menu(self):
         menu = styled_menu(self)
         saved = []
-        menu_section(menu, "Start from the names of the layers", first=True)
-        menu_item(menu, "HERO · ENV · FX", tip="The main object, its surroundings and the effects, each cut out by the others. Three passes, with the rules guessed from the names of the layers. Check them after",
+        menu_section(menu, "New: rules from the names of the layers", first=True)
+        menu_item(menu, "MAIN · FX · FG  (all CG)", slot=self._load_main,
+                  tip="One render of the whole scene, the dust and smoke, and what is close to the camera. In comp: MAIN, FX over, FG over")
+        menu_item(menu, "HERO · ENV · FX  (all CG, main object apart)", tip="The main object, its surroundings and the effects, each cut out by the others. In comp: HERO plus ENV, FX over",
                   slot=lambda: self._load_passes(self.P.starter(self.layers), "Check the rules: they come from the layer names"))
         menu_item(menu, "HERO · SHADOW · LIGHT · FX  (over a plate)", slot=self._load_plate,
                   tip="For a real plate: the shadow on the ground and the light of its lamps on the ground come out on their own")
         for title, folder in self._preset_dirs():
-            menu_section(menu, title)
+            menu_section(menu, "Saved · " + title)
             for f in sorted(x for x in (os.listdir(folder) if os.path.isdir(folder) else []) if x.lower().endswith(".json")):
                 menu_item(menu, f[:-5], slot=lambda _=False, p=os.path.join(folder, f): self._load_preset(p))
                 saved.append((f"{f[:-5]}  ·  {title}", os.path.join(folder, f)))

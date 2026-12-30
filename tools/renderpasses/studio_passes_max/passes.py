@@ -1227,16 +1227,30 @@ def write_preset(path, st):
 GUESS = (
     ("relight", r"(piso|suelo|ruta|floor|ground|road)[_ ]?(luz|light)|(luz|light)[_ ]?(piso|suelo|ruta|floor|ground|road)"),
     ("fx", r"polvo|bruma|humo|dust|smoke|fog|mist|vdb|volum"),
+    ("fg", r"cerca|foreground|(^|_)(fg|near)(_|$)"),
     ("ground", r"piso|terreno|suelo|ground|terrain|floor|road|ruta"),
-    ("veg", r"veg|pasto|plant|arbust|arbol|cardo|cortadera|rama|umbela|mata|vuelo|grass|tree|bush|leaf|foliage"),
-    ("veh", r"persona|people|character|ambul|(^|_)amb(_|$)|vehic|(^|_)(car|auto|van)(_|$)|escombro|debris|tabla|piedra"),
+    ("veg", r"veg|pasto|plant|arbust|arbol|cardo|cortadera|rama|umbela|mata|vuelo|hoja|champa|tierra|grass|tree|bush|leaf|leaves|foliage|weed|shrub|thistle|branch|twig|dirt|soil|forest"),
+    ("veh", r"persona|people|character|ambul|(^|_)amb(_|$)|vehic|(^|_)(car|auto|van)(_|$)|escombro|debris|tabla|piedra|terron|rock|stone|plank"),
 )
+# everything is CG: one render of all of it, the effects, and what is close to the camera
+MAIN = ("MAIN", "FX", "FG")
+MAIN_STARTER = {
+    #          MAIN     FX       FG
+    "veh":     (VISIBLE, MATTE, INVISIBLE),
+    "veg":     (VISIBLE, MATTE, INVISIBLE),
+    "ground":  (VISIBLE, MATTE, INVISIBLE),
+    "fx":      (OFF, VISIBLE, OFF),
+    "fg":      (OFF, OFF, VISIBLE),
+    "relight": (OFF, OFF, OFF),
+}
+# the same with the main object apart from its surroundings
 STARTER = {
     #        HERO     ENV      FX
     "veh":    (VISIBLE, MATTE, MATTE),
     "veg":    (MATTE, VISIBLE, MATTE),
     "fx":     (OFF, OFF, VISIBLE),
-    "ground": (SHADOW, MATTE, MATTE),
+    "fg":     (MATTE, VISIBLE, MATTE),
+    "ground": (MATTE, VISIBLE, MATTE),
     "relight": (OFF, OFF, OFF),
 }
 # over a real plate: what the scene does to the ground (its shadow, its light) comes out on its own
@@ -1245,6 +1259,7 @@ PLATE_STARTER = {
     #          HERO     SHADOW     LIGHT      FX
     "veh":     (VISIBLE, INVISIBLE, INVISIBLE, MATTE),
     "veg":     (VISIBLE, INVISIBLE, INVISIBLE, MATTE),
+    "fg":      (VISIBLE, INVISIBLE, INVISIBLE, MATTE),
     "fx":      (OFF, OFF, OFF, VISIBLE),
     "ground":  (MATTE, SHADOW, OFF, MATTE),
     "relight": (OFF, OFF, VISIBLE, OFF),     # a copy of the ground that wears the plate
@@ -1271,6 +1286,17 @@ def _guessed(names, table, kinds):
         for p, mode in zip(out, table[kind]):
             p["layers"][layer] = mode
     return out
+
+
+def main_starter(layers):
+    """MAIN / FX / FG, for a scene that is all CG. Returns (passes, notes)."""
+    kinds = _kinds(layers)
+    out = _guessed(MAIN, MAIN_STARTER, kinds)
+    near = [n for n, k in kinds.items() if k == "fg"]
+    if near:
+        return out, ["Close to the camera, in FG: " + ", ".join(near)]
+    out[2]["render"] = False
+    return out, ["! No layer looks close to the camera: give one Visible in FG, or delete FG. It is unticked"]
 
 
 def starter(layers):

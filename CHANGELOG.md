@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.23.0
+- Render Passes: new preset **MAIN · FX · FG**, for scenes that are all CG: the whole scene in one render, the dust and smoke, and what is close to the camera.
+- **HERO · ENV · FX** is for CG scenes: the ground renders in ENV (it was a shadow catcher, as over a plate). For a plate, **HERO · SHADOW · LIGHT · FX**.
+- The presets know more layer names: near / cerca / fg, hojas, tierra, champas, terrones, leaves, weeds, branches, dirt, rocks, stones. The menu tells apart the new ones from the saved ones.
+
 ## v4.22.4
 - VDB Volumes: the list shows the **Scattering** of each volume.
 

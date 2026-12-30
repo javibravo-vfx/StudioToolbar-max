@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.21.1
+- Render Passes: clearer names for the rules of the objects: **Visible, Matte, Invisible to cam, Shadow catcher, Hide** (they were Invisible, Shadow and Off). They do the same, and the passes and presets already made keep working. Lights and render elements still say Off.
+
 ## v4.21.0
 - Render Passes: new rule **Invisible**. The camera doesn't see the layer and what is behind it renders whole, but it still casts shadows, light and reflections. Matte cuts a hole instead. Base gets back what each object had, also when its Rendering Control is By Layer.
 - Render Passes: new start preset **HERO · SHADOW · LIGHT · FX**, to put a scene over a real plate. SHADOW is the shadow on the ground without the lights of the vehicle, LIGHT only what those lights add to it.

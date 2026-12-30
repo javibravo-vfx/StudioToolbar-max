@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.21.0"
+VERSION = "4.21.1"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -3049,7 +3049,7 @@ class StudioToolbar(QtWidgets.QWidget):
             "turntable": ("Turntable", G_TURNTABLE, lambda: self._open_lookdev("turntable"),
                           "Turntable\nCamera, balls, chart and dome around the selected asset"),
             "render_passes": ("Render Passes", G_PASSES, self._open_render_passes,
-                              "Render Passes\nSeveral renders of the same scene: visible / matte / invisible / off, lights and output per pass"),
+                              "Render Passes\nSeveral renders of the same scene: visible / matte / invisible / hide, lights and output per pass"),
             "magic_tools": ("Magic Tools", G_MAGIC, self._open_magictools, "Magic Tools\nDummy ⇄ Point, Fit Box, Pivot, Match, Bake…"),
             "shot": ("Shot Rig", G_SHOT, self._open_shot, "Shot Rig\nLights, shading, caches and render settings of this shot, and what is newer"),
             "preflight": ("Preflight", G_PREFLIGHT, self._open_preflight, "Preflight\nChecks the scene before a render"),

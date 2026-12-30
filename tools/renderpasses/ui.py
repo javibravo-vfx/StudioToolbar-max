@@ -205,9 +205,9 @@ class _PickDialog(QtWidgets.QDialog):
 class RenderPassesDialog(StmToolDialog):
     MODES = (("visible", "Visible", "Renders normally. If the layer is off in Base, this pass switches it on"),
              ("matte", "Matte", "Cuts out what is behind it (alpha -1). It still casts shadows, light and reflections on the rest"),
-             ("invisible", "Invisible", "The camera doesn't see it and what is behind renders whole. It still casts shadows, light and reflections"),
-             ("shadow", "Shadow", "Shadow catcher: a matte that keeps the shadows it receives, in the alpha"),
-             ("off", "Off", "Hidden: not in the render at all, not even its shadow"))
+             ("invisible", "Invisible to cam", "The camera doesn't see it and what is behind renders whole. It still casts shadows, light and reflections"),
+             ("shadow", "Shadow catcher", "A matte that keeps the shadows it receives, in the alpha. For the ground"),
+             ("off", "Hide", "Not in the render at all, not even its shadow. Render Hidden Geometry has to be off in Render Setup"))
     CELL = {"visible": ("#24464d", "#9fe6e4"), "matte": ("#121212", "#b8b8b8"), "invisible": ("#1f3828", "#a9dcb4"), "shadow": ("#3a3350", "#c9bdf0"),
             "off": ("#262626", "#7c7c7c"), None: ("#4a2626", "#ff9d9d")}
     PLAIN = ("#00000000", "#808080")
@@ -558,11 +558,11 @@ class RenderPassesDialog(StmToolDialog):
                 if mode is None and info is None:
                     label, tip, colors = "—", "Holds only sublayers. A rule here goes to the ones that have none", self.PLAIN
                 elif mode is None and info["off"]:
-                    label, tip, colors = "Off (Base)", "No rule: it stays off, as in Base", self.CELL["off"]
+                    label, tip, colors = "Hidden (Base)", "No rule: it stays hidden, as in Base", self.CELL["off"]
                 if frm and frm != name:
                     label, tip = f"{label}  ↑", f"From its parent layer {frm}"
                 if vol and mode in self.P.NO_VOLUME:
-                    label, tip = label + "  (volumes off)", "A volume can't be a matte or invisible: it is switched off instead"
+                    label, tip = label + "  (volumes hidden)", "A volume can't be a matte or invisible: it is hidden instead"
                 self._cell(self.t_layers, r, c, label, colors, keep, tip)
         self._hide_folded()
 

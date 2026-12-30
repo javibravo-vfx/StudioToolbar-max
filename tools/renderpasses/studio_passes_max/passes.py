@@ -886,7 +886,7 @@ def _apply(st, p, notes):
     if seen:
         notes.append("! The camera still sees, in %s: %s" % (p["name"], ", ".join(sorted(seen)[:5])))
     if volumes:
-        notes.append("Volumes can't be a matte or invisible, off in %s: %s" % (p["name"], ", ".join(sorted(volumes))))
+        notes.append("Volumes can't be a matte or invisible, hidden in %s: %s" % (p["name"], ", ".join(sorted(volumes))))
 
     plan, shared = [], {}
     for n in lights:

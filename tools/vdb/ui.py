@@ -86,7 +86,7 @@ class VdbDialog(StmToolDialog):
         t.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows); t.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         h = t.horizontalHeader(); h.setHighlightSections(False); h.setDefaultAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter); h.setMinimumSectionSize(30)
         h.setSectionResizeMode(QtWidgets.QHeaderView.Fixed); h.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
-        for i, w in ((0, 34), (2, 68), (3, 88), (4, 78), (5, 84), (6, 128)): t.setColumnWidth(i, w)
+        for i, w in ((0, 34), (2, 68), (3, 98), (4, 82), (5, 84), (6, 128)): t.setColumnWidth(i, w)
         t.setMinimumHeight(152)
         t.setStyleSheet("QTableWidget{background:#282828;border:1px solid #454545;font-size:9pt;outline:0;}"
                         "QHeaderView{background:#3a3a3a;border:none;} QHeaderView::section{background:#3a3a3a;color:#dcdcdc;border:none;border-bottom:1px solid #505050;padding:5px 8px;font-size:8.5pt;}")
@@ -171,10 +171,13 @@ class VdbDialog(StmToolDialog):
         keep = {d["handle"] for d in self.picked()} if pick is None else set(pick)
         try:
             known = {} if files else {d["handle"]: d for d in self.vols}
-            self.vols = []
+            self.vols, lost = [], []
             for n in self.E.volumes():
-                try: self.vols.append(self.E.read(n, known.get(n.handle)))
-                except Exception as e: print(f"[VDB Volumes] {n.name} not listed: {e}")
+                try: self.vols.append(self.E.read(n, known.get(int(n.handle))))
+                except Exception as e: lost.append(f"{n.name}: {type(e).__name__}: {e}")
+            lost += [f"{d['name']}: {x}" for d in self.vols for x in d["errors"]]
+            if lost:
+                print("[VDB Volumes]\n  " + "\n  ".join(lost)); self._say("! " + lost[0])
             if first: keep = self.E.selected() & {d["handle"] for d in self.vols} or {d["handle"] for d in self.vols}
         except Exception as e:
             self.vols = []; self._say(f"! {e}")
@@ -256,7 +259,7 @@ class VdbDialog(StmToolDialog):
         rt.redrawViews(); self.refresh()
 
     def _from_viewport(self):
-        have = self.E.selected() & {n.handle for n in self.E.volumes()}
+        have = self.E.selected() & {int(n.handle) for n in self.E.volumes()}
         if not have:
             self._say("! There is no VDB volume selected in Max"); return
         self._say(""); self.refresh(pick=have)
@@ -302,7 +305,7 @@ class VdbDialog(StmToolDialog):
             self._say(f"! {e}"); return
         finally:
             self._busy = False
-        self.refresh(pick={n.handle for n in nodes}, files=True)
+        self.refresh(pick={int(n.handle) for n in nodes}, files=True)
         if notes: print("[VDB Volumes]\n  " + "\n  ".join(notes))
         self._say(notes[0] + (f"   (+{len(notes) - 1}, see the Listener)" if len(notes) > 1 else "") if notes else f"{len(nodes)} volume(s) loaded")
 
@@ -333,7 +336,7 @@ class VdbDialog(StmToolDialog):
             bin_ = styled_menu(self); bin_.setTitle("Delete a preset")
             for text, path in saved: menu_item(bin_, text + "…", tip=path, slot=lambda _=False, p=path: self._delete_preset(p))
             menu.addMenu(bin_)
-        menu_item(menu, "Copy values", tip="The values of the selected volumes as text, to compare or report a problem", enabled=bool(rows), slot=lambda _=False: self._copy())
+        menu_item(menu, "Copy values", tip="The values of the selected volumes as text, to compare or report a problem. With an empty list, what it sees in the scene", slot=lambda _=False: self._copy())
         return menu
 
     def _show_presets(self):
@@ -368,4 +371,4 @@ class VdbDialog(StmToolDialog):
             except OSError as e: self._say(f"! {e}")
 
     def _copy(self):
-        QtWidgets.QApplication.clipboard().setText(self.E.report(self.picked())); self._say("Values copied")
+        QtWidgets.QApplication.clipboard().setText(self.E.report(self.picked() or self.vols)); self._say("Values copied")

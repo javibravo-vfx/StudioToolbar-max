@@ -192,12 +192,13 @@ def available():
 
 
 def volumes():
-    found = rt.execute("if VRayVolumeGrid == undefined then #() else (for o in objects where (classOf o.baseObject) == VRayVolumeGrid collect o)")
-    return sorted(list(found or []), key=lambda n: str(n.name).lower())
+    """By their properties, not by their class: classOf doesn't always give the name V-Ray shows."""
+    found = rt.execute("for o in objects where (isProperty o #rendinput) and (isProperty o #difmul) collect o")
+    return sorted([] if _undef(found) else list(found), key=lambda n: str(n.name).lower())
 
 
 def selected():
-    return {n.handle for n in list(rt.selection)}
+    return {int(n.handle) for n in list(rt.selection)}
 
 
 _steps = None
@@ -245,10 +246,18 @@ def quality(n):
 
 def read(n, known=None):
     """What the window shows of a volume. known: its last reading, to not go to the files again if they are the same."""
-    c, base = get(n, COLOR), base_opacity(n)
-    rgb = (int(round(c.r)), int(round(c.g)), int(round(c.b))) if c is not None else (128, 128, 128)
-    path = str(get(n, INPUT, "") or "")
-    chan = str(get(n, MAP, "")); motion, tip = "none", ""
+    errors = []
+    def safe(fn, default):
+        """One value that can't be read doesn't take the volume off the list."""
+        try: return fn()
+        except Exception as e:
+            errors.append(f"{type(e).__name__}: {e}"); return default
+    def rgb():
+        c = get(n, COLOR)
+        return (128, 128, 128) if c is None else tuple(max(0, min(255, int(round(float(x))))) for x in (c.r, c.g, c.b))
+    base = safe(lambda: base_opacity(n), 0.0)
+    path = safe(lambda: str(get(n, INPUT, "") or ""), "")
+    chan = safe(lambda: str(get(n, MAP, "")), ""); motion, tip = "none", ""
     if known and known["vel"] != "missing" and known["files"] == (path, chan): motion, tip = known["vel"], known["tip"]
     else:
         try:
@@ -264,10 +273,12 @@ def read(n, known=None):
         except Exception as e:
             motion, tip = "missing", str(e)
         tip = path + "\n" + tip
-    return dict(node=n, handle=n.handle, name=str(n.name), color=rgb, bright=float(get(n, BRIGHT, 0) or 0),
-                opac=(float(get(n, OPACITY, 0) or 0) / base) if base else 1.0, qual=quality(n),
-                scat=SCATTER_NAME.get(int(get(n, SCATTER, 1)), "Off"), vel=motion, tip=tip, files=(path, chan),
-                off=bool(n.isHidden), layer_off=not bool(n.layer.on))
+    return dict(node=n, handle=int(n.handle), name=str(n.name), color=safe(rgb, (128, 128, 128)),
+                bright=safe(lambda: float(get(n, BRIGHT, 0) or 0), 0.0),
+                opac=safe(lambda: float(get(n, OPACITY, 0) or 0) / base if base else 1.0, 1.0),
+                qual=safe(lambda: quality(n), "Custom"),
+                scat=safe(lambda: SCATTER_NAME.get(int(get(n, SCATTER, 1)), "Off"), "Off"), vel=motion, tip=tip, files=(path, chan),
+                off=safe(lambda: bool(n.isHidden), False), layer_off=safe(lambda: not bool(n.layer.on), False), errors=errors)
 
 
 def set_color(n, rgb):
@@ -407,12 +418,22 @@ def apply_preset(looks, vols):
 
 
 def report(vols):
-    """The values as text, to send when something looks wrong."""
-    out = ["steps: %s" % (steps(),)]
+    """The values as text, to send when something looks wrong. Without volumes, what the search sees."""
+    out = []
+    def line(text, fn):
+        try: out.append(f"{text}: {fn()}")
+        except Exception as e: out.append(f"{text}: ! {type(e).__name__}: {e}")
+    line("steps", steps)
+    line("V-Ray volumes", available)
+    line("found", lambda: [str(n.name) for n in volumes()])
+    line("by class", lambda: rt.execute("(for o in objects where (classOf o.baseObject) == VRayVolumeGrid collect o.name) as string"))
+    line("selected", lambda: [f"{n.name} ({rt.classOf(n)}, {rt.classOf(n.baseObject)}, input {has(n, INPUT)}, difmul {has(n, BRIGHT)})" for n in list(rt.selection)[:6]])
     for d in vols:
-        n = d["node"]; out += ["", d["name"], "  " + d["tip"].replace("\n", "\n  ")]
-        names = [str(k).lstrip("#") for k in list(rt.getPropNames(n.baseObject))]
-        for k in names:
-            if "step" in k.lower() or k in (COLOR, BRIGHT, SCATTER, OPACITY, CACHE, MAP, INPUT, "earg", "darg", "targ", "mbmult", "alphaunitscale"):
-                out.append(f"  {k} = {get(n, k)}")
+        n = d["node"]; out += ["", d["name"], "  " + d["tip"].replace("\n", "\n  ")] + ["  ! " + e for e in d["errors"]]
+        def values():
+            for k in [str(k).lstrip("#") for k in list(rt.getPropNames(n.baseObject))]:
+                if "step" in k.lower() or k in (COLOR, BRIGHT, SCATTER, OPACITY, CACHE, MAP, INPUT, "earg", "darg", "targ", "mbmult", "alphaunitscale"):
+                    out.append(f"  {k} = {get(n, k)}")
+            return "ok"
+        line("  values", values)
     return "\n".join(out)

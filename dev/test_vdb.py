@@ -55,7 +55,7 @@ rt.getPropNames = lambda n: ["#" + k for k in n.p]
 rt.getUserProp = lambda n, k: n.up.get(k, UND)
 rt.setUserProp = lambda n, k, v: n.up.__setitem__(k, v)
 rt.Color = Color; rt.Matrix3 = lambda x: x
-rt.execute = lambda s: (True if s.startswith("VRayVolumeGrid") else list(SCENE) if "VRayVolumeGrid" in s else None)
+rt.execute = lambda s: (True if s.startswith("VRayVolumeGrid") else [n for n in SCENE if "rendinput" in n.p and "difmul" in n.p] if "isProperty o #rendinput" in s else None)
 rt.LayerManager = types.SimpleNamespace(getLayerFromName=lambda n: Layer.all.get(n, UND), newLayerFromName=Layer)
 rt.sliderTime = 1019; rt.selection = []
 rt.select = lambda ns: setattr(rt, "selection", ns)
@@ -118,6 +118,12 @@ DEF.pop("stepk"); keep = p.p.pop("stepk"); w.q[2].click(); check("a volume witho
 E._steps = None; w.q[2].click(); check("another V-Ray: the same", w.note_lbl.text().startswith("!") and len(w.vols) == 3)
 DEF["stepk"] = 90.0; p.p["stepk"] = keep; E._steps = None
 item = [i for i in mgr._builtin_tool_items() if i[1] == "VDB Volumes"]; check("in the TOOLS menu", len(item) == 1)
+class NoColor:
+    r = property(lambda s: 1 / 0)
+keep = p.p["simple_color"]; p.p["simple_color"] = NoColor(); w._say(""); w.refresh()
+check("a value that can't be read: listed anyway, and told", len(w.vols) == 3 and w.note_lbl.text().startswith("! FX_VDB_2700_polvo"), w.note_lbl.text()); p.p["simple_color"] = keep
+all_, SCENE[:] = list(SCENE), []; rt.selection = [p]; w.refresh(); rep = E.report([])
+check("empty list: the report says what it sees", "found: []" in rep and "input True" in rep, rep); SCENE[:] = all_; w.refresh()
 if PREFIX:
     w._say(""); w.table.selectAll(); w._put("color", (128, 108, 60)); w._put("bright", 0.07); w.q[2].click()
     for i in range(5): app.processEvents()

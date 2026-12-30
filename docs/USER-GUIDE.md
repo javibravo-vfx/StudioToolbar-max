@@ -92,6 +92,7 @@ tools/                   ← the toolbar's tools, one folder each
   lookdev/         lookdev.py (launcher) + studio_lookdev_max/ (builder, dialog, render-engine adapters)
   lightrig/        studio_lightrig_max/ (publish / sync / shot setup) + ui.py
   renderpasses/    studio_passes_max/passes.py (engine) + ui.py
+  vdb/             studio_vdb_max/vdb.py (engine) + ui.py
   studiolibrary/   studiolibrary.py
   magictools/      magictools.ms + ui.py   ← Dummy ⇄ Point, Fit Box, Pivot, Match, Bake, Rig, Track, Drop, Cull
   cacherig/        cacherig.ms + ui.py     ← versions of the scene's caches
@@ -107,7 +108,7 @@ dev/                     ← offline test harness (not needed on the studio driv
 
 | Section | Tools |
 |---|---|
-| Shot | Shot Rig (lights, shading, caches and render settings of the shot) · Render Passes · Preflight |
+| Shot | Shot Rig (lights, shading, caches and render settings of the shot) · Render Passes · VDB Volumes · Preflight |
 | Lookdev | HDRI Library · Turntable · PBR Material Builder · Show Textures |
 | Camera | Overscan · Bake Camera · Image Plane · Remove Background |
 | Exchange | Paste From · Send To |
@@ -140,6 +141,17 @@ Several renders of the same scene (the main object, its surroundings, FX…) fro
 HERO and ENV cut each other out, so in Nuke they are added with **plus**, not over. The rules are saved in the `.max`; presets go to `.renderpasses\` in the project. Matte needs V-Ray. Objects of XRef Scenes can't be changed; XRef Objects can.
 
 **Over a real plate**: *Presets ▾ › HERO · SHADOW · LIGHT · FX*. In **Materials**, give the ground a VRayMtl with the plate in its diffuse, in LIGHT (or keep a copy of the ground in a layer called `PISO_LUZ` or `FLOOR_LIGHT`, off in Base). SHADOW renders the ground's shadow without the lights the object carries (headlights, lamps), LIGHT only what those lights add. In Nuke: plate × (1 − SHADOW alpha), then LIGHT **plus** (RGB), HERO **over**, FX **over**.
+
+### VDB Volumes
+
+Dust and smoke from VDB sequences, as V-Ray volumes. Needs V-Ray.
+
+1. **Load VDB folder…**: the folder of the sequences or the one above. Each one gets its volume and its layer; frame 1001 of the files is frame 1001 of the scene. Loading a newer version of a sequence changes its files and keeps the look.
+2. Select in the list what you want to change, one or all, and use the controls under it. *÷ 2* and *× 2* start from each volume's own value.
+3. **Brightness** is V-Ray's Master Multiplier. **Opacity** is relative to the one it was loaded with. With **Scattering** on, the dust gets much brighter.
+4. **Quality**: *Sharp* for the final render; *Draft* can show blotches.
+5. **Motion blur**: *No velocity* means the files don't have it. With *Not connected*, use **Reconnect velocity**.
+6. **Presets ▾**: a look saved from one volume goes to all the selected ones; saved from several, each goes to the volume of the same name. Project presets are in `.vdblooks\`.
 
 ### Lookdev Rig shared data
 

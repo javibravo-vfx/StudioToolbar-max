@@ -1,5 +1,12 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.22.0
+- New tool **VDB Volumes** (TOOLS ▾ › Shot): loads the VDB sequences of a folder as V-Ray volumes, each in its layer and on its own frames, and sets their color, brightness, opacity, quality and scattering. What you change goes to the selected volumes, one or all.
+- **Quality › Sharp** takes out the blotches of the light cache and makes the dust finer. Draft and Medium are faster.
+- **Motion blur** tells if each sequence has velocity and if it is connected; **Reconnect velocity** connects it.
+- **Presets ▾** saves a look, for you or for the project, and takes it to another shot. The opacity is relative, so it works with another voxel size.
+- Loading a newer version of a sequence only changes its files: the look stays.
+
 ## v4.21.2
 - Set Render: when the V-Ray Frame Buffer saves the render (raw image file or separate channels), Max's Save File stays off, so the frames aren't saved twice. Without them, it turns Save File on as always.
 - Render Passes: the same, also in scenes where Save File was left on.

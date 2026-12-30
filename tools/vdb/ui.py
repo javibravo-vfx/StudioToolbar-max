@@ -100,6 +100,8 @@ class VdbDialog(StmToolDialog):
         row.addWidget(self.btn_vel)
         t.itemSelectionChanged.connect(self._sync)
         t.cellClicked.connect(self._clicked)
+        t.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        t.customContextMenuRequested.connect(self._row_menu)
 
     def _slider(self, grid, r, name, hi, key, tip):
         """The slider goes by the square root: fine at the low end. Dragging is one single undo."""
@@ -127,7 +129,9 @@ class VdbDialog(StmToolDialog):
         self.mixed = self.label("", "hint"); row.addWidget(self.mixed, 1)
         row = QtWidgets.QHBoxLayout(); row.setSpacing(6); c.addLayout(row)
         l = self.label("Color", "value"); l.setFixedWidth(82); row.addWidget(l)
-        self.sw = QtWidgets.QPushButton(); self.sw.setFixedSize(58, 26); self.sw.setAutoDefault(False); self.sw.setToolTip("Choose another color")
+        self.sw = QtWidgets.QPushButton(); self.sw.setFixedSize(58, 26); self.sw.setAutoDefault(False); self.sw.setToolTip("Choose another color. Right click: copy and paste")
+        self.sw.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.sw.customContextMenuRequested.connect(lambda pos: self._color_menu(self.picked()[:1]).exec(self.sw.mapToGlobal(pos)))
         self.sw.clicked.connect(self._pick_color); row.addWidget(self.sw); row.addSpacing(8)
         for n, rgb in self.DUST:
             b = QtWidgets.QPushButton(n); b.setObjectName("chip"); b.setAutoDefault(False)
@@ -247,6 +251,55 @@ class VdbDialog(StmToolDialog):
         if not rows: return
         c = QtWidgets.QColorDialog.getColor(QtGui.QColor(*rows[0]["color"]), self, "Dust color")
         if c.isValid(): self._put("color", (c.red(), c.green(), c.blue()))
+
+    def _clip_color(self):
+        """The color in the clipboard, as #80703c or 128, 112, 60, or the one of a copied look. None if there is none."""
+        text = QtWidgets.QApplication.clipboard().text().strip()
+        if re.fullmatch(r"#?[0-9a-fA-F]{6}", text):
+            c = QtGui.QColor("#" + text.lstrip("#")); return (c.red(), c.green(), c.blue())
+        look = self.E.look_from_text(text)
+        if look: return look.get("color")
+        m = re.fullmatch(r"\(?\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\s*\)?", text)
+        rgb = tuple(int(x) for x in m.groups()) if m else ()
+        return rgb if rgb and max(rgb) <= 255 else None
+
+    def _copy_color(self, d):
+        hexa = QtGui.QColor(*d["color"]).name()
+        QtWidgets.QApplication.clipboard().setText(hexa)
+        self._say(f"Color of {d['name']} copied: {hexa}")
+
+    def _copy_look(self, d):
+        QtWidgets.QApplication.clipboard().setText(self.E.look_to_text(d))
+        self._say(f"Look of {d['name']} copied" + (". Its quality is Custom and stays out" if d["qual"] == "Custom" else ""))
+
+    def _paste_look(self, look):
+        self._change(lambda d: all([self.E.SETTERS[k](d["node"], v) for k, v in look.items()]), "Look")
+
+    def _color_menu(self, source):
+        """source: [the volume whose color or look is copied]. Pasting goes to the selected ones."""
+        menu = styled_menu(self); rows = self.picked(); clip = self._clip_color()
+        look = self.E.look_from_text(QtWidgets.QApplication.clipboard().text()); on = f" on {len(rows)} volumes" if len(rows) > 1 else ""
+        def swatch(rgb):
+            px = QtGui.QPixmap(14, 14); px.fill(QtGui.QColor(*rgb)); return QtGui.QIcon(px)
+        a = menu.addAction("Copy color"); a.setEnabled(bool(source))
+        if source:
+            a.setIcon(swatch(source[0]["color"])); a.triggered.connect(lambda _=False, d=source[0]: self._copy_color(d))
+        a = menu.addAction("Paste color" + on); a.setEnabled(bool(rows and clip))
+        if clip:
+            a.setIcon(swatch(clip)); a.triggered.connect(lambda _=False, c=clip: self._put("color", c))
+        menu.addSeparator()
+        a = menu.addAction("Copy look"); a.setEnabled(bool(source)); a.setToolTip("Color, brightness, opacity, quality and scattering")
+        if source: a.triggered.connect(lambda _=False, d=source[0]: self._copy_look(d))
+        a = menu.addAction("Paste look" + on); a.setEnabled(bool(rows and look))
+        if look: a.triggered.connect(lambda _=False, x=look: self._paste_look(x))
+        return menu
+
+    def _row_menu(self, pos):
+        """Right click on a volume that isn't selected selects it; on one that is, the selection stays."""
+        r = self.table.rowAt(pos.y())
+        if not 0 <= r < len(self.vols): return
+        if self.vols[r] not in self.picked(): self.table.selectRow(r)
+        self._color_menu([self.vols[r]]).exec(self.table.viewport().mapToGlobal(pos))
 
     def _clicked(self, r, col):
         """The eye: hides the object, not its layer."""

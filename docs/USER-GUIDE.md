@@ -151,7 +151,7 @@ HERO and ENV cut each other out, so in Nuke they are added with **plus**, not ov
 Dust and smoke from VDB sequences, as V-Ray volumes. Needs V-Ray.
 
 1. **Load VDB folder…**: the folder of the sequences or the one above. Each one gets its volume and its layer; frame 1001 of the files is frame 1001 of the scene. Loading a newer version of a sequence changes its files and keeps the look.
-2. Select in the list what you want to change, one or all, and use the controls under it. *÷ 2* and *× 2* start from each volume's own value.
+2. Select in the list what you want to change, one or all, and use the controls under it. *÷ 2* and *× 2* start from each volume's own value. Right click on a volume: copy its color or its whole look, and paste it on the selected ones, also in another scene.
 3. **Brightness** is V-Ray's Master Multiplier. **Opacity** is relative to the one it was loaded with. With **Scattering** on, the dust gets much brighter.
 4. **Quality**: *Sharp* for the final render; *Draft* can show blotches.
 5. **Motion blur**: *No velocity* means the files don't have it. With *Not connected*, use **Reconnect velocity**.

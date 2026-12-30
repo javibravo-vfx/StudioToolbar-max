@@ -396,9 +396,36 @@ def load(seqs, color=(128, 108, 60)):
 KEYS = ("color", "bright", "opac", "qual", "scat")
 
 
+def look_of(d):
+    """The look of a volume. Steps set by hand (Custom) aren't part of it."""
+    return {k: d[k] for k in KEYS if not (k == "qual" and d[k] == "Custom")}
+
+
+def clean_look(q):
+    """Only what this tool knows, with valid values."""
+    look = {}
+    if "color" in q:
+        look["color"] = tuple(max(0, min(255, int(x))) for x in q["color"])[:3]
+        if len(look["color"]) != 3: raise VdbError("A color needs three values")
+    for k in ("bright", "opac"):
+        if k in q: look[k] = max(0.0, float(q[k]))
+    if q.get("qual") in QUALITY: look["qual"] = q["qual"]
+    if q.get("scat") in SCATTER_VALUE: look["scat"] = q["scat"]
+    return look
+
+
+def look_to_text(d): return json.dumps({"vdb_look": look_of(d)})
+
+
+def look_from_text(text):
+    """The look in a text of look_to_text, or None."""
+    try: return clean_look(json.loads(text)["vdb_look"]) or None
+    except Exception: return None
+
+
 def write_preset(path, vols):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    looks = {look_name(d["name"]): {k: d[k] for k in KEYS if not (k == "qual" and d[k] == "Custom")} for d in vols}
+    looks = {look_name(d["name"]): look_of(d) for d in vols}
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(dict(schema=SCHEMA, looks=looks), f, indent=2, ensure_ascii=False)
     os.replace(path + ".tmp", path)
@@ -408,15 +435,7 @@ def read_preset(path):
     with open(path, encoding="utf-8") as f: d = json.load(f)
     if d.get("schema") != SCHEMA or not isinstance(d.get("looks"), dict) or not d["looks"]:
         raise VdbError("Not a VDB Volumes preset: " + path)
-    out = {}
-    for name, q in d["looks"].items():
-        out[str(name)] = look = {}
-        if "color" in q: look["color"] = tuple(max(0, min(255, int(x))) for x in q["color"])[:3]
-        for k in ("bright", "opac"):
-            if k in q: look[k] = float(q[k])
-        if q.get("qual") in QUALITY: look["qual"] = q["qual"]
-        if q.get("scat") in SCATTER_VALUE: look["scat"] = q["scat"]
-    return out
+    return {str(name): clean_look(q) for name, q in d["looks"].items()}
 
 
 def apply_preset(looks, vols):

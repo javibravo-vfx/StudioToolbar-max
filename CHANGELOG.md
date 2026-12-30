@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.23.1
+- VDB Volumes: right click on a volume, or on the color of Look, to **copy and paste the color**, or the whole **look** (color, brightness, opacity, quality and scattering), also between scenes. It also pastes a color copied from another program as `#80703c` or `128, 112, 60`.
+
 ## v4.23.0
 - Render Passes: new preset **MAIN · FX · FG**, for scenes that are all CG: the whole scene in one render, the dust and smoke, and what is close to the camera.
 - **HERO · ENV · FX** is for CG scenes: the ground renders in ENV (it was a shadow catcher, as over a plate). For a plate, **HERO · SHADOW · LIGHT · FX**.

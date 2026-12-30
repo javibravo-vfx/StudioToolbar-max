@@ -120,6 +120,31 @@ DEF.pop("stepk"); keep = p.p.pop("stepk"); w.q[2].click(); check("a volume witho
 E._steps = None; w.q[2].click(); check("another V-Ray: the same", w.note_lbl.text().startswith("!") and len(w.vols) == 3)
 DEF["stepk"] = 90.0; p.p["stepk"] = keep; E._steps = None
 item = [i for i in mgr._builtin_tool_items() if i[1] == "VDB Volumes"]; check("in the TOOLS menu", len(item) == 1)
+clip = stm.QtWidgets.QApplication.clipboard()
+pick(0); w._put("color", (10, 20, 30)); pick(1); w._put("color", (128, 112, 87)); m_ = w._color_menu([w.vols[1]]); m_.actions()[0].trigger()
+check("copy color", clip.text() == "#807057", clip.text())
+pick(0, 2); m_ = w._color_menu([w.vols[0]]); a_ = [a for a in m_.actions() if a.text() == "Paste color on 2 volumes"]; a_ and a_[0].trigger()
+check("paste color: on the selected ones", all(tuple(d["color"]) == (128, 112, 87) for d in w.vols) and len(w.picked()) == 2)
+clip.setText("10, 20 30"); check("paste: also r, g, b typed", w._clip_color() == (10, 20, 30))
+res = []
+for t_ in ("hello", "300,1,1", "#12345", ""): clip.setText(t_); res.append(w._clip_color())
+m_ = w._color_menu([w.vols[0]]); check("paste: off when the clipboard has no color", res == [None] * 4 and not m_.actions()[1].isEnabled())
+def act(m, text): return next((a for a in m.actions() if a.text() == text), None)
+vals = lambda d: tuple(d[k] if isinstance(d[k], str) else tuple(d[k]) if k == "color" else round(d[k], 3) for k in ("color", "bright", "opac", "qual", "scat"))
+before = [E.look_of(d) for d in w.vols]
+pick(1); w._put("color", (90, 80, 70)); w._put("bright", 0.21); w._put("opac", 1.5); w._put("qual", "Medium"); w._put("scat", "Fast")
+pick(0); w._put("qual", "Draft"); m_ = w._color_menu([w.vols[1]]); act(m_, "Copy look").trigger()
+pick(0, 2); m_ = w._color_menu([w.vols[0]]); act(m_, "Paste look on 2 volumes").trigger()
+check("copy and paste look: all of it, on the selected ones", len({vals(d) for d in w.vols}) == 1 and vals(w.vols[0]) == ((90, 80, 70), 0.21, 1.5, "Medium", "Fast"), str([vals(d) for d in w.vols]))
+check("paste look: the opacity from each one's own voxel", not near(by["FX_VDB_2700_bruma"].p["smoketransp"], p.p["smoketransp"]))
+check("a copied look also gives its color", w._clip_color() == (90, 80, 70))
+clip.setText("#112233"); m_ = w._color_menu([w.vols[0]]); check("paste look: off with only a color", not act(m_, "Paste look on 2 volumes").isEnabled() and act(m_, "Paste color on 2 volumes").isEnabled())
+clip.setText('{"vdb_look": {"color": [1, 2], "x": 5}}'); check("a broken look: not taken", E.look_from_text(clip.text()) is None and w._clip_color() is None)
+for i_, l_ in enumerate(before): pick(i_); w._paste_look(l_)
+seen_ = []; real_ = w._color_menu; w._color_menu = lambda src: (seen_.append((src[0]["name"], len(w.picked()))), types.SimpleNamespace(exec=lambda p_: None))[1]
+at = lambda r: stm.QtCore.QPoint(200, w.table.rowViewportPosition(r) + 10)
+pick(0, 2); w._row_menu(at(2)); w._row_menu(at(1)); w._color_menu = real_
+check("right click: keeps the selection, or selects that one", seen_ == [(w.vols[2]["name"], 2), (w.vols[1]["name"], 1)], str(seen_))
 class Wrapped:
     def __init__(self, s): self.s = s
     def __str__(self): return self.s
@@ -135,5 +160,8 @@ if PREFIX:
     w._say(""); w.table.selectAll(); w._put("color", (128, 108, 60)); w._put("bright", 0.07); w.q[2].click()
     for i in range(5): app.processEvents()
     w.grab().save(PREFIX + "vdb_all.png"); pick(2); w.s[1].click(); w._put("color", (134, 84, 56)); w._put("opac", 0.6); app.processEvents(); w.grab().save(PREFIX + "vdb_one.png")
+if PREFIX:
+    pick(1); w._put("color", (134, 84, 56)); w._copy_color(w.vols[1]); pick(0, 2); m = w._color_menu([w.vols[2]]); m.popup(stm.QtCore.QPoint(0, 0)); app.processEvents()
+    pix = w.grab(); pt = stm.QtGui.QPainter(pix); pt.drawPixmap(w.table.viewport().mapTo(w, stm.QtCore.QPoint(230, w.table.rowViewportPosition(2) + 14)), m.grab()); pt.end(); pix.save(PREFIX + "vdb_menu.png"); m.close()
 w.close()
 print(f"\n{len(fails)} failures", fails)

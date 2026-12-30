@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.22.3
+- VDB Volumes: the motion blur of the volumes works. The velocity was connected with names V-Ray doesn't use, and it warned "There is no Grid Velocity channel". In the scenes already made, the volumes show **Not connected**: select them and use **Reconnect velocity** once.
+
 ## v4.22.2
 - VDB Volumes: the color of the volumes is read (it showed grey, with an error at the bottom).
 

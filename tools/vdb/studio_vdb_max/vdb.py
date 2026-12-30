@@ -89,10 +89,11 @@ def header(path):
 
 
 def velocity(grids):
-    """The three channel names of the velocity, or None. A vector grid, or three float ones."""
+    """The three channel names of the velocity, or None. A vector grid, or three float ones.
+    V-Ray calls the parts of a vector vel(x), vel(y), vel(z): with vel.x, as in its documentation, it finds nothing."""
     low = {n.lower(): n for n in grids}
     for n in ("vel", "v", "velocity"):
-        if n in low and "vec3" in grids[low[n]].lower(): return tuple(low[n] + "." + a for a in "xyz")
+        if n in low and "vec3" in grids[low[n]].lower(): return tuple(f"{low[n]}({a})" for a in "xyz")
     for n in ("vel", "v", "velocity"):
         for sep in (".", "_", ""):
             names = [low.get(n + sep + a) for a in "xyz"]

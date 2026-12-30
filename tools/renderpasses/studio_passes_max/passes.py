@@ -2,9 +2,10 @@
 Render Passes — several renders of the same scene, without duplicating anything.
 
 A pass is a set of RULES, not a recording:
-    layers    {layer: "visible" | "matte" | "shadow" | "off"}
+    layers    {layer: "visible" | "matte" | "invisible" | "shadow" | "off"}
     lights    {light or "*": {"on": bool, "mult": float}}     relative to Base
     elements  {render element: bool}
+    materials {"layer:X" or "object:X": material}             the object's own rule wins over its layer's
 Base is the scene as the artist works on it. switch() always goes back to Base and then applies the rules
 of the new pass, so nothing piles up from one pass to the next.
 
@@ -13,15 +14,16 @@ What a pass changed is written on each node (user property stm_pass) as [base, a
     untouched                  → the Base value returns
     edited by hand meanwhile   → object states stay for every pass; lights and elements become that pass's rule
 
-A layer that is off in Base is switched on by any pass that gives it a rule (visible, matte, shadow), and off
+A layer that is off in Base is switched on by any pass that gives it a rule (visible, matte, invisible, shadow), and off
 again on the way back. Without a rule it stays off.
 
-Nothing else is touched: transforms, materials, modifiers, animation and render settings are common to all.
+Nothing else is touched: transforms, modifiers, animation and render settings are common to all.
 """
 
 import json
 import os
 import re
+import uuid
 
 import pymxs
 
@@ -31,8 +33,9 @@ KEY = "stm_render_passes_v1"         # file property: rules, active pass, Base o
 RECORD = "stm_pass"                  # node user property: what the active pass changed on it
 PARKED = "lightrig_parked_v1"        # lights Light Rig keeps switched off (another setup)
 
-VISIBLE, MATTE, SHADOW, OFF = "visible", "matte", "shadow", "off"
-MODES = (VISIBLE, MATTE, SHADOW, OFF)
+VISIBLE, MATTE, INVISIBLE, SHADOW, OFF = "visible", "matte", "invisible", "shadow", "off"
+MODES = (VISIBLE, MATTE, INVISIBLE, SHADOW, OFF)
+NO_VOLUME = (MATTE, INVISIBLE, SHADOW)       # what a volume can't be: it is switched off instead
 ALL = "*"
 SCHEMA = 1
 
@@ -43,6 +46,10 @@ MATTE_PROPS = {
     SHADOW: (("VRay_Matte_Enable", "True"), ("VRay_Matte_Alpha", "-1.0"),
              ("VRay_Matte_Shadows", "True"), ("VRay_Matte_ShadowAlpha", "True")),
 }
+# Invisible = "Visible to Camera" off. It belongs to the object only while its Rendering Control is By Object
+CAMERA = "primaryVisibility"
+RENDER_PROPS = ("renderable", "inheritVisibility", CAMERA, "secondaryVisibility", "receiveShadows", "castShadows",
+                "applyAtmospherics", "renderOccluded")
 POWER = ("on", "enabled", "lighton")
 INTENSITY = ("multiplier", "intensity_multiplier", "intensity", "power", "intensity_value")
 
@@ -142,6 +149,268 @@ def _record(buf):
         raise ValueError("Unreadable pass data on an object. Nothing was changed.")
 
 
+# ── invisible to the camera ──────────────────────────────────────────────────
+def _hide_from_camera(node):
+    """{property: [base, applied]} to stop the camera from seeing a node, and nothing else.
+    A node whose Rendering Control is By Layer goes By Object, with the values its layer was giving it."""
+    if not getattr(node, "renderByLayer", False):
+        return {CAMERA: [bool(getattr(node, CAMERA)), False]}
+    out = {}
+    for k in RENDER_PROPS:
+        own = getattr(node, k, None)
+        if own is None or _undef(own):
+            continue
+        now = getattr(node.layer, k, own)
+        out[k] = [bool(own), bool(own if _undef(now) else now)]
+    out[CAMERA] = [bool(getattr(node, CAMERA)), False]
+    out["renderByLayer"] = [True, False]
+    return out
+
+
+def _write_render(node, values):
+    """renderByLayer goes first when it lets go of the layer, and last when it goes back to it."""
+    order = sorted(values, key=lambda k: (k == "renderByLayer") == bool(values.get("renderByLayer")))
+    for k in order:
+        if bool(getattr(node, k)) != values[k]:
+            setattr(node, k, values[k])
+
+
+# ── materials ────────────────────────────────────────────────────────────────
+# The Base materials wait in a custom attribute of the scene's root while a pass is on: they are saved with the
+# .max even if nothing wears them. "rules" keeps the ones the passes use, for the same reason.
+CLAY = "*clay"
+CLAY_NAME = "STM_clay"
+_MS_MATERIALS = r"""
+global STM_PassMatsCA = attributes STM_PassMats attribID:#(0x53544d50, 0x4d617473)
+(
+    parameters main
+    (
+        base    type:#materialTab tabSizeVariable:true
+        had     type:#boolTab     tabSizeVariable:true
+        applied type:#materialTab tabSizeVariable:true
+        rules   type:#materialTab tabSizeVariable:true
+    )
+)
+global stmPM_get, stmPM_put, stmPM_base, stmPM_applied, stmPM_clear, stmPM_keep, stmPM_rule
+fn stmPM_get make =
+(
+    local r = undefined
+    for i = 1 to (custAttributes.count rootNode) while r == undefined do
+    (
+        local c = custAttributes.get rootNode i
+        if (isProperty c #applied) and (isProperty c #rules) and (isProperty c #had) do r = c
+    )
+    if r == undefined and make do
+    (
+        custAttributes.add rootNode STM_PassMatsCA
+        r = stmPM_get false
+    )
+    r
+)
+fn stmPM_put b a =
+(
+    local c = stmPM_get true
+    append c.had (b != undefined)
+    append c.base (if b == undefined then a else b)
+    append c.applied a
+    c.had.count
+)
+fn stmPM_base i =
+(
+    local c = stmPM_get false
+    if c != undefined and i <= c.had.count and c.had[i] then c.base[i] else undefined
+)
+fn stmPM_applied i =
+(
+    local c = stmPM_get false
+    if c != undefined and i <= c.had.count then c.applied[i] else undefined
+)
+fn stmPM_clear =
+(
+    local c = stmPM_get false
+    if c != undefined do
+    (
+        c.had = #()
+        c.base = #()
+        c.applied = #()
+    )
+    true
+)
+fn stmPM_keep m =
+(
+    local c = stmPM_get true
+    local k = 0
+    for i = 1 to c.rules.count while k == 0 do if c.rules[i] == m do k = i
+    if k == 0 do
+    (
+        append c.rules m
+        k = c.rules.count
+    )
+    k
+)
+fn stmPM_rule i =
+(
+    local c = stmPM_get false
+    if c != undefined and i <= c.rules.count then c.rules[i] else undefined
+)
+"""
+_ready = []
+
+
+def _store():
+    """rt, with the functions of the material store."""
+    if not _ready:
+        rt.execute(_MS_MATERIALS)
+        _ready.append(True)
+    return rt
+
+
+def _handle(m):
+    return None if _undef(m) else int(rt.getHandleByAnim(m))
+
+
+def _is_material(m):
+    return not _undef(m) and _super(m) == "material"
+
+
+def list_materials():
+    """[(name, material)] to choose from: the scene's, the Material Editor's and the ones the passes use."""
+    found = {}
+    st = load()
+    kept = [_store().stmPM_rule(i) for i in (st.get("mats") or {}).values()]
+    for source in (list(rt.sceneMaterials), kept, [m for m in list(rt.meditMaterials) if _is_material(m)
+                                                    and not re.fullmatch(r"\d+ - Default", str(m.name))]):
+        for m in source:
+            if _is_material(m) and not str(m.name).startswith(CLAY_NAME):
+                found.setdefault(_handle(m), m)
+    return sorted(((str(m.name), m) for m in found.values()), key=lambda x: x[0].lower())
+
+
+def remember(st, m):
+    """The key of a material in the rules. Two materials with one name get name, name#2…"""
+    slot = int(_store().stmPM_keep(m))
+    keys = st.setdefault("mats", {})
+    for k, i in keys.items():
+        if i == slot:
+            return k
+    key, n = str(m.name), 1
+    while key in keys or key == CLAY:
+        n += 1
+        key = "%s#%d" % (m.name, n)
+    keys[key] = slot
+    return key
+
+
+def find_material(st, key):
+    """The material of a rule, None if this scene doesn't have it."""
+    slot = (st.get("mats") or {}).get(key)
+    if slot:
+        m = _store().stmPM_rule(slot)
+        if _is_material(m):
+            return m
+    m = next((m for name, m in list_materials() if name == key), None)      # from a preset: by name
+    if m is not None:
+        st.setdefault("mats", {})[key] = int(_store().stmPM_keep(m))
+    return m
+
+
+def material_label(st, key):
+    """(text, found) to show a rule."""
+    if key == CLAY:
+        return "Clay", True
+    m = find_material(st, key)
+    return (key, False) if m is None else (str(m.name), True)
+
+
+def material_rows(st):
+    """The layers and objects the user gave a row in Materials, plus the ones a preset has rules for."""
+    out = list(st.get("mat_rows") or [])
+    for p in st["passes"]:
+        out += [k for k in p.get("materials", {}) if k not in out]
+    return sorted(out, key=lambda k: (k.startswith("object:"), k.lower()))
+
+
+def material_rule(p, node):
+    rules_ = p.get("materials") or {}
+    if not rules_:
+        return None
+    own = rules_.get("object:" + str(node.name))
+    return own or next((rules_["layer:" + x] for x in _chain(layer_name(node)) if "layer:" + x in rules_), None)
+
+
+def _clay_plain(clays):
+    if None not in clays:
+        m = rt.VRayMtl()
+        m.name = CLAY_NAME
+        m.diffuse = rt.Color(128, 128, 128)
+        clays[None] = m
+    return clays[None]
+
+
+def _clay(m, clays, depth=0):
+    """A grey material that keeps the cut-out (opacity map) of m: leaves and grass stay leaves and grass."""
+    h = _handle(m)
+    if h is None or depth > 4:
+        return _clay_plain(clays)
+    if h in clays:
+        return clays[h]
+    kind, out = _class(m).lower(), None
+    if kind == "vray2sidedmtl":
+        out = _clay(m.frontMtl, clays, depth + 1)
+    elif kind == "multimaterial":
+        subs = [_clay(x, clays, depth + 1) for x in list(m.materialList)]
+        if any(s is not clays.get(None) for s in subs):
+            out = rt.Multimaterial(numsubs=len(subs))
+            out.materialIDList = m.materialIDList
+            for i, s in enumerate(subs):
+                out.materialList[i] = s
+            out.name = CLAY_NAME + "_multi"
+    else:
+        cut = getattr(m, "texmap_opacity", None)
+        if not _undef(cut) and getattr(m, "texmap_opacity_on", True):
+            out = rt.VRayMtl()
+            out.name = CLAY_NAME + "_cutout"
+            out.diffuse = rt.Color(128, 128, 128)
+            out.texmap_opacity = cut
+    clays[h] = out if out is not None else _clay_plain(clays)
+    return clays[h]
+
+
+def _plan_materials(st, p, nodes, notes):
+    """[(node, Base material, the pass's)]. Reads everything before anything changes."""
+    out, clays, found, lost = [], {}, {}, set()
+    for n in nodes:
+        key = material_rule(p, n)
+        if key is None:
+            continue
+        base = n.material
+        if key == CLAY:
+            new = _clay(base, clays)
+        else:
+            if key not in found:
+                found[key] = find_material(st, key)
+            new = found[key]
+        if new is None:
+            lost.add(key)
+        elif _handle(base) != _handle(new):
+            out.append((n, base, new))
+    for key in sorted(lost):
+        notes.append("! The material %s isn't in the scene: %s keeps the Base one" % (key, p["name"]))
+    return out
+
+
+def _restore_material(st, n, rec, notes):
+    slot, token = rec
+    if token != st.get("mat_token"):
+        notes.append("! %s came from another scene with a pass on: check its material" % n.name)
+        return
+    if _handle(n.material) == _handle(_store().stmPM_applied(slot)):
+        base = _store().stmPM_base(slot)
+        n.material = rt.undefined if _undef(base) else base
+    else:
+        notes.append("! %s: the material it was given while a pass was on stays, for every pass" % n.name)
+
+
 # ── rules ────────────────────────────────────────────────────────────────────
 def load():
     raw = _file_prop(KEY)
@@ -163,7 +432,7 @@ def active():
 
 
 def new_pass(name):
-    return {"name": name, "layers": {}, "lights": {}, "elements": {}, "render": True}
+    return {"name": name, "layers": {}, "lights": {}, "elements": {}, "materials": {}, "render": True}
 
 
 def find(st, name):
@@ -311,7 +580,7 @@ def _wanted(p, node, layers, dark):
     if layer in dark:
         return OFF, None
     mode, info = layer_mode(p, layer)[0], layers[layer]
-    if mode in MATTE_PROPS and is_volume(node):
+    if mode in NO_VOLUME and is_volume(node):
         mode = OFF
     if mode == OFF or (mode is None and info["off"]):
         return OFF, True
@@ -382,7 +651,7 @@ def split_output(path):
 
 
 def pass_output(base, name, preview=False):
-    """…\\SHOT_lighting_v012\\SHOT_lighting_v012_.exr → …\\SHOT_lighting_v012\\VEG\\SHOT_lighting_VEG_v012_.exr"""
+    """…\\SHOT_lighting_v012\\SHOT_lighting_v012_.exr → …\\SHOT_lighting_v012\\ENV\\SHOT_lighting_ENV_v012_.exr"""
     folder, stem, ver, sep, ext = split_output(base)
     sub = os.path.join(folder, "_preview", name) if preview else os.path.join(folder, name)
     return os.path.join(sub, "%s_%s%s%s%s" % (stem, name, ver, sep, ext))
@@ -518,8 +787,15 @@ def _to_base(st, notes, keep_edits=True):
                     rt.setProperty(n, k, base)
         if "h" in rec and bool(n.isNodeHidden) == rec["h"][1]:
             n.isNodeHidden = rec["h"][0]
+        if "r" in rec:
+            # a value changed by hand while the pass was on stays, as with the other object states
+            _write_render(n, {k: b for k, (b, a) in rec["r"].items() if bool(getattr(n, k)) == a})
+        if "mt" in rec:
+            _restore_material(st, n, rec["mt"], notes)
         rt.setUserPropBuffer(n, edit_buffer(buf, values))       # last: until here the node can still be undone
 
+    if any("mt" in rec for _n, _b, rec, _l in todo):
+        _store().stmPM_clear()
     for name, (base, applied) in (st.get("lay") or {}).items():
         lyr = _layer(name)
         if lyr is None:
@@ -566,13 +842,16 @@ def _apply(st, p, notes):
     dark = {x for x in layers if any(y not in on for y in _off_layers(x, {}))}
     st["active"] = p["name"]
     st["lay"] = {x: [False, True] for x in on}
+    st["mat_token"] = uuid.uuid4().hex[:8]
     save(st)                                    # first: if something stops half way, Base knows what to undo
     for x in on:                                # before the objects: in a layer that is off, hiding doesn't take
         _layer(x).on = True
 
-    volumes = set()
+    volumes, seen, slots = set(), set(), {}
+    shown = [n for n in objects if not is_volume(n) and _wanted(p, n, layers, dark)[0] != OFF]
+    swap = {int(n.handle): (b, a) for n, b, a in _plan_materials(st, p, shown, notes)}
     for n in objects:
-        if is_volume(n) and layer_mode(p, layer_name(n))[0] in MATTE_PROPS:
+        if is_volume(n) and layer_mode(p, layer_name(n))[0] in NO_VOLUME:
             volumes.add(layer_name(n))
         mode, hide = _wanted(p, n, layers, dark)
         now = bool(n.isNodeHidden)
@@ -584,14 +863,30 @@ def _apply(st, p, notes):
             have = _props(buf)
             rec["m"] = {k: [have.get(k.lower()), v] for k, v in MATTE_PROPS[mode]}
             values = dict(MATTE_PROPS[mode])
+        if mode == INVISIBLE:
+            rec["r"] = _hide_from_camera(n)
+        if int(n.handle) in swap:
+            pair = swap[int(n.handle)]
+            both = tuple(_handle(m) for m in pair)
+            if both not in slots:
+                slots[both] = int(_store().stmPM_put(*pair))
+            rec["mt"] = [slots[both], st["mat_token"]]
         if not rec:
             continue
         values[RECORD] = json.dumps(rec, separators=(",", ":"))
         rt.setUserPropBuffer(n, edit_buffer(buf, values))
         if "h" in rec:
             n.isNodeHidden = hide
+        if "mt" in rec:
+            n.material = swap[int(n.handle)][1]
+        if "r" in rec:
+            _write_render(n, {k: a for k, (_b, a) in rec["r"].items()})
+            if getattr(n, CAMERA):
+                seen.add(str(n.name))
+    if seen:
+        notes.append("! The camera still sees, in %s: %s" % (p["name"], ", ".join(sorted(seen)[:5])))
     if volumes:
-        notes.append("Volumes can't be a matte, off in %s: %s" % (p["name"], ", ".join(sorted(volumes))))
+        notes.append("Volumes can't be a matte or invisible, off in %s: %s" % (p["name"], ", ".join(sorted(volumes))))
 
     plan, shared = [], {}
     for n in lights:
@@ -729,11 +1024,19 @@ def pending():
         have = VISIBLE
         if "m" in rec:
             have = SHADOW if _same(rec["m"]["VRay_Matte_Shadows"][1], "True") else MATTE
+        elif "r" in rec:
+            have = INVISIBLE
         if hide is True:
             ok = bool(n.isNodeHidden)
         else:
             ok = have == mode and (hide is None and rec.get("h", [0, 0])[1] is not True or hide is False and not n.isNodeHidden)
             ok = ok and all(_layer(x).on for x in _chain(layer_name(n)) if _layer(x) is not None) if layer_mode(p, layer_name(n))[0] else ok
+        key = material_rule(p, n) if mode != OFF and not is_volume(n) else None
+        if ok and "mt" not in rec and key and key != CLAY:
+            m = find_material(st, key)
+            ok = m is None or _handle(m) == _handle(n.material)
+        elif ok and key == CLAY:
+            ok = "mt" in rec
         count += not ok
     return count + sum(1 for n in lights if _record(_buffer(n)) is None)
 
@@ -886,9 +1189,17 @@ def read_preset(path):
         q["layers"] = {str(k): v for k, v in p.get("layers", {}).items() if v in MODES}
         q["lights"] = {str(k): dict(v) for k, v in p.get("lights", {}).items()}
         q["elements"] = {str(k): bool(v) for k, v in p.get("elements", {}).items()}
+        q["materials"] = {str(k): str(v) for k, v in p.get("materials", {}).items()}
         q["render"] = bool(p.get("render", True))
         out.append(q)
     return out
+
+
+def delete_preset(path):
+    """Only the file: the scenes that loaded it keep their passes."""
+    if not path.lower().endswith(".json"):
+        raise ValueError("Not a Render Passes preset: " + path)
+    os.remove(path)
 
 
 def write_preset(path, st):
@@ -901,29 +1212,94 @@ def write_preset(path, st):
 
 # first match wins
 GUESS = (
+    ("relight", r"(piso|suelo|ruta|floor|ground|road)[_ ]?(luz|light)|(luz|light)[_ ]?(piso|suelo|ruta|floor|ground|road)"),
     ("fx", r"polvo|bruma|humo|dust|smoke|fog|mist|vdb|volum"),
     ("ground", r"piso|terreno|suelo|ground|terrain|floor|road|ruta"),
     ("veg", r"veg|pasto|plant|arbust|arbol|cardo|cortadera|rama|umbela|mata|vuelo|grass|tree|bush|leaf|foliage"),
     ("veh", r"persona|people|character|ambul|(^|_)amb(_|$)|vehic|(^|_)(car|auto|van)(_|$)|escombro|debris|tabla|piedra"),
 )
 STARTER = {
-    #        AMB      VEG      FX
+    #        HERO     ENV      FX
     "veh":    (VISIBLE, MATTE, MATTE),
     "veg":    (MATTE, VISIBLE, MATTE),
     "fx":     (OFF, OFF, VISIBLE),
     "ground": (SHADOW, MATTE, MATTE),
+    "relight": (OFF, OFF, OFF),
 }
+# over a real plate: what the scene does to the ground (its shadow, its light) comes out on its own
+PLATE = ("HERO", "SHADOW", "LIGHT", "FX")
+PLATE_STARTER = {
+    #          HERO     SHADOW     LIGHT      FX
+    "veh":     (VISIBLE, INVISIBLE, INVISIBLE, MATTE),
+    "veg":     (VISIBLE, INVISIBLE, INVISIBLE, MATTE),
+    "fx":      (OFF, OFF, OFF, VISIBLE),
+    "ground":  (MATTE, SHADOW, OFF, MATTE),
+    "relight": (OFF, OFF, VISIBLE, OFF),     # a copy of the ground that wears the plate
+}
+LAMP = r"faro|headl|tail|brake|traser|siren|baliza|roj[ao]|ambul|vehic"
 
 
-def starter(layers):
-    """AMB / VEG / FX, with the rules guessed from the layer names. A name it doesn't know gets no rule."""
-    out = [new_pass(n) for n in ("AMB", "VEG", "FX")]
+def _kinds(layers):
+    """{layer: what it seems to hold, from its name}. A name it doesn't know isn't there."""
+    out = {}
     for name, _depth in layer_tree(layers):
         info = layers.get(name) or {"objects": 0, "volumes": 0}
         kind = next((k for k, rx in GUESS if re.search(rx, name, re.I)), None)
         if info["volumes"] and info["volumes"] == info["objects"]:
             kind = "fx"
         if kind:
-            for p, mode in zip(out, STARTER[kind]):
-                p["layers"][name] = mode
+            out[name] = kind
     return out
+
+
+def _guessed(names, table, kinds):
+    out = [new_pass(n) for n in names]
+    for layer, kind in kinds.items():
+        for p, mode in zip(out, table[kind]):
+            p["layers"][layer] = mode
+    return out
+
+
+def starter(layers):
+    """HERO / ENV / FX, with the rules guessed from the layer names. A name it doesn't know gets no rule."""
+    return _guessed(("HERO", "ENV", "FX"), STARTER, _kinds(layers))
+
+
+def lamps(lights):
+    """The lights the vehicle carries: by their name, or because they hang from it."""
+    veh = dict(GUESS)["veh"]
+    out = []
+    for n in lights:
+        found = re.search(LAMP, str(n.name), re.I)
+        up = getattr(n, "parent", None)
+        while not found and up is not None and not _undef(up):
+            found = re.search(veh, str(up.name), re.I)
+            up = getattr(up, "parent", None)
+        if found:
+            out.append(str(n.name))
+    return out
+
+
+def plate_starter(layers, lights):
+    """HERO / SHADOW / LIGHT / FX, to put the scene over a real plate. Returns (passes, notes, rows of Materials).
+    SHADOW has every light but the vehicle's, LIGHT only the vehicle's."""
+    kinds, notes, rows = _kinds(layers), [], []
+    out = _guessed(PLATE, PLATE_STARTER, kinds)
+    shadow, light = out[1], out[2]
+    if "relight" not in kinds.values():
+        for name, kind in kinds.items():
+            if kind == "ground":
+                light["layers"][name] = VISIBLE
+                rows.append("layer:" + name)
+        notes.append("! In Materials, give the ground the material with the plate, in LIGHT"
+                     + ("" if rows else ". No layer looks like the ground"))
+    found = lamps(lights)
+    light["lights"][ALL] = {"on": False}
+    for name in found:
+        shadow["lights"][name] = {"on": False}
+        light["lights"][name] = {"on": True}
+    if found:
+        notes.append("Lights of the vehicle: " + ", ".join(found))
+    else:
+        notes.append("! No light looks like the vehicle's. In Lights, switch them Off in SHADOW and On in LIGHT")
+    return out, notes, rows

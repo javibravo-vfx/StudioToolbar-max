@@ -18,6 +18,7 @@ class Layer:
     all = {}
     def __init__(self, name, parent=None): self.name, self.parent, self.on = name, parent, True; Layer.all[name] = self
     def getParent(self): return self.parent
+    primaryVisibility = secondaryVisibility = castShadows = receiveShadows = renderable = True
     def addNode(self, n): n.layer = self
 class Base:                                # what instances share
     def __init__(self, **p): self.p = p
@@ -26,10 +27,17 @@ class Node:
     def __init__(self, name, layer, cls="Editable_Poly", sup="GeometryClass", base=None, **p):
         Node.count += 1
         self.name, self.layer, self.cls, self.sup, self.handle = name, layer, cls, sup, Node.count
-        self.baseObject = base or Base(**p); self._hid = False; self.buf = ""; self.animated = set()
+        self.baseObject = base or Base(**p); self._hid = False; self.buf = ""; self.animated = set(); self.parent = None; self._mtl = None
+        self.renderByLayer = True           # as Max makes them; the rest are the node's own values
+        self.primaryVisibility = self.secondaryVisibility = self.castShadows = self.receiveShadows = self.renderable = True
         SCENE.append(self)
     # as seen in Max with the 497 MorpherTargets: hiding an object of a layer that is off doesn't take
     isNodeHidden = property(lambda n: n._hid, lambda n, v: setattr(n, "_hid", v) if n._shows() else None)
+    material = property(lambda n: n._mtl, lambda n, v: setattr(n, "_mtl", None if v is UNDEF else v))
+    def rend(self):
+        """What the renderer uses: the layer's values or the node's."""
+        o = self.layer if self.renderByLayer else self
+        return {k: getattr(o, k) for k in ("primaryVisibility", "secondaryVisibility", "castShadows", "receiveShadows", "renderable")}
     def _shows(self):
         l = self.layer
         while l is not None:
@@ -51,6 +59,18 @@ class FileProps:
     def addProperty(self, c, k, v): self.d[k] = v
 class Ctl:
     def __init__(self, a): self.isAnimated = a
+class Mtl:
+    """Materials, with the functions of the store (in Max they are MAXScript, on the scene's root)."""
+    made = 0
+    def __init__(self, name="Material", cls="VRayMtl", **p):
+        Mtl.made += 1; self.h = 9000 + Mtl.made; self.name, self.cls, self.sup = name, cls, "material"; self.__dict__.update(p)
+UNDEF = type("U", (), {"__str__": lambda s: "undefined"})()
+STORE = dict(base=[], had=[], applied=[], rules=[]); MEDIT = []
+def put(b, a): STORE["had"].append(b is not None); STORE["base"].append(a if b is None else b); STORE["applied"].append(a); return len(STORE["had"])
+def keep_mtl(m):
+    if m not in STORE["rules"]: STORE["rules"].append(m)
+    return STORE["rules"].index(m) + 1
+at = lambda k, i: STORE[k][i - 1] if i <= len(STORE[k]) else UNDEF
 SCENE, RENDERS = [], []
 FAIL_ON = [None]
 def set_prop(o, k, v):
@@ -71,7 +91,16 @@ rt.setUserPropBuffer = lambda n, b: setattr(n, "buf", b)
 rt.getPropNames = lambda n: ["#" + k for k in n.baseObject.p]
 rt.getProperty = lambda n, k: n.baseObject.p[k]
 rt.setProperty = set_prop
-rt.getHandleByAnim = lambda b: id(b)
+rt.getHandleByAnim = lambda b: getattr(b, "h", None) or id(b)
+rt.undefined = UNDEF
+rt.stmPM_put, rt.stmPM_keep = put, keep_mtl
+rt.stmPM_base = lambda i: at("base", i) if i <= len(STORE["had"]) and STORE["had"][i - 1] else UNDEF
+rt.stmPM_applied, rt.stmPM_rule = (lambda i: at("applied", i)), (lambda i: at("rules", i))
+def clear_store(): STORE.update(base=[], had=[], applied=[])
+rt.stmPM_clear = clear_store
+rt.meditMaterials = MEDIT
+rt.VRayMtl = Mtl; rt.Color = lambda *a: a
+rt.Multimaterial = lambda numsubs=0: Mtl("Multi", "Multimaterial", materialList=[None] * numsubs, materialIDList=None)
 rt.getPropertyController = lambda n, k: Ctl(k in n.animated)
 rt.fileProperties = FileProps()
 rt.LayerManager = types.SimpleNamespace(getLayerFromName=lambda n: Layer.all.get(n), newLayerFromName=lambda n: Layer(n))
@@ -108,8 +137,9 @@ cam = Node("ERSO_5027_3100_camera_v002", names["CAM"], "VRayPhysicalCamera", "ca
 rt.getActiveCamera = lambda: cam
 
 def snapshot():
-    return dict(layers={n: l.on for n, l in Layer.all.items()}, nodes={n.name: (n.isNodeHidden, n.buf) for n in SCENE}, lights={n.name: dict(n.baseObject.p) for n in SCENE if n.sup == "light"},
+    return dict(layers={n: l.on for n, l in Layer.all.items()}, nodes={n.name: (n.isNodeHidden, n.buf, n.renderByLayer, n.primaryVisibility, n.castShadows, n.material) for n in SCENE}, lights={n.name: dict(n.baseObject.p) for n in SCENE if n.sup == "light"},
                 els=[e.enabled for e in MGR.els], files=list(MGR.files), out=rt.rendOutputFilename, raw=REN.output_rawFileName)
+type(rt).sceneMaterials = property(lambda s: list({id(n.material): n.material for n in SCENE if n.material}.values())) if not isinstance(rt, types.SimpleNamespace) else None
 sys.path.insert(0, stm.PATH_PASSES)
 P = stm._passes_module()
 mode = lambda n: ("off" if n.isNodeHidden else "matte" if "VRay_Matte_Enable = True" in n.buf else "visible")
@@ -117,7 +147,8 @@ mode = lambda n: ("off" if n.isNodeHidden else "matte" if "VRay_Matte_Enable = T
 # ── engine ───────────────────────────────────────────────────────────────────
 base = snapshot()
 P.switch("", lambda st: st.update(passes=P.starter(P.scan()[2])))
-check("starter: three passes, Base untouched", [p["name"] for p in P.load()["passes"]] == ["AMB", "VEG", "FX"] and snapshot() == base)
+check("starter: three passes, Base untouched", [p["name"] for p in P.load()["passes"]] == ["HERO", "ENV", "FX"] and snapshot() == base)
+P.edit(lambda st: [p.update(name={"HERO": "AMB", "ENV": "VEG"}.get(p["name"], p["name"])) for p in st["passes"]])      # as in the scenes made before 4.21
 check("starter: only the unknown layer has no rule", P.unset_layers(P.load()["passes"][0], P.scan()[2]) == ["props_extra"], str(P.unset_layers(P.load()["passes"][0], P.scan()[2])))
 notes = P.switch("AMB")
 check("AMB: ambulance visible, vegetation matte, volumes off", (mode(amb), mode(veg), mode(polvo)) == ("visible", "matte", "off"))
@@ -231,6 +262,95 @@ except RuntimeError: pass
 FAIL_ON[0] = None; check("an error half way: the layer goes off again", snapshot() == b0 and P.active() == "")
 names["FX_PASTO"].on = True
 
+# ── invisible ──
+P.edit(lambda st: P.find(st, "VEG")["lights"].clear())
+wheel.renderByLayer = False; wheel.secondaryVisibility = False; names["AMB_v011"].receiveShadows = False
+solo = Node("ambulancia_vidrio", names["AMB_v011"]); solo.renderByLayer = False; solo.primaryVisibility = False
+b0 = snapshot()
+P.edit(lambda st: P.find(st, "VEG")["layers"].update(AMB_v011="invisible", FX_POLVO="invisible"))
+notes = P.switch("VEG")
+check("invisible: the camera doesn't see it, it still casts shadows, and it is no matte", all(n.rend()["primaryVisibility"] is False and n.rend()["castShadows"] and not n.isNodeHidden and mode(n) == "visible" for n in (amb, wheel)))
+check("invisible: By Layer keeps what the layer was giving", amb.rend()["receiveShadows"] is False and amb.rend()["secondaryVisibility"] is True, str(amb.rend()))
+check("invisible: By Object keeps its own", wheel.rend()["secondaryVisibility"] is False and wheel.rend()["receiveShadows"] is True)
+check("invisible: nothing pending", P.pending() == 0, str(P.pending()))
+check("invisible: volumes are switched off", mode(polvo) == "off" and any("Volumes" in n for n in notes), str(notes))
+P.switch("VEG"); P.switch("AMB")
+check("invisible → visible straight", amb.rend()["primaryVisibility"] and amb.renderByLayer and mode(amb) == "visible" and solo.primaryVisibility is False)
+P.switch("VEG"); P.switch(""); check("invisible: Base identical", snapshot() == b0, str([(k, v, snapshot()["nodes"][k]) for k, v in b0["nodes"].items() if v != snapshot()["nodes"][k]]))
+P.switch("VEG"); P.switch("VEG", lambda st: P.find(st, "VEG")["layers"].update(AMB_v011="matte"))
+check("invisible → matte", mode(amb) == "matte" and amb.rend()["primaryVisibility"]); P.switch("")
+FAIL_ON[0] = "KEY_luna"; P.edit(lambda st: P.find(st, "VEG").update(layers={**P.find(st, "VEG")["layers"], "AMB_v011": "invisible"}, lights={"*": {"mult": 2.0}}))
+try: P.switch("VEG")
+except RuntimeError: pass
+FAIL_ON[0] = None; check("invisible: an error half way leaves Base as it was", snapshot() == b0 and P.active() == "")
+pre2 = os.path.join(tempfile.mkdtemp(), "x.json"); P.write_preset(pre2, P.load())
+check("invisible: saved in presets", P.read_preset(pre2)[1]["layers"]["AMB_v011"] == "invisible")
+P.edit(lambda st: P.find(st, "VEG")["layers"].update(AMB_v011="matte", FX_POLVO="off"))
+SCENE.remove(solo); wheel.renderByLayer = True; wheel.secondaryVisibility = True; names["AMB_v011"].receiveShadows = True
+
+# ── over a plate ──
+keep = json.loads(json.dumps(P.load()["passes"]))
+root = types.SimpleNamespace(name="AMB_ROOT", parent=None)
+ies = Node("VRayIES001", names["LGT_ERSO"], "VRayIES", "light", on=True, power=1700.0); ies.parent = root
+ps, notes, rows = P.plate_starter(P.scan()[2], P.scan()[1])
+check("plate: four passes", [p["name"] for p in ps] == ["HERO", "SHADOW", "LIGHT", "FX"])
+check("plate: without a copy of the ground it uses the ground, with a row ready in Materials", any("Materials" in n and n[0] == "!" for n in notes) and rows == ["layer:FX_PISO"] and ps[2]["layers"]["FX_PISO"] == "visible")
+names["PISO_LUZ"] = Layer("PISO_LUZ"); copia = Node("Ruta_luz", names["PISO_LUZ"]); names["PISO_LUZ"].on = False; b0 = snapshot()
+ps, notes, rows = P.plate_starter(P.scan()[2], P.scan()[1]); P.switch("", lambda st: st.update(passes=ps))
+check("plate: lights of the vehicle, by name and by parent", {"farol_L", "farol_R", "VRayIES001", "baliza"} == set(P.lamps(P.scan()[1])), str(P.lamps(P.scan()[1])))
+on = lambda n: n.baseObject.p["on"]
+P.switch("HERO"); check("plate HERO: ambulance and plants, ground matte without shadows", (mode(amb), mode(veg), mode(piso)) == ("visible", "visible", "matte") and "Shadows = True" not in piso.buf and not shows(copia) and on(ies) and on(key))
+P.switch("SHADOW"); check("plate SHADOW: ground catches, the rest invisible, vehicle lights off", "VRay_Matte_Shadows = True" in piso.buf and not amb.rend()["primaryVisibility"] and not veg.rend()["primaryVisibility"] and not on(ies) and not on(fl) and on(key) and not shows(copia))
+P.switch("LIGHT"); check("plate LIGHT: only the copy, only the vehicle's lights", shows(copia) and mode(piso) == "off" and not amb.rend()["primaryVisibility"] and on(ies) and on(fl) and not on(key) and mode(polvo) == "off")
+P.switch("FX"); check("plate FX: the dust, cut out by the rest", mode(polvo) == "visible" and mode(amb) == mode(piso) == "matte" and amb.rend()["primaryVisibility"] and not shows(copia) and P.pending() == 0)
+P.switch(""); check("plate: Base identical", snapshot() == b0)
+check("HERO · ENV · FX leaves the copy off", all(p["layers"]["PISO_LUZ"] == "off" for p in P.starter(P.scan()[2])))
+P.switch("", lambda st: st.update(passes=keep))
+SCENE.remove(copia); SCENE.remove(ies); Layer.all.pop("PISO_LUZ")
+
+# ── materials ──
+paint, dirt, plate = Mtl("AMB_paint"), Mtl("TIERRA"), Mtl("MTL_PLATE")
+leaf = Mtl("HOJA", texmap_opacity="hoja_mask"); leaf2 = Mtl("HOJA_2S", "VRay2SidedMtl", frontMtl=leaf)
+multi = Mtl("PLANTA", "Multimaterial", materialList=[dirt, leaf], materialIDList=[1, 5])
+amb.material = wheel.material = paint; piso.material = dirt; veg.material = leaf2; extra.material = multi; MEDIT.extend([plate, Mtl("07 - Default")])
+seen = [n for n, _m in P.list_materials()]
+check("materials: the scene's and the Material Editor's, without the empty slots", seen == ["AMB_paint", "HOJA_2S", "MTL_PLATE", "PLANTA", "TIERRA"], str(seen))
+def mats(name, **kw):
+    def fn(st): P.find(st, name)["materials"] = {k.replace("__", ":"): (v if isinstance(v, str) else P.remember(st, v)) for k, v in kw.items()}
+    P.edit(fn)
+b0 = snapshot()
+mats("VEG", layer__FX_PISO=plate)
+check("materials: a rule changes nothing in Base", snapshot() == b0)
+P.switch("VEG"); check("materials: the layer wears it, the rest their own", piso.material is plate and amb.material is paint and P.pending() == 0, str(P.pending()))
+MEDIT.remove(plate); late = Node("piso_2", names["FX_PISO"]); check("materials: imported later, pending", P.pending() == 1); SCENE.remove(late)
+P.switch("AMB"); check("materials: back when going to another pass", piso.material is dirt)
+P.switch("VEG"); check("materials: found though nothing wears it any more", piso.material is plate); P.switch("")
+check("materials: Base identical, store empty", snapshot() == b0 and STORE["base"] == [], str(STORE))
+mats("VEG", layer__AMB_v011=P.CLAY, object__ambulancia_rueda=plate, layer__FX=P.CLAY)
+P.switch("VEG"); check("materials: the object's own wins over its layer's", wheel.material is plate and amb.material.name == "STM_clay")
+check("materials: clay reaches the sublayers and keeps the cut-out", veg.material.texmap_opacity == "hoja_mask" and veg.material.diffuse == (128, 128, 128) and piso.material is amb.material)
+bare = next(n for n in SCENE if n.name == "FX_VUELO_mesh"); check("materials: one without material too", bare.material is amb.material)
+P.switch(""); check("materials: …and Base identical", snapshot() == b0 and bare.material is None)
+mats("VEG", layer__props_extra=P.CLAY); P.switch("VEG"); m = extra.material
+check("clay of a Multi/Sub: IDs and cut-out kept", m.cls == "Multimaterial" and m.materialIDList == [1, 5] and m.materialList[0].name == "STM_clay" and m.materialList[1].texmap_opacity == "hoja_mask"); P.switch("")
+mats("VEG", layer__FX_PISO=plate); P.switch("VEG"); piso.material = paint; notes = P.switch("")
+check("materials: one given by hand in a pass stays, and it says so", piso.material is paint and any("FX_PISO_mesh" in n for n in notes), str(notes)); piso.material = dirt
+plate.name = "MTL_PLATE_v2"; P.switch("VEG"); check("materials: renamed, still the same", piso.material is plate and P.material_label(P.load(), "MTL_PLATE") == ("MTL_PLATE_v2", True)); P.switch(""); plate.name = "MTL_PLATE"
+twin = Mtl("MTL_PLATE"); st = P.load(); check("materials: two with one name", P.remember(st, twin) == "MTL_PLATE#2" and P.remember(st, plate) == "MTL_PLATE")
+P.edit(lambda st: P.find(st, "VEG")["materials"].update({"layer:FX_PISO": "NO_ESTA"})); notes = P.switch("VEG")
+check("materials: missing, keeps its own and says so", piso.material is dirt and any("NO_ESTA" in n and n[0] == "!" for n in notes) and P.pending() == 0); P.switch("")
+mats("VEG", layer__AMB_v011=P.CLAY); P.edit(lambda st: P.find(st, "VEG").update(lights={"*": {"mult": 2.0}})); FAIL_ON[0] = "KEY_luna"
+try: P.switch("VEG")
+except RuntimeError: pass
+FAIL_ON[0] = None; check("materials: an error half way leaves Base as it was", snapshot() == b0 and P.active() == "" and STORE["base"] == [])
+P.edit(lambda st: P.find(st, "VEG").update(lights={}))
+P.switch("VEG"); amb.buf = amb.buf.replace(P.load()["mat_token"], "deadbeef"); notes = P.switch("")
+check("materials: an object merged with a pass on isn't given somebody else's", amb.material.name == "STM_clay" and any("another scene" in n for n in notes)); amb.material = paint
+P.write_preset(pre2, P.load()); check("materials: saved in presets, by name", P.read_preset(pre2)[1]["materials"] == {"layer:AMB_v011": "*clay"} and "mats" not in json.load(open(pre2)))
+mats("VEG"); check("materials: Base identical at the end", snapshot() == b0)
+P.edit(lambda st: st.update(mat_rows=[], mats={}))
+for n in SCENE: n.material = None
+
 # ── window ───────────────────────────────────────────────────────────────────
 mgr = stm.StudioToolbar(parent=MAIN)
 QM = stm.QtWidgets.QMessageBox
@@ -276,7 +396,7 @@ h.customContextMenuRequested.emit(stm.QtCore.QPoint(10, h.sectionViewportPositio
 check("right click on a title: the whole row", all(L("props_extra", p) == "off" for p in ("AMB", "VEG", "FX")))
 w.tabs.setCurrentIndex(1); app.processEvents(); PICK[0] = "× 2"; rclick(w.t_lights, w._light_rows().index("KEY_luna"), 1)
 check("right click on a light", key.baseObject.p["multiplier"] == 90.0); PICK[0] = "As Base"; rclick(w.t_lights, w._light_rows().index("KEY_luna"), 1)
-w.tabs.setCurrentIndex(2); app.processEvents(); PICK[0] = "Off"; rclick(w.t_elements, 0, 1)
+w.tabs.setCurrentIndex(3); app.processEvents(); PICK[0] = "Off"; rclick(w.t_elements, 0, 1)
 check("right click on an element", MGR.els[0].enabled is False); PICK[0] = "As Base"; rclick(w.t_elements, 0, 1)
 w.tabs.setCurrentIndex(0); app.processEvents()
 if PREFIX:
@@ -291,6 +411,37 @@ RENDERS.clear(); w._render()
 check("Render passes: only the ticked ones", [x["active"] for x in RENDERS] == ["AMB", "VEG", "FX"] and P.active() == "" and not boxes, str(boxes))
 P.switch("VEG"); stm.retarget_render_passes(); P.switch("")
 check("scene as at the start", {k: v for k, v in snapshot().items() if k != "layers"} == {k: v for k, v in base.items() if k != "layers"} and all(l.on for l in Layer.all.values()))
+
+# Materials tab
+piso.material = dirt; amb.material = paint; app.processEvents(); T = 2; w.tabs.setCurrentIndex(T); w.refresh()
+check("materials tab: starts empty", w.tabs.tabText(T) == "Materials" and w.t_mats.rowCount() == 0 and not w.btn_mat_del.isEnabled())
+rt.selection = [amb, polvo, key]; w._add_mat_objects()
+w._pick = lambda title, names_, many=False: [names_.index("FX_PISO")] if many else [names_.index("TIERRA")]
+w._add_mat_layers(); check("materials tab: only the rows I add, without lights or volumes", w.mat_rows == ["layer:FX_PISO", "object:ambulancia_body"], str(w.mat_rows))
+MEDIT.append(plate); w._pick = lambda title, names_, many=False: [names_.index("MTL_PLATE")]
+w.t_mats.clearSelection(); w.t_mats.item(0, 1).setSelected(True); w._choose_material(); w.t_mats.clearSelection(); w.t_mats.item(1, 1).setSelected(True); w._set_materials(w.P.CLAY)
+w.go("VEG"); check("materials tab: chosen for one pass", piso.material is plate and amb.material.name == "STM_clay" and w.t_mats.item(0, 1).text() == "MTL_PLATE" and w.t_mats.item(1, 1).text() == "Clay", w.t_mats.item(0, 1).text()); shot("materials")
+w._set_materials(None); check("materials tab: As Base with the pass on, the row stays", amb.material is paint and len(w.mat_rows) == 2)
+w.t_mats.selectAll(); w._remove_mat_rows(); check("materials tab: Remove takes the rules too", w.mat_rows == [] and piso.material is dirt and P.find(P.load(), "VEG")["materials"] == {} and not boxes, str(boxes)); w.go("")
+dlg = stm._PickDialog(w, "Material", ["AMB_paint", "MTL_PLATE", "TIERRA"]); dlg.find.setText("pla"); dlg.list.item(1).setSelected(True)
+check("picker: filter and choice", [dlg.list.item(i).isHidden() for i in range(3)] == [True, False, True] and dlg.picked() == [1] and dlg.ok.isEnabled())
+if PREFIX: dlg.show(); app.processEvents(); dlg.grab().save(PREFIX + "picker.png")
+dlg.close(); w.tabs.setCurrentIndex(0)
+
+# Shot Rig › Shading reads the Base material while a pass changes it
+sh = open(os.path.join(HERE, "..", "tools", "lookdev", "studio_lookdev_max", "shading.py"), encoding="utf-8").read(); import re
+a, b = sh.index("def pass_materials("), sh.index("def _is_mtl("); ns = {"json": json, "re": re, "rt": rt, "_undef": P._undef, "_file_prop": P._file_prop}
+exec(sh[a:b], ns); was = rt.execute
+def base_of(s):
+    if "custAttributes" not in s: return was(s)
+    i = int(re.search(r"c\.base\[(\d+)\]", s).group(1)); return STORE["base"][i - 1] if STORE["had"][i - 1] else None
+rt.execute = base_of; getp = rt.getProperty; rt.getProperty = lambda n, k: n.material if k == "material" else getp(n, k)
+P.edit(lambda st: P.find(st, "VEG").update(materials={"layer:FX_PISO": P.CLAY}))
+check("Shading: in Base there is nothing to stop", ns["pass_materials"]() == "" and ns["_get"](piso, "material") is dirt)
+P.switch("VEG"); check("Shading: reads the Base material, and knows the pass", piso.material is not dirt and ns["_get"](piso, "material") is dirt and ns["_get"](amb, "material") is paint and ns["pass_materials"]() == "VEG")
+P.switch("AMB"); check("Shading: a pass without materials doesn't stop it", ns["pass_materials"]() == ""); P.switch("")
+P.edit(lambda st: P.find(st, "VEG").update(materials={})); rt.execute, rt.getProperty = was, getp
+for n in SCENE: n.material = None
 
 # Light Rig sees Base while a pass is on
 sc = open(os.path.join(HERE, "..", "tools", "lightrig", "studio_lightrig_max", "scene.py"), encoding="utf-8").read()
@@ -333,4 +484,19 @@ if PREFIX:
     w3.tabs.setCurrentIndex(1); app.processEvents(); w3.grab().save(PREFIX + "tree_lights.png")
     for n in ("FX_PASTO", "FX_PLANTAS_SIM", "FX_VUELO"): names[n].on = True
 w3.close()
+SCENE += [copia, ies]; Layer.all["PISO_LUZ"] = names["PISO_LUZ"]
+w4 = stm.RenderPassesDialog(mgr); w4.show(); app.processEvents(); w4._load_plate()
+check("window: the plate preset", [p["name"] for p in w4.st["passes"]] == ["HERO", "SHADOW", "LIGHT", "FX"] and w4.t_layers.columnCount() == 4 and not boxes, str(boxes))
+if PREFIX:
+    w4.go("LIGHT"); w4.tabs.setCurrentIndex(0); w4.t_layers.scrollToTop(); w4.resize(1000, 860)
+    for i in range(5): app.processEvents()
+    w4.grab().save(PREFIX + "plate.png"); w4.tabs.setCurrentIndex(1); app.processEvents(); w4.grab().save(PREFIX + "plate_lights.png"); w4.go("")
+d = tempfile.mkdtemp(); w4._preset_dirs = lambda: [("Mine", d)]
+subs = lambda: [a.menu() for a in w4._preset_menu().actions() if a.menu()]
+check("presets: nothing saved, nothing to delete", subs() == [])
+w4.P.write_preset(os.path.join(d, "ruta.json"), w4.P.load()); m = w4._preset_menu(); sm = [a.menu() for a in m.actions() if a.menu()]
+if PREFIX: m.popup(stm.QtCore.QPoint(0, 0)); app.processEvents(); m.grab().save(PREFIX + "presets.png"); m.close()
+check("presets: a saved one can be deleted", len(sm) == 1 and "ruta" in sm[0].actions()[0].text())
+w4._delete_preset(os.path.join(d, "ruta.json")); check("presets: deleted, the scene keeps its passes", os.listdir(d) == [] and len(w4.P.load()["passes"]) == 4 and not boxes, str(boxes))
+w4.close()
 print(f"\n{len(fails)} failures", fails)

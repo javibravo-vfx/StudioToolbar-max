@@ -1030,6 +1030,12 @@ class ShadingTab(QtWidgets.QWidget):
     def _run(self, label, fn):
         if self._busy:
             return
+        on = getattr(S, "pass_materials", lambda: "")()
+        if on and not label.startswith(("Read", "Check", "Recheck", "Match", "Material Editor")):
+            self.sum_lbl.setText(f"Render pass {on} is on, with other materials. Switch Render Passes to Base first")
+            self._warn(f"The render pass {on} is on, and gives other materials to some objects.\n\n"
+                       f"Switch to Base in Render Passes, then use {label} again.")
+            return
         self._busy = True
         running = self._sel_timer.isActive()
         self._sel_timer.stop()

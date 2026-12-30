@@ -50,7 +50,35 @@ def _prop_names(obj):
         return []
 
 
+def pass_materials():
+    """The render pass (tools/renderpasses) that is on and gives other materials, "" if there is none."""
+    try:
+        d = json.loads(_file_prop("stm_render_passes_v1", "") or "{}")
+        on = d.get("active") or ""
+        return on if any(p["name"] == on and p.get("materials") for p in d.get("passes", [])) else ""
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return ""
+
+
+def _base_material(node):
+    """(True, material in Base) when the render pass that is on changed it."""
+    m = re.search(r"^\s*stm_pass\s*=\s*(\{.*\})\s*$", str(rt.getUserPropBuffer(node)), re.M)
+    slot = json.loads(m.group(1)).get("mt") if m else None
+    if not slot:
+        return False, None
+    return True, rt.execute("(local c; for i = 1 to custAttributes.count rootNode do (local a = custAttributes.get rootNode i; "
+                            "if isProperty a #applied and isProperty a #rules do c = a); "
+                            "if c != undefined and c.had[%d] == true then c.base[%d] else undefined)" % (slot[0], slot[0]))
+
+
 def _get(obj, p):
+    if p == "material":
+        try:
+            changed, base = _base_material(obj)
+            if changed:
+                return base
+        except Exception:  # noqa: BLE001
+            pass
     try:
         return rt.getProperty(obj, p)
     except Exception:  # noqa: BLE001

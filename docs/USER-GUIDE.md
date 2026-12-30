@@ -128,15 +128,18 @@ An add-on's `addon.json`:
 
 ### Render Passes
 
-Several renders of the same scene (ambulance, vegetation, FX…) from one dropdown. **Base** is the scene as you work on it.
+Several renders of the same scene (the main object, its surroundings, FX…) from one dropdown. **Base** is the scene as you work on it.
 
-1. **Set Render** first: the passes save inside that version, one folder each (`…_v012\VEG\SHOT_lighting_VEG_v012_.exr`).
-2. **Presets ▾ › AMB · VEG · FX** makes three passes and guesses the rules from the layer names, or **+ Pass**. Red cells need a rule.
-3. Choose a pass in the dropdown: the scene changes. **Objects**: *Visible*, *Matte* (V-Ray matte, alpha -1), *Shadow* (shadow catcher), *Off* (hidden). Volume grids can't be a matte: they are switched off. A layer that is off in Base is switched on by the passes that give it a rule; without one it stays off.
-4. **Lights**: multipliers relative to Base. A light adjusted by hand while a pass is on becomes that pass's own; anything else you change (animation, materials, transforms) is common to every pass.
-5. **Render passes** renders the ticked ones in a row and goes back to Base. *Current frame* or a reduced size go to `_preview`.
+1. **Set Render** first: the passes save inside that version, one folder each (`…_v012\ENV\SHOT_lighting_ENV_v012_.exr`).
+2. **Presets ▾ › HERO · ENV · FX** makes three passes and guesses the rules from the layer names, or **+ Pass**. Red cells need a rule.
+3. Choose a pass in the dropdown: the scene changes. **Objects**: *Visible*, *Matte* (V-Ray matte, alpha -1: cuts a hole), *Invisible* (the camera doesn't see it, what is behind renders whole, and it still casts shadows), *Shadow* (shadow catcher), *Off* (hidden). Volume grids can't be a matte or invisible: they are switched off. A layer that is off in Base is switched on by the passes that give it a rule; without one it stays off.
+4. **Lights**: multipliers relative to Base. A light adjusted by hand while a pass is on becomes that pass's own; anything else you change (animation, transforms) is common to every pass.
+5. **Materials**: *+ Layer…* or *+ Selected objects*, then the material it wears in each pass. *Clay* is a grey that keeps the cut-out of leaves and grass. Editing a material changes it in every pass that uses it.
+6. **Render passes** renders the ticked ones in a row and goes back to Base. *Current frame* or a reduced size go to `_preview`.
 
-AMB and VEG cut each other out, so in Nuke they are added with **plus**, not over. The rules are saved in the `.max`; presets go to `.renderpasses\` in the project. Matte needs V-Ray. Objects of XRef Scenes can't be changed; XRef Objects can.
+HERO and ENV cut each other out, so in Nuke they are added with **plus**, not over. The rules are saved in the `.max`; presets go to `.renderpasses\` in the project. Matte needs V-Ray. Objects of XRef Scenes can't be changed; XRef Objects can.
+
+**Over a real plate**: *Presets ▾ › HERO · SHADOW · LIGHT · FX*. In **Materials**, give the ground a VRayMtl with the plate in its diffuse, in LIGHT (or keep a copy of the ground in a layer called `PISO_LUZ` or `FLOOR_LIGHT`, off in Base). SHADOW renders the ground's shadow without the lights the object carries (headlights, lamps), LIGHT only what those lights add. In Nuke: plate × (1 − SHADOW alpha), then LIGHT **plus** (RGB), HERO **over**, FX **over**.
 
 ### Lookdev Rig shared data
 

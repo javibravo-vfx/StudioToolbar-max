@@ -162,14 +162,56 @@ class _PassTable(QtWidgets.QTableWidget):
         super().selectionChanged(a, b); self.head.viewport().update()
 
 
+class _PickDialog(QtWidgets.QDialog):
+    """A list with a filter. picked: the index chosen, or the indexes with many=True."""
+    def __init__(self, parent, title, names, many=False):
+        super().__init__(parent)
+        self.setWindowTitle(title); self.resize(400, 460)
+        self.setStyleSheet("""
+            QDialog { background:#2b2b2b; } QLabel { color:#a0a0a0; }
+            QLineEdit { background:#1f1f1f; color:#eee; border:1px solid #505050; border-radius:3px; padding:5px 8px; }
+            QLineEdit:focus { border-color:#4ec9c9; }
+            QListWidget { background:#282828; color:#ddd; border:1px solid #454545; outline:0; font-size:9pt; }
+            QListWidget::item { padding:4px 6px; } QListWidget::item:selected { background:#2f4c50; color:#fff; }
+            QPushButton { color:#d0d0d0; background:#2a2a2a; border:1px solid #474747; border-radius:3px; padding:5px 16px; }
+            QPushButton:hover { background:#3b4648; border-color:#4ec9c9; color:#fff; }
+            QPushButton:disabled { color:#6a6a6a; }""")
+        v = QtWidgets.QVBoxLayout(self); v.setContentsMargins(12, 12, 12, 12); v.setSpacing(8)
+        self.find = QtWidgets.QLineEdit(); self.find.setPlaceholderText("Filter…"); self.find.setClearButtonEnabled(True); v.addWidget(self.find)
+        self.list = QtWidgets.QListWidget(); v.addWidget(self.list, 1)
+        if many: self.list.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        for i, n in enumerate(names):
+            it = QtWidgets.QListWidgetItem(n); it.setData(QtCore.Qt.UserRole, i); self.list.addItem(it)
+        row = QtWidgets.QHBoxLayout(); v.addLayout(row); row.addStretch()
+        self.ok = QtWidgets.QPushButton("Choose"); self.ok.setDefault(True); self.ok.clicked.connect(self.accept)
+        no = QtWidgets.QPushButton("Cancel"); no.setAutoDefault(False); no.clicked.connect(self.reject)
+        row.addWidget(no); row.addWidget(self.ok)
+        self.find.textChanged.connect(self._filter); self.list.itemSelectionChanged.connect(self._check)
+        self.list.itemDoubleClicked.connect(lambda _it: self.accept())
+        self._check()
+
+    def _filter(self, text):
+        words = text.lower().split()
+        for i in range(self.list.count()):
+            it = self.list.item(i); hide = not all(w in it.text().lower() for w in words)
+            it.setHidden(hide)
+            if hide: it.setSelected(False)
+
+    def _check(self): self.ok.setEnabled(bool(self.list.selectedItems()))
+
+    def picked(self): return [it.data(QtCore.Qt.UserRole) for it in self.list.selectedItems()]
+
+
 class RenderPassesDialog(StmToolDialog):
     MODES = (("visible", "Visible", "Renders normally. If the layer is off in Base, this pass switches it on"),
              ("matte", "Matte", "Cuts out what is behind it (alpha -1). It still casts shadows, light and reflections on the rest"),
+             ("invisible", "Invisible", "The camera doesn't see it and what is behind renders whole. It still casts shadows, light and reflections"),
              ("shadow", "Shadow", "Shadow catcher: a matte that keeps the shadows it receives, in the alpha"),
              ("off", "Off", "Hidden: not in the render at all, not even its shadow"))
-    CELL = {"visible": ("#24464d", "#9fe6e4"), "matte": ("#121212", "#b8b8b8"), "shadow": ("#3a3350", "#c9bdf0"),
+    CELL = {"visible": ("#24464d", "#9fe6e4"), "matte": ("#121212", "#b8b8b8"), "invisible": ("#1f3828", "#a9dcb4"), "shadow": ("#3a3350", "#c9bdf0"),
             "off": ("#262626", "#7c7c7c"), None: ("#4a2626", "#ff9d9d")}
     PLAIN = ("#00000000", "#808080")
+    CLAY_TIP = "Grey, without reflections. Leaves and grass keep their cut-out"
     SIZES = (("100%", 100), ("50%", 50), ("25%", 25))
 
     def __init__(self, parent=None):
@@ -178,7 +220,7 @@ class RenderPassesDialog(StmToolDialog):
         self.toolbar = parent
         self._busy = False
         self.st, self.layers, self.light_names, self.element_names = {"passes": [], "active": ""}, {}, [], []
-        self.tree, self.closed = [], set()
+        self.tree, self.closed, self.mat_rows = [], set(), []
         self._build_pass_card()
         self._build_rules_card()
         self._build_render_card()
@@ -218,7 +260,7 @@ class RenderPassesDialog(StmToolDialog):
         row.addWidget(self.flat_button("+ Pass", self._add_pass, "A new pass, with the rules of the one that is on"))
         self.btn_more = self.flat_button("Pass ▾", self._pass_menu, "Rename, duplicate, delete, order")
         row.addWidget(self.btn_more)
-        self.btn_presets = self.flat_button("Presets ▾", self._preset_menu, "Take the passes to another shot")
+        self.btn_presets = self.flat_button("Presets ▾", self._show_presets, "Take the passes to another shot")
         row.addWidget(self.btn_presets)
         c.addLayout(row)
 
@@ -274,7 +316,7 @@ class RenderPassesDialog(StmToolDialog):
         if n == 1:
             i = table.selectedIndexes()[0]
             rows = (self._layer_rows() if table is self.t_layers else ["All lights"] + self.light_names
-                    if table is self.t_lights else self.element_names)
+                    if table is self.t_lights else [k.split(":", 1)[1] for k in self.mat_rows] if table is self.t_mats else self.element_names)
             title = f"{rows[i.row()]} · {self.st['passes'][i.column()]['name']}"
         else:
             title = f"{n} cells"
@@ -292,6 +334,12 @@ class RenderPassesDialog(StmToolDialog):
             menu_item(menu, "Off", slot=lambda _=False: self._set_lights({"on": False}))
             menu_item(menu, "On", tip="On, even if it is off in Base", slot=lambda _=False: self._set_lights({"on": True}))
             menu_item(menu, "As Base", slot=lambda _=False: self._set_lights(None))
+        elif table is self.t_mats:
+            menu_item(menu, "Material…", tip="Choose one of the scene or the Material Editor", slot=lambda _=False: self._choose_material())
+            menu_item(menu, "Clay", tip=self.CLAY_TIP, slot=lambda _=False: self._set_materials(self.P.CLAY))
+            menu_item(menu, "As Base", tip="Its own material", slot=lambda _=False: self._set_materials(None))
+            menu.addSeparator()
+            menu_item(menu, "Remove from the list", tip="The row goes away, with its rules in every pass", slot=lambda _=False: self._remove_mat_rows())
         else:
             for text, v in (("On", True), ("Off", False), ("As Base", None)):
                 menu_item(menu, text, slot=lambda _=False, x=v: self._set_elements(x))
@@ -341,6 +389,20 @@ class RenderPassesDialog(StmToolDialog):
         row.addWidget(self.flat_button("On", lambda: self._set_lights({"on": True}), "On, even if it is off in Base"))
         row.addWidget(self.flat_button("As Base", lambda: self._set_lights(None), "Without a rule"))
         row.addStretch()
+
+        self.t_mats, row = page("Materials", "Add the layers or objects that wear another material in some pass; the rest keep theirs. "
+                                "An object's own rule wins over its layer's.", "Layer / object")
+        self.t_mats.cellDoubleClicked.connect(lambda *_: self._choose_material())
+        row.addWidget(self.flat_button("+ Layer…", self._add_mat_layers, "Adds a row for a layer: the rule reaches all its objects"))
+        row.addWidget(self.flat_button("+ Selected objects", self._add_mat_objects, "Adds a row for each object selected in the scene"))
+        row.addSpacing(14)
+        self.mat_btns = [self.flat_button("Material…", self._choose_material, "Choose the material of the selected cells (or double click)"),
+                         self.flat_button("Clay", lambda: self._set_materials(self.P.CLAY), self.CLAY_TIP),
+                         self.flat_button("As Base", lambda: self._set_materials(None), "Its own material")]
+        for b in self.mat_btns: row.addWidget(b)
+        row.addStretch()
+        self.btn_mat_del = self.flat_button("Remove", self._remove_mat_rows, "Takes the selected rows off the list, with their rules in every pass")
+        row.addWidget(self.btn_mat_del)
 
         self.t_elements, row = page("Render elements", "Which elements each pass saves. As Base: whatever Render Setup says.", "Render element")
         for text, v in (("On", True), ("Off", False), ("As Base", None)):
@@ -416,7 +478,7 @@ class RenderPassesDialog(StmToolDialog):
         self.state_lbl.setText(f"{stale} object(s) don't follow it" if stale else
                                ("" if on else "The scene as you work on it") if names else "No passes yet: Presets ▾ › Start")
         self.state_lbl.setStyleSheet(f"color: {IC_ACCENT2};" if stale else "color: #8c8c8c;")
-        self._fill_layers(); self._fill_lights(); self._fill_elements(); self._fill_ticks(); self._fill_cameras()
+        self._fill_layers(); self._fill_lights(); self._fill_materials(); self._fill_elements(); self._fill_ticks(); self._fill_cameras()
         self._show_output()
 
     def _setup(self, table, rows, tips=None):
@@ -499,8 +561,8 @@ class RenderPassesDialog(StmToolDialog):
                     label, tip, colors = "Off (Base)", "No rule: it stays off, as in Base", self.CELL["off"]
                 if frm and frm != name:
                     label, tip = f"{label}  ↑", f"From its parent layer {frm}"
-                if vol and mode in ("matte", "shadow"):
-                    label, tip = label + "  (volumes off)", "A volume can't be a matte: it is switched off instead"
+                if vol and mode in self.P.NO_VOLUME:
+                    label, tip = label + "  (volumes off)", "A volume can't be a matte or invisible: it is switched off instead"
                 self._cell(self.t_layers, r, c, label, colors, keep, tip)
         self._hide_folded()
 
@@ -523,6 +585,28 @@ class RenderPassesDialog(StmToolDialog):
                     text = " ".join(bits) or "×1"
                     col = self.CELL["off"] if rule.get("on") is False else ("#4a3d1f", "#ffd27a")
                 self._cell(self.t_lights, r, c, text, col, keep)
+
+    def _fill_materials(self):
+        self.mat_rows = self.P.material_rows(self.st)
+        here = {str(n.name) for n in list(rt.objects)} if any(k.startswith("object:") for k in self.mat_rows) else set()
+        layers = {n for n, _d in self.tree}
+        heads = []
+        for k in self.mat_rows:
+            kind, name = k.split(":", 1)
+            there = name in (here if kind == "object" else layers)
+            heads.append(self._head(name, glyph=G_CUBE if kind == "object" else G_PASSES, dim=not there,
+                                    tip=f"{kind.capitalize()} {name}" + ("" if there else "\nIt isn't in this scene")))
+        keep = self._setup(self.t_mats, heads)
+        for r, key in enumerate(self.mat_rows):
+            for c, p in enumerate(self.st["passes"]):
+                v = p.get("materials", {}).get(key)
+                if v is None: text, col, tip = "Base", self.PLAIN, ""
+                else:
+                    text, ok = self.P.material_label(self.st, v)
+                    col = self.CELL[None] if not ok else ("#4a4a4a", "#e6e6e6") if v == self.P.CLAY else ("#4a3d1f", "#ffd27a")
+                    tip = text if ok else f"{text} isn't in this scene: the object keeps its own"
+                self._cell(self.t_mats, r, c, text, col, keep, tip)
+        for b in self.mat_btns + [self.btn_mat_del]: b.setEnabled(bool(self.mat_rows and self.st["passes"]))
 
     def _fill_elements(self):
         keep = self._setup(self.t_elements, [self._head(n) for n in self.element_names])
@@ -636,6 +720,66 @@ class RenderPassesDialog(StmToolDialog):
             if value is not None: d[key] = value
         self._rule(self.t_elements, self.element_names, "elements", change)
 
+    def _pick(self, title, names, many=False):
+        d = _PickDialog(self, title, names, many); d.find.setFocus()
+        return d.picked() if d.exec() == QtWidgets.QDialog.Accepted else []
+
+    def _add_mat_rows(self, keys):
+        new = [k for k in keys if k not in self.mat_rows]
+        if not new:
+            self._say("Already in the list"); return
+        def fn():
+            st = self.P.load(); st["mat_rows"] = list(st.get("mat_rows") or []) + new; self.P.save(st)      # a row alone changes nothing
+        self._do(fn, f"{len(new)} row(s) added: choose their material in each pass")
+        self.t_mats.clearSelection()
+
+    def _add_mat_layers(self):
+        names = [n for n, _d in self.tree if "layer:" + n not in self.mat_rows]
+        self._add_mat_rows_if([f"layer:{names[i]}" for i in self._pick("Layers", names, many=True)])
+
+    def _add_mat_rows_if(self, keys):
+        if keys: self._add_mat_rows(keys)
+
+    def _add_mat_objects(self):
+        nodes = [n for n in list(rt.selection) if self.P.is_object(n) and not self.P.is_volume(n)]
+        if not nodes:
+            self._say("! Select the objects in the scene first"); return
+        if len(nodes) > 30 and QtWidgets.QMessageBox.question(self, "Render Passes", f"Add {len(nodes)} rows, one per object?\n\n"
+                "If they share a layer, + Layer… is a single row.") != QtWidgets.QMessageBox.Yes: return
+        self._add_mat_rows(list(dict.fromkeys("object:" + str(n.name) for n in nodes)))
+
+    def _remove_mat_rows(self):
+        keys = {self.mat_rows[i.row()] for i in self.t_mats.selectedIndexes()}
+        if not keys:
+            self._say("! Select one or more cells first"); return
+        def fn(st):
+            st["mat_rows"] = [k for k in st.get("mat_rows") or [] if k not in keys]
+            for p in st["passes"]:
+                for k in keys: p.get("materials", {}).pop(k, None)
+        self._do(lambda: self.P.edit(fn), f"{len(keys)} row(s) removed")
+
+    def _choose_material(self):
+        if not self.t_mats.selectedIndexes():
+            self._say("! Select one or more cells first"); return
+        found = self.P.list_materials()
+        got = self._pick("Material", [n for n, _m in found])
+        if got: self._set_materials(found[got[0]][1])
+
+    def _set_materials(self, value):
+        """value: a material, CLAY or None (its own)."""
+        cells = [(self.st["passes"][i.column()]["name"], self.mat_rows[i.row()]) for i in self.t_mats.selectedIndexes()]
+        if not cells:
+            self._say("! Select one or more cells first"); return
+        def fn(st):
+            key = value if value is None or value == self.P.CLAY else self.P.remember(st, value)
+            rows = st.setdefault("mat_rows", [])
+            for name, row in cells:
+                d = self.P.find(st, name).setdefault("materials", {})
+                d.pop(row, None)
+                if key: d[row] = key
+                if row not in rows: rows.append(row)            # As Base everywhere: the row stays until it is removed
+        self._do(lambda: self.P.edit(fn))
+
     def _ask(self, title, text, value=""):
         name, ok = QtWidgets.QInputDialog.getText(self, title, text, QtWidgets.QLineEdit.Normal, value)
         return name.strip() if ok and name.strip() else None
@@ -717,7 +861,14 @@ class RenderPassesDialog(StmToolDialog):
 
     def _load_passes(self, passes, text):
         if self._replace_ok():
-            self._do(lambda: self.P.switch("", lambda st: st.update(passes=passes)), text)
+            self._do(lambda: self.P.switch("", lambda st: st.update(passes=passes, mat_rows=[])), text)
+
+    def _load_plate(self):
+        if not self._replace_ok(): return
+        def fn():
+            passes, notes, rows = self.P.plate_starter(self.layers, self.P.scan()[1])
+            return self.P.switch("", lambda st: st.update(passes=passes, mat_rows=rows)) + notes
+        self._do(fn, "Check the rules: they come from the names")
 
     def _load_preset(self, path):
         try:
@@ -736,18 +887,39 @@ class RenderPassesDialog(StmToolDialog):
             return
         self._do(lambda: self.P.write_preset(path, self.P.load()), f"Preset {name} saved")
 
+    def _delete_preset(self, path):
+        name = os.path.splitext(os.path.basename(path))[0]
+        shared = os.path.basename(os.path.dirname(path)) == ".renderpasses"
+        if QtWidgets.QMessageBox.question(self, "Render Passes", f"Delete the preset {name}?\n\n"
+                + ("It is the project's: it goes away for everyone. " if shared else "")
+                + "The scenes that already loaded it keep their passes.") == QtWidgets.QMessageBox.Yes:
+            self._do(lambda: self.P.delete_preset(path), f"Preset {name} deleted")
+
     def _preset_menu(self):
         menu = styled_menu(self)
-        menu_section(menu, "Start", first=True)
-        menu_item(menu, "AMB · VEG · FX", tip="Three passes, with the rules guessed from the names of the layers. Check them after",
+        saved = []
+        menu_section(menu, "Start from the names of the layers", first=True)
+        menu_item(menu, "HERO · ENV · FX", tip="The main object, its surroundings and the effects, each cut out by the others. Three passes, with the rules guessed from the names of the layers. Check them after",
                   slot=lambda: self._load_passes(self.P.starter(self.layers), "Check the rules: they come from the layer names"))
+        menu_item(menu, "HERO · SHADOW · LIGHT · FX  (over a plate)", slot=self._load_plate,
+                  tip="For a real plate: the shadow on the ground and the light of its lamps on the ground come out on their own")
         for title, folder in self._preset_dirs():
             menu_section(menu, title)
             for f in sorted(x for x in (os.listdir(folder) if os.path.isdir(folder) else []) if x.lower().endswith(".json")):
                 menu_item(menu, f[:-5], slot=lambda _=False, p=os.path.join(folder, f): self._load_preset(p))
+                saved.append((f"{f[:-5]}  ·  {title}", os.path.join(folder, f)))
             menu_item(menu, "Save here…", G_PLUS, tip=folder, enabled=bool(self.st["passes"]),
                       slot=lambda _=False, d=folder: self._save_preset(d))
-        menu.exec(self.btn_presets.mapToGlobal(QtCore.QPoint(0, self.btn_presets.height())))
+        if saved:
+            menu.addSeparator()
+            bin_ = styled_menu(self); bin_.setTitle("Delete a preset")
+            for text, path in saved:
+                menu_item(bin_, text + "…", tip=path, slot=lambda _=False, p=path: self._delete_preset(p))
+            menu.addMenu(bin_)
+        return menu
+
+    def _show_presets(self):
+        self._preset_menu().exec(self.btn_presets.mapToGlobal(QtCore.QPoint(0, self.btn_presets.height())))
 
     # ── render ───────────────────────────────────────────────────────────────
     def _render(self):

@@ -29,7 +29,7 @@ Nothing else to install. Set your root, project prefix and folder layout in **�
 - **HDRI Library** — HDRIs and light textures with previews: drag them, or put them on the selected lights.
 - **Turntable** — chrome / grey balls, colour chart and HDRI dome turntable around the selection.
 - **Shot Rig** — what the open shot uses (lights, shading, caches, render settings), what is newer, and one place to update it.
-- **Render Passes** — several renders of the same scene from a dropdown: visible / matte / shadow / off per layer, light multipliers, elements and output folder per pass.
+- **Render Passes** — several renders of the same scene from a dropdown: visible / matte / invisible / shadow / off per layer, light multipliers, elements and output folder per pass.
 - **Set Render** — publish output with render elements (V-Ray, Arnold), versioned with the scene.
 - **Snapshots** — the viewport, saved and versioned in the task's review folder.
 - **One Pipeline Setup** — folder filters, departments, tasks and outputs for any studio layout, shared by every Studio Toolbar.

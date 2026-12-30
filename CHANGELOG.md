@@ -1,5 +1,13 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.21.0
+- Render Passes: new rule **Invisible**. The camera doesn't see the layer and what is behind it renders whole, but it still casts shadows, light and reflections. Matte cuts a hole instead. Base gets back what each object had, also when its Rendering Control is By Layer.
+- Render Passes: new start preset **HERO · SHADOW · LIGHT · FX**, to put a scene over a real plate. SHADOW is the shadow on the ground without the lights of the vehicle, LIGHT only what those lights add to it.
+- Render Passes: new tab **Materials**, to give a layer or an object another material in a pass. Only what you add is listed. **Clay** is a grey that keeps the cut-out of leaves and grass. The Base materials are saved with the .max while a pass is on.
+- Shot Rig › Shading: with a pass that changes materials, it compares the Base ones, and asks to go back to Base before writing or publishing.
+- Render Passes: AMB · VEG · FX is now **HERO · ENV · FX**, for any scene. The passes a scene already has keep their names.
+- Render Passes: saved presets can be deleted, in **Presets ▾ › Delete a preset**.
+
 ## v4.20.1
 - Shading: Sync in a scene saved from another shot failed with "Local material unavailable", because the scene still carried that shot's overrides. They are left out when the objects are linked for the first time, and the published materials are used. The overrides a shot saved for itself are kept as always.
 

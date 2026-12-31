@@ -76,6 +76,7 @@ try: E.header(bad); check("not a VDB: says so", False)
 except E.VdbError: check("not a VDB: says so", True)
 
 mgr = stm.StudioToolbar(); boxes = []
+for f_ in (stm.QtCore.QSettings.NativeFormat, stm.QtCore.QSettings.IniFormat): stm.QtCore.QSettings.setPath(f_, stm.QtCore.QSettings.UserScope, tempfile.mkdtemp())
 w = stm.VdbDialog(mgr); w.show(); app.processEvents(); E = w.E
 check("empty scene: controls off", not w.look_w.isEnabled() and "Load" in w.target.text())
 stm._PickDialog.exec = lambda self: stm.QtWidgets.QDialog.Accepted
@@ -163,5 +164,8 @@ if PREFIX:
 if PREFIX:
     pick(1); w._put("color", (134, 84, 56)); w._copy_color(w.vols[1]); pick(0, 2); m = w._color_menu([w.vols[2]]); m.popup(stm.QtCore.QPoint(0, 0)); app.processEvents()
     pix = w.grab(); pt = stm.QtGui.QPainter(pix); pt.drawPixmap(w.table.viewport().mapTo(w, stm.QtCore.QPoint(230, w.table.rowViewportPosition(2) + 14)), m.grab()); pt.end(); pix.save(PREFIX + "vdb_menu.png"); m.close()
+w.showNormal(); w.resize(770, 710); w.table.setColumnWidth(5, 133); w.close(); app.processEvents()
+w = stm.VdbDialog(mgr); w.show(); app.processEvents()
+check("the window remembers its size and columns", (w.width(), w.height(), w.table.columnWidth(5)) == (770, 710, 133), str((w.width(), w.height(), w.table.columnWidth(5))))
 w.close()
 print(f"\n{len(fails)} failures", fails)

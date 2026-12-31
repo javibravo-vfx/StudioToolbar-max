@@ -1,5 +1,10 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.24.0
+- Render Passes: **drag the title of a pass** to change the order. It changes in Objects, Lights, Materials and Render elements, in the list and when rendering. The order is saved in the scene.
+- Render Passes: the **width of the passes and of the layer names** can be changed by dragging their edges. Double click on the edge of the names: automatic.
+- Render Passes and VDB Volumes remember their size, place and column widths.
+
 ## v4.23.1
 - VDB Volumes: right click on a volume, or on the color of Look, to **copy and paste the color**, or the whole **look** (color, brightness, opacity, quality and scattering), also between scenes. It also pastes a color copied from another program as `#80703c` or `128, 112, 60`.
 

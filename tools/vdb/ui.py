@@ -74,6 +74,10 @@ class VdbDialog(StmToolDialog):
             QSlider::handle:horizontal:hover {{ background:{IC_ACCENT}; }}
             QSlider::handle:horizontal:disabled {{ background:#5a5a5a; }}""")
         self.resize(880, 700)
+        self.view_timer = QtCore.QTimer(self); self.view_timer.setSingleShot(True); self.view_timer.setInterval(500)
+        self.view_timer.timeout.connect(self._save_view)
+        self._restore()
+        self.table.horizontalHeader().sectionResized.connect(lambda *_: self.view_timer.start())
         self.refresh(first=True)
 
     # ── build ────────────────────────────────────────────────────────────────
@@ -85,7 +89,7 @@ class VdbDialog(StmToolDialog):
         t.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         t.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows); t.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         h = t.horizontalHeader(); h.setHighlightSections(False); h.setDefaultAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter); h.setMinimumSectionSize(30)
-        h.setSectionResizeMode(QtWidgets.QHeaderView.Fixed); h.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
+        h.setSectionResizeMode(QtWidgets.QHeaderView.Interactive); h.setSectionResizeMode(0, QtWidgets.QHeaderView.Fixed); h.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
         for i, w in ((0, 34), (2, 68), (3, 98), (4, 82), (5, 78), (6, 92), (7, 128)): t.setColumnWidth(i, w)
         t.setMinimumHeight(152)
         t.setStyleSheet("QTableWidget{background:#282828;border:1px solid #454545;font-size:9pt;outline:0;}"
@@ -156,6 +160,37 @@ class VdbDialog(StmToolDialog):
         self.q = self._seg(row, "Quality", self.QUALITY, "qual"); row.addSpacing(26)
         self.s = self._seg(row, "Scattering", self.SCATTER, "scat"); row.addStretch()
         self.hint = self.label("", "hint"); self.hint.setWordWrap(True); c.addWidget(self.hint)
+
+    # ── size, place and columns, as they were left ──
+    def _settings(self): return QtCore.QSettings("StudioToolbar", "VdbVolumes")
+
+    def _restore(self):
+        try:
+            st = self._settings(); geo = st.value("geometry")
+            if geo is not None: self.restoreGeometry(geo)
+            for k, w in json.loads(str(st.value("columns", "") or "{}")).items():
+                if k in self.COLS[2:]: self.table.setColumnWidth(self.COLS.index(k), max(40, int(w)))
+        except Exception as e:
+            print(f"[VDB Volumes] window size: {e}")
+
+    def _save_view(self):
+        try:
+            st = self._settings(); st.setValue("geometry", self.saveGeometry())
+            st.setValue("columns", json.dumps({k: self.table.columnWidth(i) for i, k in enumerate(self.COLS) if i > 1}))
+        except Exception as e:
+            print(f"[VDB Volumes] window size: {e}")
+
+    def hideEvent(self, e):
+        self.view_timer.stop(); self._save_view()
+        super().hideEvent(e)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.isVisible(): self.view_timer.start()
+
+    def moveEvent(self, e):
+        super().moveEvent(e)
+        if self.isVisible(): self.view_timer.start()
 
     # ── state ────────────────────────────────────────────────────────────────
     def event(self, e):

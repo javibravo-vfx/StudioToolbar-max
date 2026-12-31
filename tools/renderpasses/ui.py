@@ -137,9 +137,29 @@ class _ChipDelegate(QtWidgets.QStyledItemDelegate):
         p.restore()
 
 
+class _Grip(QtWidgets.QWidget):
+    """The edge between the names and the passes: drag it to change the width, double click for the automatic one."""
+    def __init__(self, table):
+        super().__init__(table)
+        self.setCursor(QtCore.Qt.SplitHCursor); self.setFixedWidth(7)
+        self.setToolTip("Drag to change the width. Double click: automatic")
+
+    def mousePressEvent(self, ev): ev.accept()
+
+    def mouseMoveEvent(self, ev):
+        if ev.buttons() & QtCore.Qt.LeftButton:
+            self.parent().set_names_width(self.parent().mapFromGlobal(ev.globalPosition().toPoint()).x())
+
+    def mouseReleaseEvent(self, ev): self.parent().names_resized.emit()
+
+    def mouseDoubleClickEvent(self, ev):
+        self.parent().set_names_width(0); self.parent().names_resized.emit()
+
+
 class _PassTable(QtWidgets.QTableWidget):
-    """Names on the left taking the free room, passes on the right with an even width."""
-    CELL_W = 132
+    """Names on the left, passes on the right. names_w: the width given to the names by hand, 0 = automatic."""
+    CELL_W, MIN_W = 132, 64
+    names_resized = QtCore.Signal()
 
     def __init__(self, title):
         super().__init__()
@@ -147,11 +167,21 @@ class _PassTable(QtWidgets.QTableWidget):
         self.setItemDelegate(_ChipDelegate(self))
         self.corner = QtWidgets.QLabel(title, self); self.corner.setObjectName("corner")
         self.corner.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self.names_w = 0
+        self.grip = _Grip(self)
+
+    def set_names_width(self, w):
+        self.names_w = max(110, int(w)) if w else 0
+        self.fit()
 
     def fit(self):
         n = self.columnCount()
-        room = self.width() - 14 - n * self.CELL_W
-        self.head.setFixedWidth(max(220, min(self.head.needed(), 460), min(room, 460) if n else self.width() - 14))
+        room = self.width() - 14 - self.horizontalHeader().length()
+        if not n: w = self.width() - 14
+        elif self.names_w: w = min(self.names_w, max(110, self.width() - 14 - self.MIN_W))
+        else: w = max(220, min(self.head.needed(), 460), min(room, 460))
+        self.head.setFixedWidth(w)
+        self.grip.setVisible(bool(n)); self.grip.setGeometry(w - 3, 0, 7, self.height()); self.grip.raise_()
         self.corner.setGeometry(1, 1, self.head.width() - 1, max(self.horizontalHeader().height(), 26) - 1)
         self.updateGeometries()
 
@@ -221,6 +251,9 @@ class RenderPassesDialog(StmToolDialog):
         self._busy = False
         self.st, self.layers, self.light_names, self.element_names = {"passes": [], "active": ""}, {}, [], []
         self.tree, self.closed, self.mat_rows = [], set(), []
+        self.widths, self._setting = {}, False           # width of each pass, by name, the same in every tab
+        self.view_timer = QtCore.QTimer(self); self.view_timer.setSingleShot(True); self.view_timer.setInterval(500)
+        self.view_timer.timeout.connect(self._save_view)
         self._build_pass_card()
         self._build_rules_card()
         self._build_render_card()
@@ -272,8 +305,13 @@ class RenderPassesDialog(StmToolDialog):
         t.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
         t.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
         h = t.horizontalHeader()
-        h.setSectionResizeMode(QtWidgets.QHeaderView.Fixed); h.setDefaultSectionSize(t.CELL_W)
+        h.setSectionResizeMode(QtWidgets.QHeaderView.Interactive); h.setDefaultSectionSize(t.CELL_W); h.setMinimumSectionSize(t.MIN_W)
         h.setFixedHeight(28); h.setHighlightSections(False)
+        h.setSectionsMovable(True); h.setFirstSectionMovable(True)
+        h.setToolTip("Drag a pass to change the order, or its edge to change the width")
+        h.sectionMoved.connect(lambda *_: self._column_moved(t))
+        h.sectionResized.connect(lambda i, _old, new: self._column_resized(t, i, new))
+        t.names_resized.connect(self._save_view)
         t.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         t.customContextMenuRequested.connect(lambda pos: self._cell_menu(t, t.indexAt(pos), t.viewport().mapToGlobal(pos)))
         for h, row in ((t.verticalHeader(), True), (t.horizontalHeader(), False)):      # titles: the whole row / column
@@ -435,18 +473,75 @@ class RenderPassesDialog(StmToolDialog):
             st = self._settings()
             geo = st.value("geometry")
             if geo is not None: self.restoreGeometry(geo)
+            view = json.loads(str(st.value("columns", "") or "{}"))
+            self.widths = {str(k): int(v) for k, v in view.get("passes", {}).items()}
+            for t, w in zip(self._tables(), view.get("names", [])): t.names_w = int(w)
             self.tabs.setCurrentIndex(int(st.value("tab", 0)))
         except Exception as e:
             print(f"[Render Passes] window size: {e}")
 
-    def hideEvent(self, e):
+    def _save_view(self):
         try:
             st = self._settings()
             st.setValue("geometry", self.saveGeometry())
             st.setValue("tab", self.tabs.currentIndex())
+            st.setValue("columns", json.dumps({"passes": self.widths, "names": [t.names_w for t in self._tables()]}))
         except Exception as x:
             print(f"[Render Passes] window size: {x}")
+
+    def hideEvent(self, e):
+        self.view_timer.stop(); self._save_view()
         super().hideEvent(e)
+
+    def resizeEvent(self, e):           # saved a moment later too: closing Max doesn't always hide the window first
+        super().resizeEvent(e)
+        if self.isVisible(): self.view_timer.start()
+
+    def moveEvent(self, e):
+        super().moveEvent(e)
+        if self.isVisible(): self.view_timer.start()
+
+    # ── columns ──
+    def _tables(self): return (self.t_layers, self.t_lights, self.t_mats, self.t_elements)
+
+    def _column_resized(self, table, i, w):
+        if self._setting or i >= len(self.st["passes"]) or w <= 0: return
+        self.widths[self.st["passes"][i]["name"]] = w
+        table.names_w = table.names_w or table.head.width()     # the names stay put: the edge doesn't run away from the mouse
+        self._setting = True
+        try:
+            for t in self._tables():
+                if t is table: continue
+                if i < t.columnCount(): t.setColumnWidth(i, w)
+                t.fit()
+        finally:
+            self._setting = False
+        self.view_timer.start()
+
+    def _column_moved(self, table):
+        """The order dropped with the mouse becomes the order of the passes, in every tab and when rendering."""
+        if self._setting: return
+        h = table.horizontalHeader()
+        order = [h.logicalIndex(v) for v in range(h.count())]
+        self._setting = True
+        try:
+            for i in range(h.count()): h.moveSection(h.visualIndex(i), i)       # the columns are filled again in their new order
+        finally:
+            self._setting = False
+        names = [self.st["passes"][i]["name"] for i in order]
+        QtCore.QTimer.singleShot(0, lambda: self._reorder(names))               # once the mouse is released
+
+    def _reorder(self, names):
+        """Only the order: saved without switching anything in the scene."""
+        try:
+            st = self.P.load()
+            st["passes"].sort(key=lambda p: names.index(p["name"]) if p["name"] in names else len(names))
+            self.P.save(st)
+        except Exception as e:
+            self._say(f"! {e}"); return
+        for t in self._tables(): t.clearSelection()
+        self.refresh()
+        self._say("Order: " + " · ".join(p["name"] for p in self.st["passes"]))
 
     # ── refresh ──────────────────────────────────────────────────────────────
     def event(self, e):
@@ -488,6 +583,9 @@ class RenderPassesDialog(StmToolDialog):
         table.setVerticalHeaderLabels([d["name"] for d in rows])
         table.head.rows = rows
         table.setHorizontalHeaderLabels([("● " if p["name"] == self.st["active"] else "") + p["name"] for p in self.st["passes"]])
+        was, self._setting = self._setting, True
+        for i, p in enumerate(self.st["passes"]): table.setColumnWidth(i, self.widths.get(p["name"], table.CELL_W))
+        self._setting = was
         table.fit()
         return keep
 
@@ -620,7 +718,7 @@ class RenderPassesDialog(StmToolDialog):
     def _fill_ticks(self):
         while self.ticks.count():
             w = self.ticks.takeAt(0).widget()
-            if w is not None: w.deleteLater()
+            if w is not None: w.hide(); w.deleteLater()
         self.tick = {}
         for p in self.st["passes"]:
             b = QtWidgets.QCheckBox(p["name"]); b.setChecked(p.get("render", True))
@@ -831,7 +929,7 @@ class RenderPassesDialog(StmToolDialog):
                                               "Rendered files stay.") == QtWidgets.QMessageBox.Yes:
                 self._do(lambda: self.P.switch("", lambda st: st["passes"].remove(self.P.find(st, name))), f"{name} deleted")
         def move(d):
-            self._do(lambda: self.P.edit(lambda st: st["passes"].insert(i + d, st["passes"].pop(i))))
+            order.insert(i + d, order.pop(i)); self._reorder(order)
         menu_section(menu, name, first=True)
         menu_item(menu, "Rename…", slot=rename)
         menu_item(menu, "Duplicate…", slot=self._add_pass)

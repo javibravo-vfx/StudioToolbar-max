@@ -534,5 +534,37 @@ w4.P.write_preset(os.path.join(d, "ruta.json"), w4.P.load()); m = w4._preset_men
 if PREFIX: m.popup(stm.QtCore.QPoint(0, 0)); app.processEvents(); m.grab().save(PREFIX + "presets.png"); m.close()
 check("presets: a saved one can be deleted", len(sm) == 1 and "ruta" in sm[0].actions()[0].text())
 w4._delete_preset(os.path.join(d, "ruta.json")); check("presets: deleted, the scene keeps its passes", os.listdir(d) == [] and len(w4.P.load()["passes"]) == 4 and not boxes, str(boxes))
+
+# ── columns: order and width, with the mouse ──
+from PySide6 import QtTest
+QT_, QP = stm.QtCore.Qt, stm.QtCore.QPoint
+def drag(widget, a, b, steps=8):
+    zero = widget.mapToGlobal(QP(0, 0))         # the widget can move while it is dragged
+    QtTest.QTest.mousePress(widget, QT_.LeftButton, QT_.NoModifier, a)
+    for k in range(1, steps + 1):
+        q = QP(a.x() + (b.x() - a.x()) * k // steps, a.y())
+        app.sendEvent(widget, stm.QtGui.QMouseEvent(stm.QtCore.QEvent.MouseMove, stm.QtCore.QPointF(widget.mapFromGlobal(zero + q)), stm.QtCore.QPointF(zero + q), QT_.NoButton, QT_.LeftButton, QT_.NoModifier))
+    QtTest.QTest.mouseRelease(widget, QT_.LeftButton, QT_.NoModifier, b); app.processEvents(); app.processEvents()
+w4.go(""); w4.resize(1100, 860); w4.tabs.setCurrentIndex(0); app.processEvents()
+P4 = w4.P; before = snapshot(); rules = {p["name"]: p["layers"] for p in P4.load()["passes"]}
+h = w4.t_layers.horizontalHeader(); mid = lambda i: QP(h.sectionViewportPosition(i) + h.sectionSize(i) // 2, 12)
+drag(h.viewport(), mid(3), QP(h.sectionViewportPosition(0) + 10, 12))
+heads = lambda t: [t.horizontalHeaderItem(i).text() for i in range(t.columnCount())]
+want = ["FX", "HERO", "SHADOW", "LIGHT"]
+check("drag a pass: the order changes in the scene", [p["name"] for p in P4.load()["passes"]] == want, str([p["name"] for p in P4.load()["passes"]]))
+check("drag a pass: in every tab, the list and the ticks", all(heads(t) == want for t in w4._tables()) and list(w4.tick) == want and [w4.pass_cb.itemData(i) for i in range(1, 5)] == want, str([heads(t) for t in w4._tables()]))
+check("drag a pass: its rules go with it, the scene isn't touched", {p["name"]: p["layers"] for p in P4.load()["passes"]} == rules and snapshot() == before and [h.visualIndex(i) for i in range(4)] == [0, 1, 2, 3])
+RENDERS.clear(); w4._render(); check("they render in that order", [x["active"] for x in RENDERS] == want, str([x["active"] for x in RENDERS]))
+w4.go("HERO"); drag(h.viewport(), mid(1), QP(h.sectionViewportPosition(3) + h.sectionSize(3) - 10, 12))
+check("drag the pass that is on: it stays on", P4.active() == "HERO" and [p["name"] for p in P4.load()["passes"]] == ["FX", "SHADOW", "LIGHT", "HERO"] and w4.pass_cb.currentData() == "HERO", str([p["name"] for p in P4.load()["passes"]])); w4.go("")
+edge = QP(h.sectionViewportPosition(1) + h.sectionSize(1) - 1, 12); drag(h.viewport(), edge, QP(edge.x() + 60, 12))
+check("drag an edge: wider, in every tab", all(t.columnWidth(1) == 192 for t in w4._tables()) and w4.t_layers.columnWidth(0) == 132, str([t.columnWidth(1) for t in w4._tables()]))
+g = w4.t_layers.grip; w0 = w4.t_layers.head.width(); drag(g, QP(3, 12), QP(83, 12)); nw = w4.t_layers.head.width()
+check("drag the edge of the layers", abs(nw - w0 - 80) <= 4 and w4.t_layers.names_w == nw and w4.t_lights.names_w == 0, str((w0, w4.t_layers.names_w, nw)))
+w4._reorder(["SHADOW", "FX", "LIGHT", "HERO"]); check("the width follows the pass", w4.t_layers.columnWidth(0) == 192 and w4.t_layers.columnWidth(1) == 132)
+if PREFIX: w4.t_layers.set_names_width(300); app.processEvents(); w4.grab().save(PREFIX + "columns.png")
+w4.t_layers.set_names_width(260); nw = 260; w4.resize(760, 700); app.processEvents(); size = w4.size(); w4.close(); app.processEvents(); w4 = stm.RenderPassesDialog(mgr); w4.show(); app.processEvents()
+check("the window remembers size, widths and order", w4.size() == size and (w4.t_layers.head.width(), w4.t_mats.columnWidth(0)) == (nw, 192) and heads(w4.t_layers) == ["SHADOW", "FX", "LIGHT", "HERO"], str((w4.width(), w4.height(), w4.t_layers.head.width(), nw, w4.t_mats.columnWidth(0))))
+QtTest.QTest.mouseDClick(w4.t_layers.grip, QT_.LeftButton); check("double click: automatic width again", w4.t_layers.names_w == 0)
 w4.close()
 print(f"\n{len(fails)} failures", fails)

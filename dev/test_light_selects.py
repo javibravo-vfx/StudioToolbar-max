@@ -170,3 +170,70 @@ BOXES.clear(); p.take_news()
 assert len(BOXES) == 1 and not p.profile_news.isVisibleTo(p) and L.get_quality() == "preview", BOXES
 RP.switch(L, {}, "final", ctx); assert VRAY.samples == 50
 print("PASS a Final published later is offered to the shots that only had Preview")
+
+# ── in Preview: its settings, published as Final ─────────────────────────────
+open_scene("S2500"); ctx["shot"] = "S2500"
+mix.SceneMix(L, root).import_lights("AMB_3100", 1, ["0", "1"])
+ELEMENTS += [Element("LS_faros", [by("Lamp0")]), Pass("VRayZDepth", "Z")]
+VRAY.samples = 99; RP.publish(ctx, "TRY", "final", RP.quality_only(RP.capture(L)), "a test", 0)
+VRAY.samples = 99; RP.sync(L, ctx, {"final": ["TRY", 1]})
+RP.switch(L, {}, "preview", ctx); VRAY.samples, VRAY.noise = 16, 0.02
+p = window(); p._load_sources("current"); seen.clear(); BOXES.clear()
+def texts():
+    p.show_profiles(); T.Classic.RenderControls._refresh_render(p); p.fill_render()
+    return [b.text() for b in p.rtree.findChildren(W.QPushButton)]
+
+
+assert "Publish Preview as Final…" in texts(), texts()
+
+
+def as_final(d):
+    seen.update(ticks(d)); seen["title"] = d.windowTitle(); T.shot(d, "publish_as_final")
+
+
+STEP[0] = as_final; p.publish_profile("final")
+assert not BOXES, (BOXES, p.sum_lbl.text())
+assert "Preview" in seen.pop("title") and len(seen) == 2, seen
+d = RP.load(ctx, "final", ["TRY", 2])
+assert (d["frame"]["render"]["renderer"]["samples"], d["frame"]["render"]["renderer"]["noise"], d["frame"]["off"]) == (16, 0.02, False)
+assert RP.load(ctx, "final", ["TRY", 1])["frame"]["render"]["renderer"]["samples"] == 99
+assert L.get_quality() == "preview" and VRAY.samples == 16 and RP.versions(ctx, "TRY", "preview") == [] and "still in Preview" in p.sum_lbl.text()
+RP.switch(L, {}, "final", ctx)
+assert (VRAY.samples, VRAY.noise) == (16, 0.02) and listed() == {"LS_faros": ["Lamp0"]} and all(e.enabled for e in ELEMENTS), (VRAY.samples, listed())
+VRAY.samples = 24; RP.switch(L, {}, "preview", ctx); assert VRAY.samples == 16
+RP.switch(L, {}, "final", ctx); assert VRAY.samples == 24
+print("PASS Preview published as Final: the shot stays in Preview, Final finds it, the old version stays")
+
+# unticked: Final keeps its own; passes off in Preview don't go off in Final
+RP.switch(L, {}, "preview", ctx); L.toggle_preview_passes(False); assert not any(e.enabled for e in ELEMENTS)
+VRAY.samples, VRAY.noise = 5, 0.5
+p = window(); p._load_sources("current")
+
+
+def keep_noise(d):
+    for i, e in d.leaves:
+        if e["data"][0] == "r:noise": i.setCheckState(0, QtCore.Qt.Unchecked)
+
+
+STEP[0] = keep_noise; p.publish_profile("final"); assert not BOXES, BOXES
+RP.switch(L, {}, "final", ctx)
+assert (VRAY.samples, VRAY.noise) == (5, 0.02) and all(e.enabled for e in ELEMENTS), (VRAY.samples, VRAY.noise, [e.enabled for e in ELEMENTS])
+print("PASS unticked stays as in Final, and the passes switched off in Preview are on in Final")
+
+# ── Light Selects to a shot whose lights have the same names ─────────────────
+rt.objects = nodes if isinstance(nodes, list) else list(nodes.values())
+W.QApplication.clipboard().setText("nothing"); assert selects.from_text("nothing") == selects.from_text('{"a": 1}') == []
+open_scene("A"); a1, a2, a3 = lamp("LGT_faro_L", 1.0), lamp("LGT_faro_R", 1.0), lamp("LGT_luna", 1.0); four = lamp("LGT_solo_A", 1.0)
+ELEMENTS += [Element("LS_faros", [a1, a2]), Element("LS_entorno", [a3, four]), Element("LS_otra", [four])]
+text, n = selects.to_text(L); assert n == 3
+open_scene("B"); b1, b2, b3 = lamp("LGT_faro_L", 1.0), lamp("LGT_faro_R", 1.0), lamp("LGT_luna", 1.0); own = lamp("LGT_solo_B", 1.0)
+rt.objects = nodes if isinstance(nodes, list) else list(nodes.values())
+ELEMENTS += [Element("LS_entorno", [own, b1]), Pass("VRayZDepth", "Z")]; ELEMENTS[0].enabled = False
+W.QApplication.clipboard().setText(text)
+p = window(); BOXES.clear(); assert "Light Selects ▾" in texts() and [(a.text(), a.isEnabled()) for a in p.selects_menu().actions()] == [("Copy Light Selects", True), ("Paste Light Selects  (3)", True)]
+p.paste_selects()
+assert listed() == {"LS_faros": ["LGT_faro_L", "LGT_faro_R"], "LS_entorno": ["LGT_luna", "LGT_solo_B"]}, (listed(), BOXES)
+assert ELEMENTS[0].enabled is False and len(ELEMENTS) == 3
+assert "LGT_solo_A" in BOXES[0] and "leave it: LGT_faro_L" in BOXES[0] and "LS_otra:  none of its lights" in BOXES[0], BOXES[0]
+p.paste_selects(); assert len(ELEMENTS) == 3 and listed()["LS_faros"] == ["LGT_faro_L", "LGT_faro_R"]
+print("PASS Light Selects pasted in another shot by the names of the lights: no light in two, local ones stay")

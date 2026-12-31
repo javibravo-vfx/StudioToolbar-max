@@ -533,6 +533,29 @@ def sync(s, ctx, refs, keys=None, revert=False):
     return count
 
 
+def publish_as(s, ctx, name, to, note, expected, keep=()):
+    """The settings of the quality that is on, published as the other one. The scene doesn't change: it finds them
+    when it goes to that quality. keep: keys that stay in the profile as they are in its latest version."""
+    mode = s.get_quality()
+    if to not in MODES or to == mode:
+        raise ValueError("Invalid quality")
+    s._dialog("commit")
+    data = state(s)
+    live = capture(s)
+    frame = quality_only(live)
+    frame["off"] = False                            # passes off is a matter of Preview
+    if keep:
+        frame = merged(s, frame, load(ctx, to, [name, expected])["frame"], keep)
+    ref = publish(ctx, name, to, frame, note, expected)
+    data["pins"][to] = ref
+    data.setdefault("owned", {})[to] = [s.RR.PP + p["name"] for p in frame["render"]["passes"]]
+    data["mb"].pop(to, None)
+    data["keep"][to] = []
+    data.setdefault("parked", {})[to] = with_own_lights(frame, live)
+    commit(s, ctx, data)
+    return ref
+
+
 def publish_live(s, ctx, name, note, expected, keep=(), local=()):
     """keep: keys that stay in the profile as they are in its latest version. local: the ones of keep that this
     shot goes on having its own way."""

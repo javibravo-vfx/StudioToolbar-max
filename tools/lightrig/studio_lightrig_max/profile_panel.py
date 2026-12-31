@@ -5,7 +5,7 @@ try:
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets as W
 import re
-from . import changes, render_profiles as P
+from . import changes, selects, render_profiles as P
 
 
 W_COLOR = QtGui.QColor
@@ -149,13 +149,64 @@ class ProfilePanel:
                     t.fold(more, False)
                 t.fold(head)
             passes = [(i, r) for i, r in rows if r["section"] == "Passes"]
-            if passes:
-                head = group("Render elements", "passes")
-                for i, r in passes:
-                    add(head, i, r)
-                t.fold(head)
+            head = group("Render elements", "passes")
+            for i, r in passes:
+                add(head, i, r)
+            t.button(head, 5, ("Light Selects ▾", self.show_selects_menu, False))
+            t.fold(head)
         finally:
             t.end()
+
+    def selects_menu(self):
+        copied = selects.from_text(W.QApplication.clipboard().text())
+        menu = W.QMenu(self)
+        a = menu.addAction("Copy Light Selects", self.copy_selects)
+        a.setEnabled(bool(self.S.light_lists()))
+        a = menu.addAction("Paste Light Selects" + (f"  ({len(copied)})" if copied else ""), self.paste_selects)
+        a.setEnabled(bool(copied))
+        return menu
+
+    def show_selects_menu(self):
+        menu = self.selects_menu()
+        (menu.exec if hasattr(menu, "exec") else menu.exec_)(QtGui.QCursor.pos())
+
+    def copy_selects(self):
+        """To the clipboard, with the names of their lights: they can be pasted in another shot."""
+        got = self._run("Copy Light Selects", lambda: selects.to_text(self.S))
+        if not got:
+            return
+        W.QApplication.clipboard().setText(got[0])
+        self._refresh_render()
+        self.sum_lbl.setText(f"{got[1]} Light Select(s) copied. Open the other shot and use Light Selects ▾ › Paste there.")
+
+    def paste_selects(self):
+        copied = selects.from_text(W.QApplication.clipboard().text())
+        plan = self._run("Read Light Selects", lambda: selects.paste_plan(self.S, copied))
+        if not plan:
+            return
+        lines = []
+        for it in plan:
+            if it["clash"]: what = "another render element has this name, skipped"
+            elif not it["nodes"]: what = "none of its lights is here, skipped"
+            else: what = ("new" if it["new"] else "updated") + ", " + ", ".join(it["names"])
+            lines.append(f"{it['name']}:  {what}")
+            if it["missing"] and it["nodes"]: lines.append("      not in this scene: " + ", ".join(it["missing"]))
+            if it["gone"]: lines.append("      leave it: " + ", ".join(it["gone"]))
+        if not any(it["nodes"] for it in plan):
+            W.QMessageBox.information(self, "Paste Light Selects", "None of the lights of the copied Light Selects is in this scene, by name.\n\n" + "\n".join(lines))
+            return
+        if W.QMessageBox.question(self, "Paste Light Selects", "The lights are matched by name.\n\n" + "\n".join(lines)) != W.QMessageBox.Yes:
+            return
+        done = []
+
+        def go():
+            done.append(selects.paste(self.S, plan))
+
+        self._run("Paste Light Selects", go)
+        self._refresh_render()
+        if done:
+            n = sum(bool(it["nodes"]) for it in plan)
+            self.sum_lbl.setText("! " + done[0][0] if done[0] else f"{n} Light Select(s) pasted. Save the .max.")
 
     def _engine_row(self, t, icons):
         """Which renderer it is, V-Ray or V-Ray GPU and its version, and whether the profile was made with it."""
@@ -218,6 +269,8 @@ class ProfilePanel:
             buttons = [("Update…", lambda q=q: self.sync_profile(q, latest=True), True)] if newer else []
             if q == now and self.publish_buttons[q].isEnabled():
                 buttons.append(("Publish…", lambda q=q: self.publish_profile(q), False))
+            elif q != now and self.publish_buttons[now].isEnabled():
+                buttons.append((f"Publish {now.capitalize()} as {q.capitalize()}…", lambda q=q: self.publish_profile(q), False))
             if buttons:
                 t.button(it, 5, *buttons)
         t.fold(head)
@@ -488,8 +541,10 @@ class ProfilePanel:
         return new, changed, removed
 
     def publish_profile(self, q):
-        if not self.valid() or q != self._quality() or self.source_error:
+        """q: the quality that is on, or the other one: then it gets the settings the scene has now."""
+        if not self.valid() or self.source_error:
             return
+        now_q = self._quality()
         from . import panel
 
         ctx, S = self.ctx, self.S
@@ -512,9 +567,11 @@ class ProfilePanel:
 
         dlg = panel.ChangesDialog(
             self,
-            f"Publish {q.capitalize()} settings",
+            f"Publish {q.capitalize()} settings" if q == now_q else f"Publish the {now_q.capitalize()} settings as {q.capitalize()}",
             "Ticked: goes into the profile, for every shot that uses it. Unticked: the profile stays as it is, and "
-            "this shot keeps its own value. Light Selects aren't here: they go with the rig.",
+            "this shot keeps its own value. Light Selects aren't here: they go with the rig." if q == now_q else
+            f"What {q.capitalize()} will have from the scene as it is now, in {now_q.capitalize()}. Untick what {q.capitalize()} should keep, "
+            f"like its resolution. The shot stays in {now_q.capitalize()}; earlier versions of {q.capitalize()} stay too.",
             ["Setting", "In the profile", "In this scene", ""],
             [],
             "Publish",
@@ -568,11 +625,14 @@ class ProfilePanel:
             name = P.component(box.currentText())
             here = self.RR.flat(frame["render"])
             local = [k for k, theirs in off if not theirs and k in here]
-            name, v = P.publish_live(S, ctx, name, note.text(), now["v"], [k for k, _t in off], local)
+            if q == now_q:
+                name, v = P.publish_live(S, ctx, name, note.text(), now["v"], [k for k, _t in off], local)
+            else:
+                name, v = P.publish_as(S, ctx, name, q, note.text(), now["v"], [k for k, _t in off])
             self._load_sources("current")
             self._save_shot()
             self.show_news()
-            self.sum_lbl.setText(f"Published {name} · {q.capitalize()} v{v:03d}. Save the .max.")
+            self.sum_lbl.setText(f"Published {name} · {q.capitalize()} v{v:03d}" + ("" if q == now_q else f", with the {now_q.capitalize()} settings. The shot is still in {now_q.capitalize()}") + ". Save the .max.")
 
         self._run("Publish render profile", go)
 

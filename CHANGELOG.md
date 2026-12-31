@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.26.0
+- Shot Rig › Render: in Preview, the row of Final has **Publish Preview as Final…**: the settings the shot has now go to Final as a new version, without leaving Preview. It lists what changes; untick what Final should keep, like its resolution. It works the other way round too.
+- Shot Rig › Render: **Light Selects ▾** copies the Light Selects of a shot and pastes them in another whose lights have the same names. It says which ones are new, which lights are missing, and no light ends up in two.
+
 ## v4.25.1
 - Render Passes › Lights: **click on the name of a light to select it in the scene**. Ctrl or Shift + click: several.
 - Render Passes › Lights: a light that is off, on or multiplied because of *All lights* says so (`Off ↑`). It said *Base*.

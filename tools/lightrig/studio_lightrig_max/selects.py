@@ -1,6 +1,7 @@
 """Light Selects travel with the rig: which render elements there are, and which lights each one lists."""
 
 import copy
+import json
 
 from studio_lighting import render as RR
 
@@ -118,5 +119,77 @@ def create(S, items):
             S.rt.append(arr, n)
         S._set(el, it["prop"], arr)
         if len(S._node_list(S._get(el, it["prop"])) or []) != len(nodes):
+            log.append(it["name"] + ": check its lights by hand")
+    return [x.strip(" !") for x in log]
+
+
+# ── from one shot to another, by the names of the lights ─────────────────────
+CLIP = "studio_light_selects"
+FILES = ("filename", "filepath", "outputfile", "outputpath")
+
+
+def to_text(S):
+    """(text for the clipboard, how many) with the Light Selects of the scene and the names of their lights."""
+    out = []
+    shown = not (S.get_quality() == "preview" and S.get_preview_passes_off())
+    for name, d in scene(S).items():
+        entry = copy.deepcopy(d["entry"])
+        entry["props"] = {k: v for k, v in (entry.get("props") or {}).items()
+                          if k != d["prop"] and not any(x in k.lower() for x in FILES)}
+        if not shown: entry["enabled"] = True       # Preview has them off, all of them
+        out.append(dict(name=name, prop=d["prop"], entry=entry, lights=sorted({str(n.name) for _h, n in d["nodes"]})))
+    return json.dumps({CLIP: out}), len(out)
+
+
+def from_text(text):
+    """The copied Light Selects, or [] if the text is something else."""
+    try:
+        found = json.loads(text)[CLIP]
+        return [dict(name=str(x["name"]), prop=str(x["prop"]), entry=dict(x["entry"]), lights=[str(n) for n in x["lights"]]) for x in found]
+    except (ValueError, KeyError, TypeError):
+        return []
+
+
+def paste_plan(S, copied):
+    """[dict(name, entry, prop, new, nodes, names, missing, gone)] for this scene. nodes: the lights it will list: the
+    copied ones that are here by name, and the ones it already had that no copied Light Select mentions."""
+    here, named = scene(S), {}
+    for n in list(S.rt.objects):
+        named.setdefault(str(n.name), []).append(n)
+    placed = {n for c in copied for n in c["lights"]}
+    elements = {S._element_name(e).casefold() for e in S._elements()}
+    out = []
+    for c in copied:
+        now = here.get(c["name"])
+        if now is None and c["name"].casefold() in elements:
+            out.append(dict(c, new=False, nodes=[], names=[], missing=c["lights"], gone=[], clash=True)); continue
+        old = [n for _h, n in now["nodes"]] if now else []
+        nodes = [n for name in c["lights"] for n in named.get(name, []) if S.is_light(n)] + [n for n in old if str(n.name) not in placed]
+        names = sorted(str(n.name) for n in nodes)
+        out.append(dict(name=c["name"], entry=c["entry"], prop=now["prop"] if now else c["prop"], new=now is None, nodes=nodes, names=names,
+                        missing=[n for n in c["lights"] if n not in names], gone=sorted({str(n.name) for n in old} - set(names)), clash=False))
+    return out
+
+
+def paste(S, plan):
+    """Leaves the Light Selects as in the plan. One without any of its lights here isn't created. Returns warnings."""
+    log = []
+    for it in plan:
+        if it["clash"]:
+            log.append(it["name"] + ": there is another render element with that name"); continue
+        if not it["nodes"]:
+            continue
+        entry = dict(it["entry"], props=dict(it["entry"].get("props") or {}))
+        if not it["new"]:                           # on or off stays as this shot has it
+            entry["enabled"] = bool(next(S._get(e, "enabled") for e in S._elements() if S._element_name(e) == it["name"]))
+        S.write_render({RR.PP + it["name"]: entry}, log)
+        el = next((e for e in S._elements() if S._element_name(e) == it["name"]), None)
+        if el is None:
+            log.append(it["name"] + ": could not be created"); continue
+        arr = S.rt.Array()
+        for n in it["nodes"]:
+            S.rt.append(arr, n)
+        S._set(el, it["prop"], arr)
+        if {int(n.handle) for n in S._node_list(S._get(el, it["prop"])) or []} != {int(n.handle) for n in it["nodes"]}:
             log.append(it["name"] + ": check its lights by hand")
     return [x.strip(" !") for x in log]

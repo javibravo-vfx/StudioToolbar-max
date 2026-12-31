@@ -223,6 +223,15 @@ VRAY.kind = "V_Ray_GPU_7__update_3"; d._back(); d.light._refresh_render()
 check("another renderer", d.engine.text() == "V-Ray GPU 7 · update 3" and tops()["Engine"].text(2) == "Another engine", (d.engine.text(), tops()["Engine"].text(2)))
 VRAY.kind = "VRay"; d._back(); d.light._refresh_render()
 
+# ── in Preview: publish it as Final, and the Light Selects ──
+d.light._set_quality("preview"); d.light._refresh_render(); pump()
+row = {k.text(0).split("  ·  ")[-1]: k for k in kids(tops()["Profiles"])}
+label = lambda q: [b.text() for b in (t.itemWidget(row[q], 5) or W.QWidget()).findChildren(W.QPushButton)]
+check("Render, in Preview: its button in the row of Final", label("Final")[-1:] == ["Publish Preview as Final…"] and label("Preview")[-1:] == ["Publish…"], (label("Final"), label("Preview")))
+b = t.itemWidget(row["Final"], 5).findChildren(W.QPushButton)[-1]
+check("Render: the button fits", b.width() >= b.sizeHint().width() and b.mapTo(t.viewport(), QtCore.QPoint(b.width(), 0)).x() <= t.viewport().width(), (b.width(), b.sizeHint().width(), t.viewport().width()))
+grab(d, "8_preview_as_final"); d.light._set_quality("final"); d.light._refresh_render(); pump()
+
 # ── columns and folders stay as they were left ──
 d.go("Shot"); d.view.setColumnWidth(0, 411); heads()[2].setExpanded(False)
 d.light.list.setColumnWidth(0, 277); d.caches.view.setColumnWidth(0, 333); d.shading.t_mat.setColumnWidth(0, 301); t.setColumnWidth(0, 345)

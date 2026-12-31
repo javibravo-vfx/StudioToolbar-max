@@ -1360,6 +1360,9 @@ def read_render():
             if j is None:
                 continue
             if isinstance(j, dict) and "nodes" in j:
+                # the lights of a Light Select. Other lists are objects of this scene (a MultiMatte): they don't travel
+                if "lightselect" not in str(rt.classOf(el)).lower() and p.lower() not in ("lights", "light_list", "lightlist"):
+                    continue
                 j = _ids_of(j)
             if isinstance(j, dict) and "map" in j:
                 continue

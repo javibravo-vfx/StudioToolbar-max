@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.26.1
+- Shot Rig › Render: a profile with a **MultiMatte** (or any render element that lists objects) can be used in another shot. It stopped with "Unresolved lights in pass:MM_…". The element comes with its settings and each shot keeps its own objects. Profiles already published work.
+- The button that publishes Preview as Final is now **Publish as Final…**, and it isn't cut.
+
 ## v4.26.0
 - Shot Rig › Render: in Preview, the row of Final has **Publish Preview as Final…**: the settings the shot has now go to Final as a new version, without leaving Preview. It lists what changes; untick what Final should keep, like its resolution. It works the other way round too.
 - Shot Rig › Render: **Light Selects ▾** copies the Light Selects of a shot and pastes them in another whose lights have the same names. It says which ones are new, which lights are missing, and no light ends up in two.

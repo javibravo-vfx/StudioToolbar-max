@@ -184,7 +184,7 @@ def texts():
     return [b.text() for b in p.rtree.findChildren(W.QPushButton)]
 
 
-assert "Publish Preview as Final…" in texts(), texts()
+assert "Publish as Final…" in texts(), texts()
 
 
 def as_final(d):
@@ -237,3 +237,38 @@ assert ELEMENTS[0].enabled is False and len(ELEMENTS) == 3
 assert "LGT_solo_A" in BOXES[0] and "leave it: LGT_faro_L" in BOXES[0] and "LS_otra:  none of its lights" in BOXES[0], BOXES[0]
 p.paste_selects(); assert len(ELEMENTS) == 3 and listed()["LS_faros"] == ["LGT_faro_L", "LGT_faro_R"]
 print("PASS Light Selects pasted in another shot by the names of the lights: no light in two, local ones stay")
+
+# ── a MultiMatte lists objects of its shot: it goes to the others without them ──
+class Matte:
+    """A MultiMatte, with the objects of its red channel."""
+    kind = "MultiMatteElement"
+
+    def __init__(self, name="MM", red=()):
+        self.elementName, self.enabled, self.rbuf_id, self.red_includeList = name, True, 1, rt.Array(red)
+
+
+def fresh(name):
+    open_scene(name); ctx["shot"] = name
+    rt.objects = nodes if isinstance(nodes, list) else list(nodes.values())
+
+
+rt.MultiMatteElement = Matte
+prev = L._prop_names
+L._prop_names = lambda o: ["elementName", "enabled", "rbuf_id", "red_includeList"] if isinstance(o, Matte) else prev(o)
+fresh("MM_A"); dust = lamp("FX_dust_A", 1.0); mm = Matte("MM_vdb", [dust]); mm.rbuf_id = 7; ELEMENTS.append(mm)
+entry = next(p_ for p_ in L.read_render()["passes"] if p_["name"] == "MM_vdb")
+assert entry["props"] == {"rbuf_id": 7}, entry
+live = RP.capture(L); RP.publish(ctx, "MMP", "final", RP.quality_only(live), "", 0)
+old = copy_ = json.loads(json.dumps(live))                  # as 4.26.0 and before published it
+next(p_ for p_ in old["render"]["passes"] if p_["name"] == "MM_vdb")["props"]["red_includeList"] = {"light_ids": ["gone"], "names": ["FX_dust_A"]}
+f_ = RP.publish(ctx, "MMP", "final", old, "", 1)
+raw = json.loads((RP.folder(ctx, "MMP", "final") / "v002.json").read_text(encoding="utf8"))
+assert "red_includeList" in json.dumps(raw), "the test needs a profile with the list"
+for v_ in (1, 2):
+    fresh(f"MM_B{v_}"); RP.sync(L, ctx, {"final": ["MMP", v_]})
+    got = [e for e in ELEMENTS if L._element_name(e) == "MM_vdb"]
+    assert len(got) == 1 and got[0].rbuf_id == 7 and not list(got[0].red_includeList), got
+    own = lamp("FX_dust_B", 1.0); got[0].red_includeList = rt.Array([own]); got[0].rbuf_id = 1
+    RP.sync(L, ctx, {"final": ["MMP", v_]})
+    assert got[0].rbuf_id == 7 and [n.name for n in got[0].red_includeList] == ["FX_dust_B"], [n.name for n in got[0].red_includeList]
+print("PASS a MultiMatte goes to another shot without its objects, old profiles too, and each shot keeps its own")

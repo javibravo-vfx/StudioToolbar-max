@@ -4,7 +4,7 @@ try:
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets as W
 
-VERSION = "4.26.0"
+VERSION = "4.26.1"
 
 STYLE = """
 QWidget#rigPage, QWidget#page, QWidget#rigArea, QWidget#footer {background:#282828; color:#dedede;}
@@ -127,6 +127,11 @@ class RigTree(W.QTreeWidget):
             b.clicked.connect(lambda *_, f=slot: QtCore.QTimer.singleShot(0, f))
             line.addWidget(b)
         self.setItemWidget(it, col, cell)
+        cell.ensurePolished()
+        for b in cell.findChildren(W.QPushButton):
+            b.ensurePolished()
+        if self.columnWidth(col) < cell.sizeHint().width():        # a width kept from before can be short for it
+            self.setColumnWidth(col, cell.sizeHint().width())
         return cell
 
     def drawBranches(self, p, rect, index):

@@ -270,7 +270,7 @@ class ProfilePanel:
             if q == now and self.publish_buttons[q].isEnabled():
                 buttons.append(("Publish…", lambda q=q: self.publish_profile(q), False))
             elif q != now and self.publish_buttons[now].isEnabled():
-                buttons.append((f"Publish {now.capitalize()} as {q.capitalize()}…", lambda q=q: self.publish_profile(q), False))
+                buttons.append((f"Publish as {q.capitalize()}…", lambda q=q: self.publish_profile(q), False))
             if buttons:
                 t.button(it, 5, *buttons)
         t.fold(head)

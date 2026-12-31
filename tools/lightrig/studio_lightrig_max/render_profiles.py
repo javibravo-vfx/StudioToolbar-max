@@ -125,6 +125,9 @@ def light_pass(p):
 def quality_only(frame):
     out = copy.deepcopy(frame)
     out["render"]["passes"] = [p for p in out["render"].get("passes", []) if not light_pass(p)]
+    for p in out["render"]["passes"]:
+        # objects of one scene (a MultiMatte, what an AO leaves out): each shot has its own. Older profiles have them
+        p["props"] = {k: v for k, v in (p.get("props") or {}).items() if not (isinstance(v, dict) and ("light_ids" in v or "nodes" in v))}
     out["refs"] = {}
     return out
 

@@ -227,7 +227,7 @@ VRAY.kind = "VRay"; d._back(); d.light._refresh_render()
 d.light._set_quality("preview"); d.light._refresh_render(); pump()
 row = {k.text(0).split("  ·  ")[-1]: k for k in kids(tops()["Profiles"])}
 label = lambda q: [b.text() for b in (t.itemWidget(row[q], 5) or W.QWidget()).findChildren(W.QPushButton)]
-check("Render, in Preview: its button in the row of Final", label("Final")[-1:] == ["Publish Preview as Final…"] and label("Preview")[-1:] == ["Publish…"], (label("Final"), label("Preview")))
+check("Render, in Preview: its button in the row of Final", label("Final")[-1:] == ["Publish as Final…"] and label("Preview")[-1:] == ["Publish…"], (label("Final"), label("Preview")))
 b = t.itemWidget(row["Final"], 5).findChildren(W.QPushButton)[-1]
 check("Render: the button fits", b.width() >= b.sizeHint().width() and b.mapTo(t.viewport(), QtCore.QPoint(b.width(), 0)).x() <= t.viewport().width(), (b.width(), b.sizeHint().width(), t.viewport().width()))
 grab(d, "8_preview_as_final"); d.light._set_quality("final"); d.light._refresh_render(); pump()

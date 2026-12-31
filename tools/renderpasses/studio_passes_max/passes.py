@@ -1231,6 +1231,8 @@ GUESS = (
     ("ground", r"piso|terreno|suelo|ground|terrain|floor|road|ruta"),
     ("veg", r"veg|pasto|plant|arbust|arbol|cardo|cortadera|rama|umbela|mata|vuelo|hoja|champa|tierra|grass|tree|bush|leaf|leaves|foliage|weed|shrub|thistle|branch|twig|dirt|soil|forest"),
     ("veh", r"persona|people|character|ambul|(^|_)amb(_|$)|vehic|(^|_)(car|auto|van)(_|$)|escombro|debris|tabla|piedra|terron|rock|stone|plank"),
+    # by the start of the name, when no word in it says more
+    ("veg", r"^(env|set)(_|$)|environment"),
 )
 # everything is CG: one render of all of it, the effects, and what is close to the camera
 MAIN = ("MAIN", "FX", "FG")

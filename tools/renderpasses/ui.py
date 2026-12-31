@@ -30,6 +30,23 @@ G_EYE = _g('<path d="M1.2,8 C3.4,4.4 5.6,3.4 8,3.4 C10.4,3.4 12.6,4.4 14.8,8 C12
            '<circle cx="8" cy="8" r="2.9" fill="#2a2a2a"/><circle cx="8" cy="8" r="1.3" fill="{b}"/>')
 
 
+# color of a layer by how its name starts; the longest one wins. Only in this window: the scene isn't touched
+NAME_TINTS = (("FX_VDB", "#6fb1ee"), ("FX", "#f0a04b"), ("ENV", "#8fcc5c"), ("SET", "#8fcc5c"), ("AMB", "#ef7f86"), ("CAR", "#ef7f86"), ("VEH", "#ef7f86"),
+              ("CHAR", "#c09bf2"), ("CHR", "#c09bf2"), ("PROPS", "#e3cf62"), ("PROP", "#e3cf62"))
+OTHER_TINTS = ("#5fc9b0", "#e58fcb", "#b7b36a", "#8f9df0", "#d08a63", "#79c3d6")
+
+
+def name_tint(name, names):
+    """The known starts have a fixed color. Another one, if two or more layers share it (XYZ_a, XYZ_b), one of its own,
+    always the same for the same letters. None: no color."""
+    up = name.upper()
+    for start, color in NAME_TINTS:
+        if up == start or up.startswith(start + "_"): return color
+    start = up.split("_")[0]
+    if "_" not in up or not start or sum(n.upper().startswith(start + "_") for n in names) < 2: return None
+    return OTHER_TINTS[sum(ord(c) * (i + 1) for i, c in enumerate(start)) % len(OTHER_TINTS)]
+
+
 class _RowHeader(QtWidgets.QHeaderView):
     """The names of the rows, drawn like the Scene Explorer: arrow, eye, icon, name and number of objects.
     rows: dicts with name, depth, kids, closed, eye (None: no eye), dim, count, glyph, current, tip"""
@@ -77,7 +94,10 @@ class _RowHeader(QtWidgets.QHeaderView):
             icon(G_EYE, e, "#e2e2e2" if d["eye"] else "#565656", "#e2e2e2")
         if d["glyph"]:
             c = "#5a5a5a" if d["dim"] else "#a8a8a8"
-            icon(d["glyph"], g, c, IC_ACCENT if d["current"] else c)
+            if d["tint"]:
+                c = QtGui.QColor(d["tint"]).darker(210).name() if d["dim"] else d["tint"]
+                p.fillRect(QtCore.QRect(x0, rect.top() + 1, 3, rect.height() - 2), QtGui.QColor(c))
+            icon(d["glyph"], g, c, ("#ffffff" if d["tint"] else IC_ACCENT) if d["current"] else c)
         p.setFont(self.font())
         right = 44
         p.setPen(QtGui.QColor("#8a8a8a" if d["dim"] else "#f0f0f0"))
@@ -600,20 +620,20 @@ class RenderPassesDialog(StmToolDialog):
         return [n for n, _d in self.tree]
 
     def _head(self, name, **kw):
-        return dict(dict(name=name, depth=0, kids=False, closed=False, eye=None, dim=False, count=None, glyph=None,
+        return dict(dict(name=name, depth=0, kids=False, closed=False, eye=None, dim=False, count=None, glyph=None, tint=None,
                          current=False, tip=""), **kw)
 
     def _layer_heads(self):
         try: current = str(rt.LayerManager.current.name)
         except Exception: current = ""
-        out = []
+        out = []; names = [n for n, _d in self.tree]
         for k, (name, depth) in enumerate(self.tree):
             d = self.layers.get(name)
             kids = k + 1 < len(self.tree) and self.tree[k + 1][1] > depth
             off = d["off"] if d else not self.P.shows_in_base(name)
             tip = name + ("\nHolds only sublayers" if d is None else f"\n{d['objects']} object(s)")
             out.append(self._head(name + (" (default)" if name == "0" else ""), depth=depth, kids=kids, closed=name in self.closed,
-                                  eye=not off, dim=off, count=d["objects"] if d else None, glyph=G_PASSES, current=name == current,
+                                  eye=not off, dim=off, count=d["objects"] if d else None, glyph=G_PASSES, tint=name_tint(name, names), current=name == current,
                                   tip=tip + ("\nOff in Base" if off else "") + "\nEye: shows or hides the layer in Base"))
         return out
 
@@ -693,6 +713,7 @@ class RenderPassesDialog(StmToolDialog):
             kind, name = k.split(":", 1)
             there = name in (here if kind == "object" else layers)
             heads.append(self._head(name, glyph=G_CUBE if kind == "object" else G_PASSES, dim=not there,
+                                    tint=name_tint(name, layers) if kind == "layer" else None,
                                     tip=f"{kind.capitalize()} {name}" + ("" if there else "\nIt isn't in this scene")))
         keep = self._setup(self.t_mats, heads)
         for r, key in enumerate(self.mat_rows):

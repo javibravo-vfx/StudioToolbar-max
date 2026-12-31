@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.25.0
+- Render Passes: the layers have a **color by how their name starts**: one for `FX_VDB_`, another for the rest of `FX_`, for `ENV_`, for the ambulance or vehicles (`AMB_`, `CAR_`, `VEH_`), `CHAR_` and `PROP_`. Any other start shared by two or more layers gets its own. Only in this window: the scene isn't changed.
+- The presets of Render Passes also understand layers that start with `ENV_` or `SET_`.
+
 ## v4.24.0
 - Render Passes: **drag the title of a pass** to change the order. It changes in Objects, Lights, Materials and Render elements, in the list and when rendering. The order is saved in the scene.
 - Render Passes: the **width of the passes and of the layer names** can be changed by dragging their edges. Double click on the edge of the names: automatic.

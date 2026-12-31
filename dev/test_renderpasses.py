@@ -535,6 +535,20 @@ if PREFIX: m.popup(stm.QtCore.QPoint(0, 0)); app.processEvents(); m.grab().save(
 check("presets: a saved one can be deleted", len(sm) == 1 and "ruta" in sm[0].actions()[0].text())
 w4._delete_preset(os.path.join(d, "ruta.json")); check("presets: deleted, the scene keeps its passes", os.listdir(d) == [] and len(w4.P.load()["passes"]) == 4 and not boxes, str(boxes))
 
+T_ = lambda n, *rest: stm.name_tint(n, (n,) + rest)
+check("layer colors: FX_VDB_ together, the rest of FX_ together", T_("FX_VDB_POLVO") == T_("fx_vdb_bruma") != T_("FX_PASTO") == T_("FX_whatever") == T_("FX"))
+check("layer colors: ENV_ and the ambulance have theirs", len({T_("ENV_trees"), T_("AMB_v011"), T_("FX_a"), T_("FX_VDB_a")}) == 4 and None not in (T_("ENV_trees"), T_("AMB_v011")))
+check("layer colors: any other start shared by two; not one alone, nor a word that only begins alike", T_("ROC_a", "ROC_b") == T_("ROC_b", "ROC_a") is not None and T_("ROC_a") is None and T_("FXpasto") is None and T_("0") is None)
+check("layer colors: in the table", {d["name"]: d["tint"] for d in w4.t_layers.head.rows}["FX_PASTO"] == T_("FX_PASTO"))
+if PREFIX:
+    for n_ in ("FX_VDB_BRUMA", "FX_VDB_POLVO", "FX_VDB_POLVO_ADELANTE", "ENV_arboles", "ENV_fondo"): names[n_] = Layer(n_); Node(n_ + "_o", names[n_])
+    names["FX_VDB_BRUMA"].on = False; w4.refresh(); w4._load_main(); w4.tabs.setCurrentIndex(0); w4.resize(1000, 980); app.processEvents(); w4.t_layers.scrollToTop(); w4.grab().save(PREFIX + "colors.png")
+    SCENE[:] = [n for n in SCENE if not (n.name.startswith("FX_VDB_") or n.name.startswith("ENV_"))]
+    for n_ in ("FX_VDB_BRUMA", "FX_VDB_POLVO", "FX_VDB_POLVO_ADELANTE", "ENV_arboles", "ENV_fondo"): Layer.all.pop(n_)
+    w4._load_plate()
+
+check("presets: ENV_ by its start, unless a word says more", [next((k for k, rx in w4.P.GUESS if w4.P.re.search(rx, n, w4.P.re.I)), None) for n in ("ENV_fondo", "ENV_piso", "ENV_near", "envase", "PROP_silla")] == ["veg", "ground", "fg", None, None])
+
 # ── columns: order and width, with the mouse ──
 from PySide6 import QtTest
 QT_, QP = stm.QtCore.Qt, stm.QtCore.QPoint

@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.25.1
+- Render Passes › Lights: **click on the name of a light to select it in the scene**. Ctrl or Shift + click: several.
+- Render Passes › Lights: a light that is off, on or multiplied because of *All lights* says so (`Off ↑`). It said *Base*.
+
 ## v4.25.0
 - Render Passes: the layers have a **color by how their name starts**: one for `FX_VDB_`, another for the rest of `FX_`, for `ENV_`, for the ambulance or vehicles (`AMB_`, `CAR_`, `VEH_`), `CHAR_` and `PROP_`. Any other start shared by two or more layers gets its own. Only in this window: the scene isn't changed.
 - The presets of Render Passes also understand layers that start with `ENV_` or `SET_`.

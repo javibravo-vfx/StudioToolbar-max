@@ -437,8 +437,9 @@ class RenderPassesDialog(StmToolDialog):
         row.addWidget(self.flat_button("Selection to new layer…", self._to_layer,
                                        "Moves the objects selected in the scene to a layer of their own, to give them their rule"))
 
-        self.t_lights, row = page("Lights", "Relative to Base: if the light changes in Base, every pass follows. "
+        self.t_lights, row = page("Lights", "Click on the name of a light to select it in the scene. Relative to Base: if the light changes in Base, every pass follows. "
                                   "A light you adjust in the viewport while a pass is on becomes that pass's own setting.", "Light")
+        self.t_lights.head.sectionClicked.connect(self._select_lights)
         self.mult = QtWidgets.QDoubleSpinBox(); self.mult.setRange(0.0, 1000.0); self.mult.setDecimals(2)
         self.mult.setSingleStep(0.1); self.mult.setValue(1.5); self.mult.setPrefix("× ")
         row.addWidget(self.mult)
@@ -693,16 +694,35 @@ class RenderPassesDialog(StmToolDialog):
                            + [self._head(n, glyph=G_LIGHT) for n in self.light_names])
         for r, key in enumerate(rows):
             for c, p in enumerate(self.st["passes"]):
-                rule = p["lights"].get(key)
-                if not rule:
-                    text, col = "Base", self.PLAIN
+                rule, tip = p["lights"].get(key), ""
+                every = p["lights"].get(self.P.ALL, {}) if r else {}
+                if every and "on" not in (rule or {}) and every.get("on") is False:
+                    text, col, tip = "Off  ↑", self.CELL["off"], "From All lights"
+                elif not rule:
+                    on, mult = self.P.light_rule(p, key) if r else (None, 1.0)
+                    if on or mult != 1.0:
+                        text, col, tip = " ".join((["On"] if on else []) + ([f"×{mult:g}"] if mult != 1.0 else [])) + "  ↑", ("#3a3322", "#c9a765"), "From All lights"
+                    else: text, col = "Base", self.PLAIN
                 else:
                     bits = (["Off"] if rule.get("on") is False else ["On"] if rule.get("on") else [])
                     if rule.get("on") is not False and rule.get("mult", 1.0) != 1.0:
                         bits.append(f"×{rule['mult']:g}")
                     text = " ".join(bits) or "×1"
                     col = self.CELL["off"] if rule.get("on") is False else ("#4a3d1f", "#ffd27a")
-                self._cell(self.t_lights, r, c, text, col, keep)
+                self._cell(self.t_lights, r, c, text, col, keep, tip)
+
+    def _select_lights(self, *_):
+        """A click on the name of a light selects it in Max. Ctrl or Shift: several."""
+        rows = {i.row() for i in self.t_lights.selectionModel().selectedRows()}
+        if not rows: return
+        want = set(self.light_names) if 0 in rows else {self.light_names[r - 1] for r in rows if 0 < r <= len(self.light_names)}
+        nodes = [n for n in self.P.scan()[1] if str(n.name) in want]
+        if not nodes:
+            self._say("! It isn't in the scene any more"); return
+        rt.select(nodes); rt.redrawViews()
+        hidden = [str(n.name) for n in nodes if bool(n.isNodeHidden) or not bool(n.layer.on)]
+        self._say(f"! {', '.join(hidden[:3])}{'…' if len(hidden) > 3 else ''}: selected, but hidden in the viewport" if hidden else
+                  f"{nodes[0].name} selected in the scene" if len(nodes) == 1 else f"{len(nodes)} lights selected in the scene")
 
     def _fill_materials(self):
         self.mat_rows = self.P.material_rows(self.st)

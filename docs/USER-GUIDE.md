@@ -134,6 +134,7 @@ Several renders of the same scene (the main object, its surroundings, FX…) fro
 1. **Set Render** first: the passes save inside that version, one folder each (`…_v012\ENV\SHOT_lighting_ENV_v012_.exr`).
 2. **Presets ▾** makes the passes and guesses the rules from the layer names, or **+ Pass**. Red cells need a rule.
    - The layers have a color by how their name starts (`FX_VDB_`, `FX_`, `ENV_`, `AMB_`…).
+   - In *Lights*, click on the name of a light to select it in the scene. `↑`: the rule comes from *All lights*.
    - Drag the title of a pass to change the order (also the one they render in), or its edge to change the width.
    - *MAIN · FX · FG*: all CG. The whole scene in one render, the dust and smoke, and what is close to the camera (layers with `cerca`, `near`, `fg` or `foreground`). In Nuke: MAIN, FX **over**, FG **over**.
    - *HERO · ENV · FX*: all CG, with the main object apart.

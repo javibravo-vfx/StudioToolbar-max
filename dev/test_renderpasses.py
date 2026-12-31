@@ -411,6 +411,18 @@ w.tabs.setCurrentIndex(1); r = w._light_rows().index("KEY_luna"); w.t_lights.cle
 w.mult.setValue(2); w._set_lights({"mult": 2.0}); check("grid: light multiplier live", key.baseObject.p["multiplier"] == 90.0)
 shot("lights")
 w._set_lights(None); check("grid: As Base", key.baseObject.p["multiplier"] == 45.0)
+# a click on the name selects the light; rules that come from All lights are shown
+SEL = []; rt.select = lambda ns: SEL.append([n.name for n in ns])
+from PySide6 import QtTest as QT0
+def name_click(row, mod=stm.QtCore.Qt.NoModifier):
+    hd = w.t_lights.head; w.t_lights.scrollTo(w.t_lights.model().index(row, 0)); app.processEvents(); QT0.QTest.mouseClick(hd.viewport(), stm.QtCore.Qt.LeftButton, mod, stm.QtCore.QPoint(60, hd.sectionViewportPosition(row) + 8)); app.processEvents()
+app.processEvents(); name_click(r); check("click on a light's name: selected in Max", SEL[-1:] == [["KEY_luna"]] and "KEY_luna" in w.note_lbl.text(), str(SEL))
+name_click(1, stm.QtCore.Qt.ControlModifier); check("ctrl + click: several", len(SEL[-1]) == 2, str(SEL[-1]))
+n_ = len(SEL); w.t_lights.clearSelection(); w.t_lights.item(r, 1).setSelected(True); check("a cell doesn't select in Max", len(SEL) == n_)
+ed_ = lambda rule: P.edit(lambda st: P.find(st, "VEG").update(lights=rule)); was_ = dict(P.find(P.load(), "VEG")["lights"])
+ed_({"*": {"on": False}, "baliza": {"on": True}, "KEY_luna": {"mult": 2.0}}); w.refresh(); L_ = lambda n: w.t_lights.item(w._light_rows().index(n), 1).text()
+check("All lights Off: the ones without a switch of their own say so", (L_("KEY_luna"), L_("farol_L"), L_("baliza"), L_("*")) == ("Off  ↑", "Off  ↑", "On", "Off"), str((L_("KEY_luna"), L_("farol_L"), L_("baliza"), L_("*"))))
+ed_({"*": {"mult": 1.5}}); w.refresh(); check("All lights ×1.5: shown on each", L_("farol_L") == "×1.5  ↑", L_("farol_L")); ed_(was_); w.refresh()
 # right click
 menus = []
 def fake_exec(menu, where):

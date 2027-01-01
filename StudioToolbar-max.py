@@ -26,7 +26,7 @@ from pymxs import runtime as rt
 from qtmax import GetQMaxMainWindow
 from datetime import datetime
 
-VERSION = "4.26.1"
+VERSION = "4.27.0"
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║                        USER CONFIG                              ║
@@ -2751,7 +2751,7 @@ class StudioToolbar(QtWidgets.QWidget):
             ("Lookdev", "Turntable", G_TURNTABLE,
              "Select an asset — builds camera, chrome / grey balls, colour chart and HDRI dome, and renders them", lambda: self._open_lookdev("turntable")),
             ("Lookdev", "PBR Material Builder", _svg_pbr,
-             "Build a V-Ray or Physical Material in Slate from a texture folder",
+             "A V-Ray, Physical or OpenPBR material in Slate, or a MaterialX file, from a texture folder",
              self._open_pbr),
             ("Lookdev", "Show Textures (toggle)", G_TEXTURES, "Toggles texture display for every material in the viewport",
              lambda: self._run_smart_script(PATH_TEXTURES)),

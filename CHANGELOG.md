@@ -1,5 +1,13 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.27.0
+- PBR Material Builder: **OpenPBR**, next to V-Ray and Physical, in 3ds Max versions that have it. V-Ray and Arnold render it, and it is the one to choose for USD. Its UDIMs are OSL Uber Bitmaps. V-Ray stays as the default.
+- PBR Material Builder: **Save .mtlx…** writes a MaterialX file with an OpenPBR surface and paths relative to the textures. It turns DirectX normals into the OpenGL ones MaterialX reads. The height map is left out.
+- PBR Material Builder: **emissive** maps, with a multiplier, and **ORM / ARM** files (also RMA): the roughness and the metalness are taken from their channel. If a set also has a roughness or metalness file of its own, that one is used.
+- PBR Material Builder: **click on a map** to choose its file, use one that wasn't recognized, or leave it out. Click on a file in Not used to say which map it is. A folder whose names can't be read opens too.
+- PBR Material Builder: **Create all** makes a material for each set of the folder, in one Slate view. It skips the ones the scene already has.
+- PBR Material Builder: **Put it on the selected objects**, with undo. Off by default.
+
 ## v4.26.1
 - Shot Rig › Render: a profile with a **MultiMatte** (or any render element that lists objects) can be used in another shot. It stopped with "Unresolved lights in pass:MM_…". The element comes with its settings and each shot keeps its own objects. Profiles already published work.
 - The button that publishes Preview as Final is now **Publish as Final…**, and it isn't cut.

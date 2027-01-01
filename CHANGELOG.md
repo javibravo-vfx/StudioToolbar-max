@@ -1,5 +1,9 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.28.0
+- Render Passes › Lights: **Invisible to cam**, per pass. The light keeps lighting, with its shadows and reflections, and the camera doesn't see the light itself. So a headlight shows with its motion blur in MAIN and doesn't come out again in the other passes. On one light or on *All lights*, and together with a multiplier. In Base the light isn't changed.
+- Right click also has **Visible to cam**, for a light that is Invisible in Base or because of *All lights*.
+
 ## v4.27.0
 - PBR Material Builder: **OpenPBR**, next to V-Ray and Physical, in 3ds Max versions that have it. V-Ray and Arnold render it, and it is the one to choose for USD. Its UDIMs are OSL Uber Bitmaps. V-Ray stays as the default.
 - PBR Material Builder: **Save .mtlx…** writes a MaterialX file with an OpenPBR surface and paths relative to the textures. It turns DirectX normals into the OpenGL ones MaterialX reads. The height map is left out.

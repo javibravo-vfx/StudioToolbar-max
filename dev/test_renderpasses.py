@@ -411,6 +411,30 @@ w.tabs.setCurrentIndex(1); r = w._light_rows().index("KEY_luna"); w.t_lights.cle
 w.mult.setValue(2); w._set_lights({"mult": 2.0}); check("grid: light multiplier live", key.baseObject.p["multiplier"] == 90.0)
 shot("lights")
 w._set_lights(None); check("grid: As Base", key.baseObject.p["multiplier"] == 45.0)
+# the light itself, out of the camera: lights the same, comes back as it was
+key.baseObject.p["invisible"] = False; farol.p["invisible"] = False; I_ = lambda n: n.baseObject.p["invisible"]
+T_ = lambda n: w.t_lights.item(w._light_rows().index(n), 1).text(); R_ = lambda: P.find(P.load(), "VEG")["lights"]
+before_ = json.dumps(R_(), sort_keys=True); P.switch("VEG"); w.refresh()
+w.t_lights.clearSelection(); w.t_lights.item(r, 1).setSelected(True); w._set_lights({"cam": False})
+check("light invisible to cam: still on, same intensity", I_(key) is True and key.baseObject.p["on"] and key.baseObject.p["multiplier"] == 45.0 and T_("KEY_luna").endswith("Invisible to cam"), T_("KEY_luna"))
+w.t_lights.clearSelection(); w.t_lights.item(r, 1).setSelected(True); w._set_lights({"mult": 2.0})
+check("…with a multiplier, both", I_(key) and key.baseObject.p["multiplier"] == 90.0 and T_("KEY_luna") == "×2 · Invisible to cam", T_("KEY_luna")); shot("lights_cam")
+P.switch("AMB"); check("…only in that pass", I_(key) is False)
+P.switch("VEG"); P.switch("VEG"); P.switch(""); check("…and Base as it was", I_(key) is False and key.baseObject.p["multiplier"] == 30.0)
+was2_ = json.loads(json.dumps(R_())); P.edit(lambda st: P.find(st, "VEG").update(lights={"*": {"cam": False}, "KEY_luna": {"cam": True}, "baliza": {"cam": False}}))
+n2_ = P.switch("VEG"); w.refresh()
+check("All lights invisible to cam, one of them visible", I_(farol_ := fl) is True and I_(key) is False and T_("farol_L") == "Invisible to cam  ↑" and T_("KEY_luna") == "Visible to cam", str((T_("farol_L"), T_("KEY_luna"))))
+check("All lights invisible: a light off in Base stays off", off.baseObject.p["on"] is False)
+check("a light without that option says so, without an error", any("baliza has no Invisible" in x for x in n2_), str(n2_))
+key.baseObject.p["invisible"] = True; P.switch(""); check("Invisible ticked by hand in a pass: that pass's own", R_()["KEY_luna"]["cam"] is False and I_(key) is False)
+P.switch("VEG")
+for n in (key, fl, fr):                                # a record written by a version before this one
+    rec_ = json.loads(P._props(n.buf)["stm_pass"]); rec_["l"].pop("invisible"); rec_["k"] = rec_["k"][:2]; n.buf = P.edit_buffer(n.buf, {"stm_pass": json.dumps(rec_, separators=(",", ":"))}); n.baseObject.p["invisible"] = False
+P.switch(""); check("a scene saved with a pass on by an older version goes back to Base", key.baseObject.p["on"] is True and key.baseObject.p["multiplier"] == 30.0 and R_()["KEY_luna"]["cam"] is False)
+key.baseObject.p["invisible"] = True; P.edit(lambda st: P.find(st, "VEG").update(lights={"KEY_luna": {"cam": True}})); P.switch("VEG"); a_ = I_(key); P.switch(""); check("Invisible in Base, visible in one pass", a_ is False and I_(key) is True)
+P.edit(lambda st: P.find(st, "VEG").update(lights=json.loads(before_)))
+for n in (key, fl): n.baseObject.p.pop("invisible")
+P.switch("VEG"); w.refresh()
 # a click on the name selects the light; rules that come from All lights are shown
 SEL = []; rt.select = lambda ns: SEL.append([n.name for n in ns])
 from PySide6 import QtTest as QT0

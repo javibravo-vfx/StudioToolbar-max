@@ -3,7 +3,7 @@ Render Passes — several renders of the same scene, without duplicating anythin
 
 A pass is a set of RULES, not a recording:
     layers    {layer: "visible" | "matte" | "invisible" | "shadow" | "off"}
-    lights    {light or "*": {"on": bool, "mult": float}}     relative to Base
+    lights    {light or "*": {"on": bool, "mult": float, "cam": bool}}     relative to Base; cam: the camera sees it
     elements  {render element: bool}
     materials {"layer:X" or "object:X": material}             the object's own rule wins over its layer's
 Base is the scene as the artist works on it. switch() always goes back to Base and then applies the rules
@@ -478,6 +478,11 @@ def light_rule(p, name):
     return own.get("on", every.get("on")), float(every.get("mult", 1.0)) * float(own.get("mult", 1.0))
 
 
+def light_camera(p, name):
+    """Whether the camera sees the shape of a light: True, False or None (as Base)."""
+    return p["lights"].get(name, {}).get("cam", p["lights"].get(ALL, {}).get("cam"))
+
+
 # ── what is in the scene ─────────────────────────────────────────────────────
 def _layer(name):
     lyr = rt.LayerManager.getLayerFromName(name)
@@ -603,6 +608,17 @@ def light_keys(node):
     if amount is not None and not isinstance(rt.getProperty(node, amount), (int, float)):
         amount = None
     return on, amount
+
+
+def light_shape_key(node):
+    """The property that hides the light itself from the camera (Invisible, in V-Ray). None: it has no shape to hide."""
+    key = next((n for n in _prop_names(node) if n.lower() == "invisible"), None)
+    if key is None and _class(node).lower().startswith("vray"):      # some versions only answer to getProperty
+        try:
+            key = "invisible" if isinstance(rt.getProperty(node, "invisible"), (bool, int)) else None
+        except Exception:  # noqa: BLE001
+            key = None
+    return key
 
 
 def _animated(node, prop):
@@ -826,12 +842,16 @@ def _to_base(st, notes, keep_edits=True):
 
 def _absorb(p, name, rec, light, notes):
     """A light changed by hand while the pass was on: that is the pass's own setting, not the scene's."""
-    on, amount = rec.get("k", [None, None])
+    on, amount, shape = (list(rec.get("k") or []) + [None] * 3)[:3]      # scenes saved before 4.28 have two
     rule = dict(p["lights"].get(name, {}))
     if on in light:
         _b, applied, cur = light[on]
         if bool(cur) != bool(applied):
             rule["on"] = bool(cur)
+    if shape in light:
+        _b, applied, cur = light[shape]
+        if bool(cur) != bool(applied):
+            rule["cam"] = not cur
     if amount in light:
         base, applied, cur = light[amount]
         if not _same(cur, applied):
@@ -904,7 +924,9 @@ def _apply(st, p, notes):
     for n in lights:
         name = str(n.name)
         on_key, amount_key = light_keys(n)
+        shape_key = light_shape_key(n)
         on, mult = light_rule(p, name)
+        sees = light_camera(p, name)
         vals = {}
         if on_key:
             if _animated(n, on_key):
@@ -926,13 +948,22 @@ def _apply(st, p, notes):
                 vals[amount_key] = [b, b * mult]
         elif not _same(mult, 1.0):
             notes.append("! %s has no intensity to multiply" % name)
+        if shape_key:
+            if _animated(n, shape_key):
+                if sees is not None:
+                    notes.append("! %s: its Invisible is animated, left as it is" % name)
+            else:
+                b = bool(rt.getProperty(n, shape_key))
+                vals[shape_key] = [b, b if sees is None else not sees]
+        elif p["lights"].get(name, {}).get("cam") is False:
+            notes.append("%s has no Invisible option: this kind of light has no shape for the camera to see" % name)
         sid = _shared_id(n)
         if vals:
             if sid in shared and shared[sid][1] != vals:
                 notes.append("! %s is an instance of %s: both follow %s's rule" % (name, shared[sid][0], shared[sid][0]))
                 vals = shared[sid][1]
             shared.setdefault(sid, (name, vals))
-        plan.append((n, vals, [on_key, amount_key]))
+        plan.append((n, vals, [on_key, amount_key, shape_key]))
     for n, vals, keys in plan:
         rt.setUserPropBuffer(n, edit_buffer(_buffer(n), {
             RECORD: json.dumps({"l": vals, "k": keys}, separators=(",", ":"))}))

@@ -261,6 +261,7 @@ class RenderPassesDialog(StmToolDialog):
     CELL = {"visible": ("#24464d", "#9fe6e4"), "matte": ("#121212", "#b8b8b8"), "invisible": ("#1f3828", "#a9dcb4"), "shadow": ("#3a3350", "#c9bdf0"),
             "off": ("#262626", "#7c7c7c"), None: ("#4a2626", "#ff9d9d")}
     PLAIN = ("#00000000", "#808080")
+    NO_CAM_TIP = "It lights, and the camera doesn't see the light itself (its Invisible option). For the passes where a lamp would come out twice"
     CLAY_TIP = "Grey, without reflections. Leaves and grass keep their cut-out"
     SIZES = (("100%", 100), ("50%", 50), ("25%", 25))
 
@@ -391,6 +392,11 @@ class RenderPassesDialog(StmToolDialog):
             menu.addSeparator()
             menu_item(menu, "Off", slot=lambda _=False: self._set_lights({"on": False}))
             menu_item(menu, "On", tip="On, even if it is off in Base", slot=lambda _=False: self._set_lights({"on": True}))
+            menu.addSeparator()
+            menu_item(menu, "Invisible to cam", tip=self.NO_CAM_TIP, slot=lambda _=False: self._set_lights({"cam": False}))
+            menu_item(menu, "Visible to cam", tip="The camera sees the light, even if it is Invisible in Base or in All lights",
+                      slot=lambda _=False: self._set_lights({"cam": True}))
+            menu.addSeparator()
             menu_item(menu, "As Base", slot=lambda _=False: self._set_lights(None))
         elif table is self.t_mats:
             menu_item(menu, "Material…", tip="Choose one of the scene or the Material Editor", slot=lambda _=False: self._choose_material())
@@ -446,6 +452,7 @@ class RenderPassesDialog(StmToolDialog):
         row.addWidget(self.flat_button("Multiply", lambda: self._set_lights({"mult": self.mult.value()}), "Intensity × this, in the selected cells"))
         row.addWidget(self.flat_button("Off", lambda: self._set_lights({"on": False}), "Off in the selected cells"))
         row.addWidget(self.flat_button("On", lambda: self._set_lights({"on": True}), "On, even if it is off in Base"))
+        row.addWidget(self.flat_button("Invisible to cam", lambda: self._set_lights({"cam": False}), self.NO_CAM_TIP))
         row.addWidget(self.flat_button("As Base", lambda: self._set_lights(None), "Without a rule"))
         row.addStretch()
 
@@ -707,8 +714,15 @@ class RenderPassesDialog(StmToolDialog):
                     bits = (["Off"] if rule.get("on") is False else ["On"] if rule.get("on") else [])
                     if rule.get("on") is not False and rule.get("mult", 1.0) != 1.0:
                         bits.append(f"×{rule['mult']:g}")
-                    text = " ".join(bits) or "×1"
+                    text = " ".join(bits) or ("" if "cam" in rule else "×1")
                     col = self.CELL["off"] if rule.get("on") is False else ("#4a3d1f", "#ffd27a")
+                sees = self.P.light_camera(p, key)
+                if sees is not None and not text.startswith("Off"):
+                    own = "cam" in (rule or {})
+                    cam = ("Visible to cam" if sees else "Invisible to cam") + ("" if own else "  ↑")
+                    if text in ("Base", ""): text, col = cam, self.CELL["visible" if sees else "invisible"]
+                    else: text = f"{text} · {cam}"
+                    tip = text if own else f"{text}\nFrom All lights"
                 self._cell(self.t_lights, r, c, text, col, keep, tip)
 
     def _select_lights(self, *_):
@@ -847,7 +861,7 @@ class RenderPassesDialog(StmToolDialog):
             if values is None:
                 d.pop(key, None); return
             rule = dict(d.get(key, {})); rule.update(values)
-            if "mult" in values and rule.get("on") is False: rule.pop("on")
+            if ("mult" in values or "cam" in values) and rule.get("on") is False: rule.pop("on")
             if rule == {"mult": 1.0}: rule = {}
             if rule: d[key] = rule
             else: d.pop(key, None)

@@ -273,6 +273,8 @@ class RenderPassesDialog(StmToolDialog):
         self.st, self.layers, self.light_names, self.element_names = {"passes": [], "active": ""}, {}, [], []
         self.tree, self.closed, self.mat_rows = [], set(), []
         self.widths, self._setting = {}, False           # width of each pass, by name, the same in every tab
+        self.seen_lights = None             # the lights that were selected in Max the last time it was asked
+        self.pick_timer = QtCore.QTimer(self); self.pick_timer.setInterval(300); self.pick_timer.timeout.connect(self._follow_selection)
         self.view_timer = QtCore.QTimer(self); self.view_timer.setSingleShot(True); self.view_timer.setInterval(500)
         self.view_timer.timeout.connect(self._save_view)
         self._build_pass_card()
@@ -443,7 +445,7 @@ class RenderPassesDialog(StmToolDialog):
         row.addWidget(self.flat_button("Selection to new layer…", self._to_layer,
                                        "Moves the objects selected in the scene to a layer of their own, to give them their rule"))
 
-        self.t_lights, row = page("Lights", "Click on the name of a light to select it in the scene. Relative to Base: if the light changes in Base, every pass follows. "
+        self.t_lights, row = page("Lights", "Click on the name of a light to select it in the scene; a light selected in the scene is selected here. Relative to Base: if the light changes in Base, every pass follows. "
                                   "A light you adjust in the viewport while a pass is on becomes that pass's own setting.", "Light")
         self.t_lights.head.sectionClicked.connect(self._select_lights)
         self.mult = QtWidgets.QDoubleSpinBox(); self.mult.setRange(0.0, 1000.0); self.mult.setDecimals(2)
@@ -518,8 +520,12 @@ class RenderPassesDialog(StmToolDialog):
             print(f"[Render Passes] window size: {x}")
 
     def hideEvent(self, e):
-        self.view_timer.stop(); self._save_view()
+        self.pick_timer.stop(); self.view_timer.stop(); self._save_view()
         super().hideEvent(e)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.pick_timer.start()
 
     def resizeEvent(self, e):           # saved a moment later too: closing Max doesn't always hide the window first
         super().resizeEvent(e)
@@ -734,9 +740,28 @@ class RenderPassesDialog(StmToolDialog):
         if not nodes:
             self._say("! It isn't in the scene any more"); return
         rt.select(nodes); rt.redrawViews()
+        self.seen_lights = {str(n.name) for n in nodes}         # it comes from here: nothing to follow
         hidden = [str(n.name) for n in nodes if bool(n.isNodeHidden) or not bool(n.layer.on)]
         self._say(f"! {', '.join(hidden[:3])}{'…' if len(hidden) > 3 else ''}: selected, but hidden in the viewport" if hidden else
                   f"{nodes[0].name} selected in the scene" if len(nodes) == 1 else f"{len(nodes)} lights selected in the scene")
+
+    def _follow_selection(self):
+        """Lights selected in Max get selected in the grid, in the columns that were selected (all, if there were none).
+        Without lights in the selection the grid stays as it is."""
+        if self._busy or self.tabs.currentWidget() is not self.tabs.widget(1) or QtWidgets.QApplication.mouseButtons() != QtCore.Qt.NoButton: return
+        try: names = self.P.selected_lights()
+        except Exception: return
+        if names == self.seen_lights: return
+        self.seen_lights = names
+        t = self.t_lights
+        rows = [r for r, n in enumerate(self.light_names, 1) if n in names]
+        if not rows or rows == sorted({i.row() for i in t.selectedIndexes()}): return
+        cols = {i.column() for i in t.selectedIndexes()} or range(t.columnCount())
+        t.clearSelection()
+        for r in rows:
+            for c in cols: t.item(r, c).setSelected(True)
+        if t.columnCount(): t.scrollTo(t.model().index(rows[0], min(cols)))
+        t.head.viewport().update()
 
     def _fill_materials(self):
         self.mat_rows = self.P.material_rows(self.st)

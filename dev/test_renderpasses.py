@@ -71,13 +71,14 @@ def keep_mtl(m):
     if m not in STORE["rules"]: STORE["rules"].append(m)
     return STORE["rules"].index(m) + 1
 at = lambda k, i: STORE[k][i - 1] if i <= len(STORE[k]) else UNDEF
-SCENE, RENDERS = [], []
+SCENE, RENDERS, PICKED = [], [], []
 FAIL_ON = [None]
 def set_prop(o, k, v):
     if FAIL_ON[0] == o.name: raise RuntimeError("setProperty failed")
     assert k in o.baseObject.p; o.baseObject.p[k] = v
 def execute(s):
     if "currentTime" in s: return 1019
+    if "for o in selection" in s: return [n.name for n in PICKED if n.sup == "light"]
     if "render camera" in s:
         RENDERS.append(dict(cmd=s, state=snapshot(), w=rt.renderWidth, active=P.active()))
         return CANCEL[0] == len(RENDERS)
@@ -443,6 +444,18 @@ def name_click(row, mod=stm.QtCore.Qt.NoModifier):
 app.processEvents(); name_click(r); check("click on a light's name: selected in Max", SEL[-1:] == [["KEY_luna"]] and "KEY_luna" in w.note_lbl.text(), str(SEL))
 name_click(1, stm.QtCore.Qt.ControlModifier); check("ctrl + click: several", len(SEL[-1]) == 2, str(SEL[-1]))
 n_ = len(SEL); w.t_lights.clearSelection(); w.t_lights.item(r, 1).setSelected(True); check("a cell doesn't select in Max", len(SEL) == n_)
+# and the other way round: selected in Max → selected in the grid
+S_ = lambda: {(w._light_rows()[i.row()], i.column()) for i in w.t_lights.selectedIndexes()}; w.show(); app.processEvents(); n_ = len(SEL)
+def pick_(*ns): PICKED[:] = ns; w._follow_selection()
+w.t_lights.clearSelection(); pick_(fl, fr); check("lights selected in Max: their rows", S_() == {(n, c) for n in ("farol_L", "farol_R") for c in range(3)}, str(S_()))
+w.t_lights.clearSelection(); w.t_lights.item(r, 1).setSelected(True); pick_(fl, fr, amb); w.seen_lights = None; pick_(fl, fr, amb)
+check("…only in the pass that had cells selected", S_() == {("farol_L", 1), ("farol_R", 1)}, str(S_()))
+pick_(amb); check("something that isn't a light: the grid stays", S_() == {("farol_L", 1), ("farol_R", 1)})
+pick_(key); w.refresh(); check("…follows the next one, and a refresh keeps it", S_() == {("KEY_luna", 1)}, str(S_()))
+w.t_lights.clearSelection(); w.t_lights.item(1, 0).setSelected(True); w._follow_selection(); check("the same selection in Max doesn't undo what I select here", S_() == {(w._light_rows()[1], 0)}, str(S_()))
+w.tabs.setCurrentIndex(0); pick_(fl); w.tabs.setCurrentIndex(1); w._follow_selection(); check("…selected while in another tab", S_() == {("farol_L", 0)}, str(S_()))
+check("following never selects in Max", len(SEL) == n_); check("asks only while the window is open", w.pick_timer.isActive()); w.hide(); check("…and stops", not w.pick_timer.isActive()); w.show()
+PICKED.clear(); w._follow_selection(); w.t_lights.clearSelection(); w.t_lights.item(r, 1).setSelected(True)
 ed_ = lambda rule: P.edit(lambda st: P.find(st, "VEG").update(lights=rule)); was_ = dict(P.find(P.load(), "VEG")["lights"])
 ed_({"*": {"on": False}, "baliza": {"on": True}, "KEY_luna": {"mult": 2.0}}); w.refresh(); L_ = lambda n: w.t_lights.item(w._light_rows().index(n), 1).text()
 check("All lights Off: the ones without a switch of their own say so", (L_("KEY_luna"), L_("farol_L"), L_("baliza"), L_("*")) == ("Off  ↑", "Off  ↑", "On", "Off"), str((L_("KEY_luna"), L_("farol_L"), L_("baliza"), L_("*"))))

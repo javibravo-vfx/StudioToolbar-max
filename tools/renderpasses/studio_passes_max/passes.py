@@ -597,6 +597,11 @@ def _prop_names(obj):
     return [str(n).lstrip("#") for n in rt.getPropNames(obj)]
 
 
+def selected_lights():
+    """Names of the lights selected in the scene. In MAXScript: it is asked often, and the selection can be thousands of objects."""
+    return {str(n) for n in rt.execute("(for o in selection where superClassOf o == light collect o.name)")}
+
+
 def light_keys(node):
     """(power property, intensity property) of a light, None for the one it doesn't have."""
     names = {n.lower(): n for n in _prop_names(node)}

@@ -1,5 +1,8 @@
 # Changelog — Studio Toolbar for 3ds Max
 
+## v4.28.1
+- Render Passes › Lights: **a light selected in the viewport is selected in the list** too, and the list scrolls to it. It worked only from the list to the viewport. If you had cells of one pass selected, it stays in that pass: click a cell of FG, pick the headlights in the viewport, and the button changes only FG.
+
 ## v4.28.0
 - Render Passes › Lights: **Invisible to cam**, per pass. The light keeps lighting, with its shadows and reflections, and the camera doesn't see the light itself. So a headlight shows with its motion blur in MAIN and doesn't come out again in the other passes. On one light or on *All lights*, and together with a multiplier. In Base the light isn't changed.
 - Right click also has **Visible to cam**, for a light that is Invisible in Base or because of *All lights*.
